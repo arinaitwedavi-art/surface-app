@@ -80,6 +80,9 @@ public:
 
     void closeWindow() override
     {
+        // the marker is what tells the next launch this exit was deliberate
+        engine.markCleanExit();
+
         if (auto* app = juce::JUCEApplication::getInstance())
             app->systemRequestedQuit();
     }
@@ -269,7 +272,10 @@ public:
     void shutdown() override
     {
         if (engine != nullptr)
+        {
+            engine->markCleanExit();
             engine->stopAudio();
+        }
 
         mainWindow = nullptr;
         engine = nullptr;

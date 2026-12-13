@@ -30,6 +30,7 @@ public:
 
     virtual bool isInput() const { return false; }
     virtual bool isOutput() const { return false; }
+    virtual bool isMidiOutput() const { return false; }
 
     virtual void prepare (double sampleRate, int blockSize) = 0;
     virtual void process (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) = 0;
@@ -104,6 +105,25 @@ public:
     void process (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
 };
 
+// collects MIDI travelling through the graph and hands it to a hardware port
+class MidiOutputNode : public Node
+{
+public:
+    explicit MidiOutputNode (int nodeId)
+        : Node (nodeId, "MIDI Out", juce::Colour (0xfffbbf24))
+    {
+    }
+
+    bool isMidiOutput() const override { return true; }
+
+    void prepare (double, int blockSize) override
+    {
+        setBufferSize (2, blockSize);
+    }
+
+    void process (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+};
+
 class PluginNode : public Node
 {
 public:
@@ -154,6 +174,7 @@ public:
     const std::vector<std::pair<int, int>>& getConnections() const noexcept { return connections; }
 
     int addPlugin (const juce::PluginDescription&, juce::String& error);
+    int addMidiOutputNode();
     bool removeNode (int nodeId);
     void renameNode (int nodeId, const juce::String& newName);
     void setNodeBypassed (int nodeId, bool shouldBypass);
@@ -194,6 +215,18 @@ public:
     void sendMidiMessage (const juce::MidiMessage&);
     void panic();
 
+    // MIDI hardware output, used by MIDI Out nodes and CC feedback
+    juce::StringArray getMidiOutputDevices() const;
+    void setMidiOutputDevice (const juce::String& identifier);
+    juce::String getMidiOutputDevice() const;
+    void sendMidiOut (const juce::MidiMessage&);
+
+    // metronome
+    void setMetronomeOn (bool shouldClick) noexcept { metronomeOn.store (shouldClick); }
+    bool isMetronomeOn() const noexcept { return metronomeOn.load(); }
+    void setBpm (double newBpm) noexcept { bpm.store (juce::jlimit (30.0, 300.0, newBpm)); }
+    double getBpm() const noexcept { return bpm.load(); }
+
     // MIDI input shaping
     void setMidiChannelFilter (int channel) noexcept { midiChannelFilter.store (channel); }
     int getMidiChannelFilter() const noexcept { return midiChannelFilter.load(); }
@@ -232,6 +265,13 @@ public:
     juce::File getLogFile() const;
     juce::File getDeadMansPedalFile() const;
 
+    // autosave: a rig snapshot written a couple of seconds after the last edit
+    juce::File getAutosaveFile() const;
+    void writeAutosaveIfDirty();
+    bool hasUnsavedChanges() const noexcept { return dirty.load(); }
+    void markCleanExit();
+    bool lastExitWasCrash() const;
+
     void saveKnownPlugins();
     void loadKnownPlugins();
 
@@ -267,6 +307,10 @@ private:
     std::vector<int> order;
     std::map<int, juce::Point<int>> positions;
     int nextId = 2;
+
+    std::atomic<bool> dirty { false };
+    bool crashedLastTime = false;
+    double lastAutosaveMs = 0.0;
 
     struct MidiEvent
     {
@@ -314,6 +358,16 @@ private:
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
+
+    std::unique_ptr<juce::MidiOutput> midiOut;
+    juce::String midiOutIdentifier;
+
+    std::atomic<bool> metronomeOn { false };
+    std::atomic<double> bpm { 120.0 };
+    double clickPhase = 0.0;      // samples into the current beat
+    double clickSamplesLeft = 0.0;
+    double clickFrequency = 1000.0;
+    int clickBeat = 0;
 
     juce::AudioDeviceManager devices;
     juce::MidiMessageCollector midiCollector;

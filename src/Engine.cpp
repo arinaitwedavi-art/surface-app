@@ -1,6 +1,7 @@
 #include "Engine.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace surface
 {
@@ -211,6 +212,11 @@ Engine::Engine()
 
     juce::addDefaultFormatsToManager (formatManager);
     getAppDir().createDirectory();
+
+    const auto cleanExitMarker = getAppDir().getChildFile ("clean-exit.txt");
+    crashedLastTime = ! cleanExitMarker.existsAsFile();
+    cleanExitMarker.deleteFile();
+
     loadKnownPlugins();
     loadMidiMap();
 }
@@ -705,6 +711,37 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
 
     outputBuffer.applyGain (masterGain.load (std::memory_order_relaxed));
 
+    if (metronomeOn.load (std::memory_order_relaxed) && outputBuffer.getNumChannels() >= 2)
+    {
+        const double samplesPerBeat = juce::jmax (1.0, sampleRate * 60.0 / bpm.load (std::memory_order_relaxed));
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            if (clickPhase <= 0.0)
+            {
+                clickPhase = samplesPerBeat;
+                clickSamplesLeft = sampleRate * 0.035;   // 35 ms click
+                clickFrequency = (clickBeat % 4 == 0) ? 1320.0 : 880.0;
+                clickBeat = (clickBeat + 1) % 4;
+            }
+
+            if (clickSamplesLeft > 0.0)
+            {
+                const auto envelope = (float) (clickSamplesLeft / (sampleRate * 0.035));
+                const auto phase = (float) (2.0 * juce::MathConstants<double>::pi
+                                            * clickFrequency * (sampleRate * 0.035 - clickSamplesLeft)
+                                            / sampleRate);
+                const auto sample = (float) std::sin (phase) * envelope * envelope * 0.35f;
+
+                outputBuffer.addSample (0, i, sample);
+                outputBuffer.addSample (1, i, sample);
+                clickSamplesLeft -= 1.0;
+            }
+
+            clickPhase -= 1.0;
+        }
+    }
+
     masterPeakL.store (outputBuffer.getMagnitude (0, 0, numSamples), std::memory_order_relaxed);
     masterPeakR.store (outputBuffer.getMagnitude (juce::jmin (1, outputBuffer.getNumChannels() - 1), 0, numSamples),
                        std::memory_order_relaxed);
@@ -769,6 +806,10 @@ void Engine::processGraph (int numSamples)
             if (! node->bypassed.load (std::memory_order_relaxed))
                 node->process (node->buffer, node->midiBuffer);
         }
+
+        if (node->isMidiOutput() && midiOut != nullptr)
+            for (const auto metadata : node->midiBuffer)
+                midiOut->sendMessageNow (metadata.getMessage());
 
         node->updatePeak (node->buffer, numSamples);
 
@@ -872,6 +913,78 @@ Node* Engine::findNode (int nodeId) const
     return nullptr;
 }
 
+int Engine::addMidiOutputNode()
+{
+    const int id = nextId;
+
+    auto node = std::make_unique<MidiOutputNode> (id);
+    node->prepare (sampleRate, blockSize);
+
+    {
+        const juce::SpinLock::ScopedLockType lock (graphLock);
+        positions[id] = defaultPositionForNewNode();
+        entries.push_back ({ id, std::move (node) });
+        ++nextId;
+    }
+
+    rebuildOrder();
+    juce::Logger::writeToLog ("[surface] added MIDI out node " + juce::String (id));
+    notifyGraphChanged();
+    return id;
+}
+
+juce::StringArray Engine::getMidiOutputDevices() const
+{
+    juce::StringArray result { "No output" };
+
+    for (const auto& device : juce::MidiOutput::getAvailableDevices())
+        result.add (device.name);
+
+    return result;
+}
+
+void Engine::setMidiOutputDevice (const juce::String& identifier)
+{
+    const juce::SpinLock::ScopedLockType lock (graphLock);
+
+    midiOutIdentifier = identifier;
+    midiOut = nullptr;
+
+    if (identifier.isEmpty())
+        return;
+
+    for (const auto& device : juce::MidiOutput::getAvailableDevices())
+    {
+        if (device.identifier != identifier)
+            continue;
+
+        midiOut = juce::MidiOutput::openDevice (device.identifier);
+
+        if (midiOut != nullptr)
+            juce::Logger::writeToLog ("[surface] midi out opened: " + device.name);
+        else
+            juce::Logger::writeToLog ("[surface] midi out failed: " + device.name);
+
+        break;
+    }
+}
+
+juce::String Engine::getMidiOutputDevice() const
+{
+    return midiOutIdentifier;
+}
+
+void Engine::sendMidiOut (const juce::MidiMessage& message)
+{
+    if (midiOut == nullptr)
+        return;
+
+    const juce::SpinLock::ScopedTryLockType lock (graphLock);
+
+    if (lock.isLocked())
+        midiOut->sendMessageNow (message);
+}
+
 int Engine::addPlugin (const juce::PluginDescription& description, juce::String& error)
 {
     juce::Logger::writeToLog ("[surface] loading plugin " + description.name + " (" + description.pluginFormatName + ")");
@@ -951,7 +1064,10 @@ void Engine::setNodeMuted (int nodeId, bool shouldMute)
     // no graph notification: mixes poll this state, and rebuilding strips
     // from inside a strip's own click handler would delete it mid-callback
     if (auto* node = findNode (nodeId))
+    {
         node->muted.store (shouldMute, std::memory_order_relaxed);
+        dirty.store (true, std::memory_order_relaxed);
+    }
 }
 
 bool Engine::isNodeMuted (int nodeId) const
@@ -965,7 +1081,10 @@ bool Engine::isNodeMuted (int nodeId) const
 void Engine::setNodeSoloed (int nodeId, bool shouldSolo)
 {
     if (auto* node = findNode (nodeId))
+    {
         node->soloed.store (shouldSolo, std::memory_order_relaxed);
+        dirty.store (true, std::memory_order_relaxed);
+    }
 }
 
 bool Engine::isNodeSoloed (int nodeId) const
@@ -994,7 +1113,10 @@ void Engine::clearSolo()
 void Engine::setNodeGain (int nodeId, float newGain)
 {
     if (auto* node = findNode (nodeId))
+    {
         node->gain.store (newGain, std::memory_order_relaxed);
+        dirty.store (true, std::memory_order_relaxed);
+    }
 }
 
 float Engine::getNodeGain (int nodeId) const
@@ -1193,8 +1315,42 @@ juce::Colour Engine::colourForNode (int index) const
 
 void Engine::notifyGraphChanged()
 {
+    dirty.store (true, std::memory_order_relaxed);
+
     if (onGraphChanged)
         onGraphChanged();
+}
+
+juce::File Engine::getAutosaveFile() const
+{
+    return getAppDir().getChildFile ("autosave.rig");
+}
+
+void Engine::writeAutosaveIfDirty()
+{
+    if (! dirty.load (std::memory_order_relaxed))
+        return;
+
+    const double now = juce::Time::getMillisecondCounterHiRes();
+
+    if (now - lastAutosaveMs < 8000.0)
+        return;
+
+    lastAutosaveMs = now;
+    dirty.store (false, std::memory_order_relaxed);
+
+    saveSession (getAutosaveFile());
+}
+
+void Engine::markCleanExit()
+{
+    dirty.store (false, std::memory_order_relaxed);
+    getAppDir().getChildFile ("clean-exit.txt").replaceWithText ("ok");
+}
+
+bool Engine::lastExitWasCrash() const
+{
+    return crashedLastTime;
 }
 
 //==============================================================================

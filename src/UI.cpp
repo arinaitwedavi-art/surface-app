@@ -798,6 +798,7 @@ void GraphView::showCanvasMenu (juce::Point<int> screenPosition)
     juce::PopupMenu menu;
     menu.addSectionHeader ("Canvas");
     menu.addItem (10, "Add device...");
+    menu.addItem (14, "Add MIDI out node");
     menu.addItem (11, "Scan for plugins...");
     menu.addItem (12, "Arrange nodes");
     menu.addSeparator();
@@ -822,6 +823,11 @@ void GraphView::showCanvasMenu (juce::Point<int> screenPosition)
             safe->scanButton.onClick();
         else if (result == 12)
             safe->arrangeNodes();
+        else if (result == 14)
+        {
+            safe->engine.addMidiOutputNode();
+            safe->repaint();
+        }
         else if (result == 13 && safe->onRequestSettings)
             safe->onRequestSettings();
     });
@@ -999,6 +1005,8 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
                                                      : juce::String ("  effect"));
     else if (node.isInput())
         subtitle = "audio in + midi";
+    else if (node.isMidiOutput())
+        subtitle = "midi out";
     else
         subtitle = "audio out";
 
@@ -1295,6 +1303,20 @@ MixView::MixView (Engine& e)
     : engine (e)
 {
     setOpaque (true);
+
+    clickToggle.setClickingTogglesState (true);
+    clickToggle.setToggleState (engine.isMetronomeOn(), juce::dontSendNotification);
+    clickToggle.onClick = [this] { engine.setMetronomeOn (clickToggle.getToggleState()); };
+    addAndMakeVisible (clickToggle);
+
+    bpmSlider.setSliderStyle (juce::Slider::LinearHorizontal);
+    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 46, 20);
+    bpmSlider.setRange (40.0, 240.0, 1.0);
+    bpmSlider.setValue (engine.getBpm(), juce::dontSendNotification);
+    bpmSlider.setColour (juce::Slider::thumbColourId, SCol::accent);
+    bpmSlider.onValueChange = [this] { engine.setBpm (bpmSlider.getValue()); };
+    addAndMakeVisible (bpmSlider);
+
     rebuild();
     startTimerHz (30);
 }
@@ -1327,7 +1349,7 @@ void MixView::paint (juce::Graphics& g)
     g.setColour (SCol::dim);
     g.setFont (uiFont (11.0f));
     g.drawText ("meters are pre-fader · M mutes · S solos · master trims the output",
-                getLocalBounds().removeFromTop (30).removeFromRight (juce::jmax (0, getWidth() - 70)),
+                getLocalBounds().removeFromTop (30).removeFromRight (juce::jmax (0, getWidth() - 300)),
                 juce::Justification::centredRight, true);
 }
 
@@ -1338,6 +1360,9 @@ void MixView::resized()
     const int gap = 8;
     const int masterWidth = stripWidth + 8;
     int x = 16;
+
+    clickToggle.setBounds (getWidth() - 190, 5, 74, 24);
+    bpmSlider.setBounds (getWidth() - 112, 5, 100, 24);
 
     const int stripHeight = juce::jmax (160, getHeight() - 50);
 
@@ -2819,13 +2844,59 @@ bool DeviceBrowser::keyPressed (const juce::KeyPress& key)
 
 //==============================================================================
 PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor)
-    : DocumentWindow (name, SCol::panel, DocumentWindow::closeButton | DocumentWindow::minimiseButton)
+    : DocumentWindow (name, SCol::panel, DocumentWindow::closeButton
+                                               | DocumentWindow::minimiseButton
+                                               | DocumentWindow::maximiseButton)
 {
     setUsingNativeTitleBar (true);
     setContentOwned (editor, true);
-    setResizable (editor != nullptr && editor->isResizable(), false);
-    centreWithSize (getWidth(), getHeight());
+
+    // always resizable, so the user can drag the window smaller if a plugin is huge
+    setResizable (true, false);
+
+    fitToWorkArea();
     setVisible (true);
+}
+
+void PluginWindow::fitToWorkArea()
+{
+    auto& displays = juce::Desktop::getInstance().getDisplays();
+    auto* display = displays.getDisplayForPoint (juce::Desktop::getInstance().getMousePosition());
+
+    if (display == nullptr)
+        display = displays.getPrimaryDisplay();
+
+    if (display == nullptr)
+        return;
+
+    // logical pixels, so this already accounts for the system scaling
+    const auto area = display->userBounds.toNearestInt();
+    const int maxWidth = juce::jmax (280, area.getWidth() - 40);
+    const int maxHeight = juce::jmax (220, area.getHeight() - 90);
+
+    int width = getWidth();
+    int height = getHeight();
+
+    if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (getContentComponent()))
+    {
+        if (width > maxWidth || height > maxHeight)
+        {
+            const float scale = juce::jmin (1.0f,
+                                            juce::jmin ((float) maxWidth / (float) juce::jmax (1, width),
+                                                        (float) maxHeight / (float) juce::jmax (1, height)));
+
+            editor->setScaleFactor (juce::jmax (0.55f, scale));
+            width = editor->getWidth();
+            height = editor->getHeight();
+        }
+    }
+
+    const int windowWidth = juce::jmin (width, maxWidth);
+    const int windowHeight = juce::jmin (height, maxHeight);
+
+    // title bar sits near the top edge, so minimise / maximise / close are always reachable
+    setBoundsConstrained ({ area.getCentreX() - windowWidth / 2, area.getY() + 20,
+                            windowWidth, windowHeight });
 }
 
 //==============================================================================
@@ -2930,6 +3001,17 @@ SettingsView::SettingsView (Engine& e)
         engine.setVelocityCurve (AppConfig::get().velocityCurve);
     };
     addChildComponent (midiVelocity);
+
+    midiOutput.onChange = [this]
+    {
+        const int index = midiOutput.getSelectedId() - 1;
+
+        if (juce::isPositiveAndBelow (index, midiOutputIds.size()))
+            engine.setMidiOutputDevice (midiOutputIds[index]);
+        else
+            engine.setMidiOutputDevice ({});
+    };
+    addChildComponent (midiOutput);
 
     midiRefresh.onClick = [this] { rebuildMidiInputs(); };
     panicButton.onClick = [this] { engine.panic(); };
@@ -3065,6 +3147,29 @@ void SettingsView::rebuildMidiInputs()
     midiInputButtons.clear();
     midiInputIds.clear();
 
+    midiOutput.clear (juce::dontSendNotification);
+    midiOutputIds.clear();
+    midiOutput.addItem ("No output", 1);
+    midiOutputIds.add (juce::String());
+
+    const auto outputs = juce::MidiOutput::getAvailableDevices();
+
+    for (const auto& output : outputs)
+    {
+        midiOutputIds.add (output.identifier);
+        midiOutput.addItem (output.name, midiOutputIds.size());
+    }
+
+    {
+        const auto current = engine.getMidiOutputDevice();
+        const int index = juce::jmax (0, midiOutputIds.indexOf (current));
+
+        if (index == 0 && current.isNotEmpty())
+            midiOutput.setSelectedId (1, juce::dontSendNotification);
+        else
+            midiOutput.setSelectedId (index + 1, juce::dontSendNotification);
+    }
+
     const auto inputs = juce::MidiInput::getAvailableDevices();
 
     for (const auto& input : inputs)
@@ -3108,6 +3213,7 @@ void SettingsView::showSection (int index)
     for (auto* component : { (juce::Component*) &midiHint, (juce::Component*) &midiMonitor,
                              (juce::Component*) &midiMapInfo, (juce::Component*) &midiChannel,
                              (juce::Component*) &midiTranspose, (juce::Component*) &midiVelocity,
+                             (juce::Component*) &midiOutput,
                              (juce::Component*) &midiRefresh, (juce::Component*) &panicButton,
                              (juce::Component*) &clearMidiMappings })
         component->setVisible (section == midiSection);
@@ -3323,7 +3429,9 @@ void SettingsView::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
         g.drawText ("VELOCITY CURVE", rightX, area.getY() + 152, 180, 14,
                     juce::Justification::centredLeft);
-        g.drawText ("RECENT MIDI", rightX, area.getY() + 240, 180, 14,
+        g.drawText ("MIDI OUTPUT", rightX, area.getY() + 200, 180, 14,
+                    juce::Justification::centredLeft);
+        g.drawText ("RECENT MIDI", rightX, area.getY() + 288, 180, 14,
                     juce::Justification::centredLeft);
     }
     else if (section == sessionSection)
@@ -3380,9 +3488,10 @@ void SettingsView::resized()
     midiChannel.setBounds (rightX, area.getY() + 72, 180, 26);
     midiTranspose.setBounds (rightX, area.getY() + 120, 180, 26);
     midiVelocity.setBounds (rightX, area.getY() + 168, 180, 26);
-    panicButton.setBounds (rightX, area.getY() + 202, 84, 26);
-    clearMidiMappings.setBounds (rightX + 94, area.getY() + 202, 124, 26);
-    midiMonitor.setBounds (rightX, area.getY() + 258, area.getRight() - rightX, 92);
+    midiOutput.setBounds (rightX, area.getY() + 216, 180, 26);
+    panicButton.setBounds (rightX, area.getY() + 250, 84, 26);
+    clearMidiMappings.setBounds (rightX + 94, area.getY() + 250, 124, 26);
+    midiMonitor.setBounds (rightX, area.getY() + 306, area.getRight() - rightX, 92);
     midiMapInfo.setBounds (area.getX(), area.getY() + 282, leftWidth - 10,
                            juce::jmax (36, area.getBottom() - area.getY() - 310));
 
@@ -3461,6 +3570,16 @@ MainComponent::MainComponent (Engine& e)
     addChildComponent (*settingsView);
 
     engine.onGraphChanged = [this] { refreshAll(); };
+
+    if (engine.lastExitWasCrash() && engine.getAutosaveFile().existsAsFile())
+    {
+        juce::String error;
+
+        if (engine.loadSession (engine.getAutosaveFile(), error))
+            juce::Logger::writeToLog ("[surface] recovered autosaved rig");
+        else
+            juce::Logger::writeToLog ("[surface] autosave recovery failed: " + error);
+    }
 
     restyleTree (*this);
 
@@ -3717,6 +3836,7 @@ void MainComponent::newSession()
 void MainComponent::timerCallback()
 {
     engine.pumpMidiEvents();
+    engine.writeAutosaveIfDirty();
 
     const auto status = engine.getAudioStatus() + "    "
                             + juce::String (engine.getKnownPluginCount()) + " devices";

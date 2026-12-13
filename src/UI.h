@@ -232,6 +232,8 @@ private:
 
     Engine& engine;
     juce::OwnedArray<ChannelStrip> strips;
+    juce::ToggleButton clickToggle { "Click" };
+    juce::Slider bpmSlider;
 };
 
 class PadButton : public juce::Component
@@ -366,6 +368,9 @@ class PluginWindow : public juce::DocumentWindow
 public:
     PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor);
     void closeButtonPressed() override { setVisible (false); }
+
+private:
+    void fitToWorkArea();
 };
 
 class DeviceBrowser : public juce::Component,
@@ -445,6 +450,8 @@ private:
     juce::ComboBox midiChannel;
     juce::ComboBox midiTranspose;
     juce::ComboBox midiVelocity;
+    juce::ComboBox midiOutput;
+    juce::StringArray midiOutputIds;
     juce::TextButton midiRefresh { "Rescan" };
     juce::TextButton panicButton { "Panic" };
     juce::TextButton clearMidiMappings { "Clear mappings" };
