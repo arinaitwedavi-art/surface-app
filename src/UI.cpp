@@ -1954,18 +1954,19 @@ void VisualView::saveLayout()
     root.writeTo (engine.getAppDir().getChildFile ("layout.xml"));
 }
 
+
+
 void VisualView::makeDefaultWidgets()
 {
     widgets.clear();
     nextWidgetId = 1;
 
     const int width = canvasArea.getWidth() > 100 ? canvasArea.getWidth() : 900;
-    const int height = canvasArea.getHeight() > 100 ? canvasArea.getHeight() : 420;
 
     const int faderWidth = juce::jlimit (46, 72, width / 14);
     const int gap = 10;
-    const int faderHeight = juce::jlimit (70, juce::jmax (70, height - 150), 150);
     const int top = 24;
+    const int faderHeight = 150;
 
     for (int i = 0; i < 8; ++i)
     {
@@ -1974,13 +1975,13 @@ void VisualView::makeDefaultWidgets()
         widget.type = Widget::Type::fader;
         widget.cc = 20 + i;
         widget.channel = 1;
+        widget.colour = i % 6;
         widget.label = "Fader " + juce::String (i + 1);
         widget.bounds = { 16 + i * (faderWidth + gap), top, faderWidth, faderHeight };
         widgets.push_back (widget);
     }
 
     const int knobTop = top + faderHeight + 30;
-    const int knobSize = 64;
 
     for (int i = 0; i < 4; ++i)
     {
@@ -1989,8 +1990,9 @@ void VisualView::makeDefaultWidgets()
         widget.type = Widget::Type::knob;
         widget.cc = 30 + i;
         widget.channel = 1;
+        widget.colour = i % 6;
         widget.label = "Knob " + juce::String (i + 1);
-        widget.bounds = { 16 + i * (faderWidth + gap), knobTop, knobSize, knobSize + 20 };
+        widget.bounds = { 16 + i * (faderWidth + gap), knobTop, 64, 84 };
         widgets.push_back (widget);
     }
 
@@ -2003,6 +2005,7 @@ void VisualView::makeDefaultWidgets()
         widget.type = Widget::Type::button;
         widget.cc = 40 + i;
         widget.channel = 1;
+        widget.colour = i % 6;
         widget.label = "Button " + juce::String (i + 1);
         widget.bounds = { buttonLeft + i * 64, knobTop + 14, 56, 34 };
         widgets.push_back (widget);
@@ -2033,20 +2036,164 @@ void VisualView::bindToNode (int nodeId)
         return;
 
     engine.setSelectedNode (nodeId);
-    int param = 0;
 
-    for (auto& widget : widgets)
+    // drop the previous device's widgets, keep plain labels
+    widgets.erase (std::remove_if (widgets.begin(), widgets.end(),
+                                   [] (const Widget& widget)
+                                   { return widget.type != Widget::Type::label; }),
+                   widgets.end());
+
+    const int parameterCount = node->getParameterCount();
+
+    struct Pick
     {
-        if (widget.type == Widget::Type::label)
+        int index = -1;
+        Widget::Type type = Widget::Type::knob;
+        juce::String label;
+    };
+
+    std::vector<Pick> picks;
+
+    const auto wantsFader = [] (const juce::String& lower)
+    {
+        return lower.contains ("volume") || lower.contains ("level") || lower.contains ("gain");
+    };
+
+    const auto wantsButton = [] (const juce::String& lower)
+    {
+        return lower.contains ("mute") || lower.contains ("solo") || lower.contains ("bypass")
+            || lower.contains ("scene") || lower.contains ("program") || lower.contains ("articulation")
+            || lower.contains ("keyswitch") || lower.contains ("key switch")
+            || lower.contains ("enable") || lower.contains ("on/off");
+    };
+
+    const auto wantsKnob = [] (const juce::String& lower)
+    {
+        return lower.contains ("release") || lower.contains ("reverb") || lower.contains ("decay")
+            || lower.contains ("attack") || lower.contains ("sustain") || lower.contains ("rate")
+            || lower.contains ("size") || lower.contains ("time") || lower.contains ("mix")
+            || lower.contains ("amount") || lower.contains ("depth") || lower.contains ("feedback")
+            || lower.contains ("cutoff") || lower.contains ("resonance") || lower.contains ("pan")
+            || lower.contains ("tone") || lower.contains ("bright") || lower.contains ("wet")
+            || lower.contains ("dry");
+    };
+
+    for (int i = 0; i < parameterCount; ++i)
+    {
+        const auto name = node->getParameterName (i);
+        const auto lower = name.toLowerCase();
+
+        if (name.isEmpty())
             continue;
 
-        if (param >= node->getParameterCount())
-            break;
+        Pick pick;
+        pick.index = i;
+        pick.label = name;
 
+        if (wantsFader (lower))
+            pick.type = Widget::Type::fader;
+        else if (wantsButton (lower))
+            pick.type = Widget::Type::button;
+        else if (wantsKnob (lower))
+            pick.type = Widget::Type::knob;
+        else
+            continue;   // nothing we can usefully show
+
+        picks.push_back (pick);
+    }
+
+    // a plugin whose parameters are all unnamed still deserves controls
+    if (picks.empty())
+    {
+        for (int i = 0; i < juce::jmin (8, parameterCount); ++i)
+        {
+            const auto name = node->getParameterName (i);
+
+            if (name.isEmpty())
+                continue;
+
+            picks.push_back ({ i, Widget::Type::knob, name });
+        }
+    }
+
+    const int width = canvasArea.getWidth() > 100 ? canvasArea.getWidth() : 900;
+
+    const int faderWidth = juce::jlimit (46, 72, width / 14);
+    const int faderGap = 10;
+    const int knobSize = 64;
+    int x = 16;
+    int y = 24;
+    int inRow = 0;
+
+    auto nextPosition = [&] (int itemWidth, int itemHeight, int perRow) -> juce::Rectangle<int>
+    {
+        if (inRow == perRow)
+        {
+            inRow = 0;
+            x = 16;
+            y += itemHeight + 26;
+        }
+
+        const juce::Rectangle<int> bounds (x, y, itemWidth, itemHeight);
+        x += itemWidth + faderGap;
+        ++inRow;
+        return bounds;
+    };
+
+    for (const auto& pick : picks)
+    {
+        if (pick.type == Widget::Type::fader)
+        {
+            Widget widget;
+            widget.id = nextWidgetId++;
+            widget.type = Widget::Type::fader;
+            widget.nodeId = nodeId;
+            widget.paramIndex = pick.index;
+            widget.label = pick.label;
+            widget.colour = (int) (widget.id % 6);
+            widget.bounds = nextPosition (faderWidth, 150, juce::jmax (2, (width - 32) / (faderWidth + faderGap)));
+            widgets.push_back (widget);
+        }
+    }
+
+    inRow = 0;
+    x = 16;
+    y += 176;
+
+    for (const auto& pick : picks)
+    {
+        if (pick.type != Widget::Type::knob)
+            continue;
+
+        Widget widget;
+        widget.id = nextWidgetId++;
+        widget.type = Widget::Type::knob;
         widget.nodeId = nodeId;
-        widget.paramIndex = param;
-        widget.label = node->getParameterName (param);
-        ++param;
+        widget.paramIndex = pick.index;
+        widget.label = pick.label;
+        widget.colour = (int) (widget.id % 6);
+        widget.bounds = nextPosition (knobSize, knobSize + 20, juce::jmax (2, (width - 32) / (knobSize + faderGap)));
+        widgets.push_back (widget);
+    }
+
+    inRow = 0;
+    x = 16;
+    y += 116;
+
+    for (const auto& pick : picks)
+    {
+        if (pick.type != Widget::Type::button)
+            continue;
+
+        Widget widget;
+        widget.id = nextWidgetId++;
+        widget.type = Widget::Type::button;
+        widget.nodeId = nodeId;
+        widget.paramIndex = pick.index;
+        widget.label = pick.label;
+        widget.colour = (int) (widget.id % 6);
+        widget.bounds = nextPosition (96, 34, juce::jmax (2, (width - 32) / 106));
+        widgets.push_back (widget);
     }
 
     layoutLoaded = true;
@@ -2058,6 +2205,8 @@ void VisualView::bindToNode (int nodeId)
 void VisualView::setEditMode (bool shouldEdit)
 {
     editMode = shouldEdit;
+    animating = true;
+    startTimerHz (60);
     editButton.setButtonText (editMode ? "Done" : "Edit");
     editButton.setColour (juce::TextButton::buttonColourId,
                           editMode ? SCol::accentDim : SCol::panelAlt);
@@ -2297,6 +2446,22 @@ void VisualView::timerCallback()
     engine.pumpMidiEvents();
     syncFromPlugin();
 
+    if (animating)
+    {
+        const float target = editMode ? 1.0f : 0.0f;
+        inspectorSlide += (target - inspectorSlide) * 0.35f;
+
+        if (std::abs (target - inspectorSlide) < 0.01f)
+        {
+            inspectorSlide = target;
+            animating = false;
+            startTimerHz (10);
+        }
+
+        resized();
+        repaint();
+    }
+
     int channel = 0;
     const int learnedCc = engine.takeLearnedCc (channel);
 
@@ -2413,7 +2578,9 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
                                           juce::Colour (0xffa78bfa), juce::Colour (0xfffbbf24),
                                           juce::Colour (0xfff472b6), juce::Colour (0xff94a3b8) };
 
-    const auto colour = colours[juce::jlimit (0, 5, widget.colour)];
+    const auto colour = widget.id == pressedWidget
+                            ? colours[juce::jlimit (0, 5, widget.colour)].brighter (0.28f)
+                            : colours[juce::jlimit (0, 5, widget.colour)];
     const auto area = widget.bounds;
 
     if (widget.type == Widget::Type::fader)
@@ -2532,8 +2699,8 @@ void VisualView::resized()
 
     if (editMode)
     {
-        const int inspectorHeight = juce::jlimit (130, 200, area.getHeight() - 90);
-        inspectorArea = area.removeFromBottom (juce::jmax (120, inspectorHeight));
+        const int targetHeight = juce::jlimit (130, 200, area.getHeight() - 90);
+        inspectorArea = area.removeFromBottom (juce::jmax (0, (int) ((float) targetHeight * inspectorSlide)));
         inspectorArea = inspectorArea.reduced (10, 0);
     }
     else
@@ -2641,6 +2808,7 @@ void VisualView::mouseDown (const juce::MouseEvent& e)
         return;
 
     selectedWidget = hit;
+    pressedWidget = hit;
 
     if (auto* widget = findWidget (hit))
     {
@@ -2761,6 +2929,16 @@ void VisualView::mouseUp (const juce::MouseEvent&)
                                       - widgets.begin());
             setWidgetValue (index, 0.0f);
         }
+
+    if (pressedWidget >= 0)
+    {
+        pressedWidget = -1;
+
+        if (! animating)
+            startTimerHz (10);
+
+        repaint (canvasArea);
+    }
 
     draggingWidget = -1;
 }

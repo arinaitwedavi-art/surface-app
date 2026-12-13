@@ -318,6 +318,9 @@ private:
 
     int draggingWidget = -1;
     bool resizingWidget = false;
+    int pressedWidget = -1;
+    float inspectorSlide = 0.0f;
+    bool animating = false;
     float dragStartValue = 0.0f;
     juce::Point<int> dragStart;
     juce::Rectangle<int> dragBounds;
