@@ -334,17 +334,15 @@ void SurfaceLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& 
     auto bounds = button.getLocalBounds().toFloat().reduced (0.5f);
     const bool on = button.getToggleState() || shouldDrawButtonAsDown;
 
-    // solid fills only: no dimmed accent, no coloured outline
-    if (on)
-    {
-        g.setColour (backgroundColour);
-        g.fillRoundedRectangle (bounds, 4.0f);
-    }
-    else
-    {
-        g.setColour (shouldDrawButtonAsHighlighted ? SCol::panelAlt.brighter (0.12f) : SCol::panelAlt);
-        g.fillRoundedRectangle (bounds, 4.0f);
-    }
+    // solid fills only, and always the button's own colour: PANIC stays red,
+    // mute stays red, solo stays orange, everything else is panelAlt
+    auto fill = backgroundColour;
+
+    if (shouldDrawButtonAsHighlighted && ! on)
+        fill = fill.brighter (0.12f);
+
+    g.setColour (fill);
+    g.fillRoundedRectangle (bounds, 4.0f);
 }
 
 void SurfaceLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button,
@@ -603,7 +601,7 @@ void HeaderBar::paint (juce::Graphics& g)
 
     g.setColour (SCol::text);
     g.setFont (uiFont (13.0f, true));
-    g.drawText ("SURFACE", 26, 0, 84, getHeight(), juce::Justification::centredLeft);
+    g.drawText ("SURFACE", 46, 0, 96, getHeight(), juce::Justification::centredLeft);
 
     // the moving underline is the only decoration on the tab row
     g.setColour (SCol::accent);
@@ -628,7 +626,7 @@ void HeaderBar::resized()
     const int tabHeight = 28;
     const int tabWidth = 74;
 
-    int x = 140;   // clear of the logo and the name
+    int x = 156;   // clear of the logo and the name
 
     for (auto& tab : tabs)
     {
