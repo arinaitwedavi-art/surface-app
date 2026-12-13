@@ -50,7 +50,7 @@ void applyAccent (int index)
     if (auto* look = dynamic_cast<SurfaceLookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
     {
         look->refreshColours();
-        look->sendLookAndFeelChange();
+        juce::LookAndFeel::setDefaultLookAndFeel (look);
     }
 }
 
@@ -77,6 +77,9 @@ void AppConfig::load()
     scanAtStartup = file.getBoolValue ("scanAtStartup", false);
     showCanvasTips = file.getBoolValue ("showCanvasTips", true);
     rememberWindow = file.getBoolValue ("rememberWindow", true);
+    midiChannelFilter = file.getIntValue ("midiChannelFilter", 0);
+    midiTranspose = file.getIntValue ("midiTranspose", 0);
+    velocityCurve = file.getIntValue ("velocityCurve", 0);
 }
 
 void AppConfig::save()
@@ -88,6 +91,9 @@ void AppConfig::save()
     file.setValue ("scanAtStartup", scanAtStartup);
     file.setValue ("showCanvasTips", showCanvasTips);
     file.setValue ("rememberWindow", rememberWindow);
+    file.setValue ("midiChannelFilter", midiChannelFilter);
+    file.setValue ("midiTranspose", midiTranspose);
+    file.setValue ("velocityCurve", velocityCurve);
     file.saveIfNeeded();
 }
 
@@ -2669,8 +2675,13 @@ SettingsView::SettingsView (Engine& e)
     for (int channel = 1; channel <= 16; ++channel)
         midiChannel.addItem ("Channel " + juce::String (channel), channel + 1);
 
-    midiChannel.setSelectedId (1, juce::dontSendNotification);
-    midiChannel.onChange = [this] { engine.setMidiChannelFilter (midiChannel.getSelectedId() - 1); };
+    midiChannel.setSelectedId (AppConfig::get().midiChannelFilter + 1, juce::dontSendNotification);
+    midiChannel.onChange = [this]
+    {
+        AppConfig::get().midiChannelFilter = midiChannel.getSelectedId() - 1;
+        AppConfig::get().save();
+        engine.setMidiChannelFilter (AppConfig::get().midiChannelFilter);
+    };
     addChildComponent (midiChannel);
 
     for (int semitones = -24; semitones <= 24; ++semitones)
@@ -2679,15 +2690,25 @@ SettingsView::SettingsView (Engine& e)
                                                     + juce::String (semitones),
                                semitones + 25);
 
-    midiTranspose.setSelectedId (25, juce::dontSendNotification);
-    midiTranspose.onChange = [this] { engine.setMidiTranspose (midiTranspose.getSelectedId() - 25); };
+    midiTranspose.setSelectedId (AppConfig::get().midiTranspose + 25, juce::dontSendNotification);
+    midiTranspose.onChange = [this]
+    {
+        AppConfig::get().midiTranspose = midiTranspose.getSelectedId() - 25;
+        AppConfig::get().save();
+        engine.setMidiTranspose (AppConfig::get().midiTranspose);
+    };
     addChildComponent (midiTranspose);
 
     midiVelocity.addItem ("Linear", 1);
     midiVelocity.addItem ("Soft", 2);
     midiVelocity.addItem ("Hard", 3);
-    midiVelocity.setSelectedId (1, juce::dontSendNotification);
-    midiVelocity.onChange = [this] { engine.setVelocityCurve (midiVelocity.getSelectedId() - 1); };
+    midiVelocity.setSelectedId (AppConfig::get().velocityCurve + 1, juce::dontSendNotification);
+    midiVelocity.onChange = [this]
+    {
+        AppConfig::get().velocityCurve = midiVelocity.getSelectedId() - 1;
+        AppConfig::get().save();
+        engine.setVelocityCurve (AppConfig::get().velocityCurve);
+    };
     addChildComponent (midiVelocity);
 
     midiRefresh.onClick = [this] { rebuildMidiInputs(); };
@@ -3140,6 +3161,10 @@ void SettingsView::timerCallback()
 MainComponent::MainComponent (Engine& e)
     : engine (e)
 {
+    engine.setMidiChannelFilter (AppConfig::get().midiChannelFilter);
+    engine.setMidiTranspose (AppConfig::get().midiTranspose);
+    engine.setVelocityCurve (AppConfig::get().velocityCurve);
+
     header.onTabSelected = [this] (int index) { setTab (index); };
     addAndMakeVisible (header);
 

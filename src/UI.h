@@ -48,6 +48,9 @@ struct AppConfig
     bool scanAtStartup = false;
     bool showCanvasTips = true;
     bool rememberWindow = true;
+    int midiChannelFilter = 0;
+    int midiTranspose = 0;
+    int velocityCurve = 0;
 };
 
 class WindowHost
