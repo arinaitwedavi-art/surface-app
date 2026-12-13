@@ -2,67 +2,45 @@
 
 ## HANDOFF STATUS (read first)
 
-- `main` is green at `15ed062`. The working tree is clean. Nothing below is
-  half-applied to the repo.
-- `pending/metronome-and-ui.patch` is an UNAPPLIED 810-line diff, and
-  `pending/Metronome.h` is a NEW file that the patch expects at `src/Metronome.h`.
-  Apply with:
-      copy pending\Metronome.h src\Metronome.h
-      git apply pending\metronome-and-ui.patch
-- The patch is INCOMPLETE. It will NOT link as-is. It contains, working:
-  * Full metronome engine in `Engine.h/.cpp`: `MetronomeEngine` (from
-    `src/Metronome.h`), styles list with built-ins "Simple" (procedural tick)
-    and "Worship 50" (the real recorded click + hats/bell bed from
-    `assets/metronome/*.h`), load/save/add/delete of user styles under
-    `%APPDATA%\Surface\metronomes\`, and the audio callback now mixing the
-    engine AFTER master gain.
-  * Bug fixes: parameter cap removed (combo and learn snapshot uncapped),
-    part rows cleared when their node is removed, `sampleRate`/`blockSize`
-    written under `graphLock` in `audioDeviceAboutToStart`.
-  * UI: window buttons are full header height (corner-clickable when
-    maximised), pitch/MOD strip is 124 px with 44 px sliders, plugin windows
-    always fit when the fit setting is on (remembered bounds only when off),
-    the button under each fader is a MUTE for that fader (`Widget::pairId`,
-    `storedValue`, `applyPairMute`, persisted in layout-v2.xml), Mix gains a
-    style combo, hats+bell toggle and two volume sliders.
-- The patch is MISSING these, and they are your first jobs after applying:
-  1. `ChannelStrip` in the patched `UI.h` declares `mouseDown`,
-     `mouseDoubleClick` and `showStripMenu()` with NO implementations in
-     `UI.cpp` — the link will fail. Either implement them (right-click menu:
-     six colour presets via `engine.setNodeColour`, rename via an AlertWindow
-     text editor calling `engine.renameNode`; double-click resets the fader
-     to 1.0 via `engine.setNodeGain`) or delete the three declarations.
-  2. `SettingsView` in the patched `UI.h` has `nav[9]`, a `metroSection`
-     enum value and eight metronome members, but `UI.cpp` still has the
-     8-item names array, `for (i < 8)` loops and `jlimit (0, 7, index)`.
-     Finish it: nine nav names with "Metronome" between MIDI and Routing,
-     loops `i < 9`, `jlimit (0, 8, index)`, nav height divided by 9,
-     visibility for the new members in `showSection`, bounds in `resized`,
-     a section title in `paint`, and wiring:
-       - style combo from `engine.getMetronomeStyles()`, select
-         `engine.getMetronomeStyle()`, onChange → `engine.setMetronomeStyle`
-       - Delete button → `engine.deleteMetronomeStyle (current)`, disabled
-         for built-ins, then `rebuildMetronomeStyles()`
-       - Add button → two FileChoosers (click WAV required, pattern WAV
-         optional), then a name via AlertWindow text editor, then
-         `engine.addMetronomeStyle (name, click, pattern, error)`; show
-         `error` on failure; refresh the combo
-       - hats+bell toggle → `engine.setPatternEnabled`
-       - spacing combo (Every beat / Every 2 beats) → `engine.setClickEveryNBeats`
-       - two volume sliders → `engine.setClickVolume` / `setPatternVolume`
-     The Mix page's controls already exist in the patch; call
-     `rebuildMetronomeControls()` from `MixView::rebuild` too.
-  3. Not started at all: `MainComponent::keyPressed` additions —
-     Ctrl+1..4 tab switching, Ctrl+P panic, Ctrl+E toggles Visual edit mode,
-     Space toggles the metronome, Escape closes the device browser; and the
-     status line in `MainComponent::timerCallback` appending
-     "· Click <style> <bpm> BPM" when the metronome is on.
-- Rules: apply the patch before new work; never push a red build (CI is the
-  only compiler — windows-2022, ~4 minutes); one agent edits at a time;
-  screenshot at 130% app zoom on a 150% DPI screen before calling UI work
-  done; verify against section 5.
+Committed at `5362061`. `main` builds green; the metronome is implemented.
 
-State of the repo this order was written against: `main` at `15ed062`.
+Done since this order was written:
+- Metronome engine `src/Metronome.h` (hand-off DSP, injectable samples), styles
+  "Simple" and "Worship 50" (real recorded click + 230400-frame bed), user
+  styles add/delete under `%APPDATA%\Surface\metronomes\`, mixed after master
+  gain. Verified from the log: `metronome style 'Worship 50': click 6720
+  frames, bed 230400 frames` and `prepared ... at 48000 Hz`.
+- Settings has nine sections including Metronome (style list, Add/Delete,
+  hats+bell, spacing, two volumes). Mix has style/click/bpm/hats/volumes,
+  laid out clear of the Master strip.
+- Parameter list and learn are uncapped; window buttons are full header
+  height; plugin windows always fit when the fit setting is on; the button
+  under each fader is a mute; parts are cleared when a device is removed;
+  Mix meters have peak hold.
+- Shortcuts: Ctrl+1..4 tabs, Ctrl+P panic, Ctrl+E Visual edit, Space toggles
+  the click, Escape closes the device browser; status shows click style+BPM.
+
+NOT verified, do not claim it works: the Metronome settings page has never
+been seen on screen (the test harness could not click the settings nav), and
+nobody has heard the metronome. Everything else listed above was seen running
+except audio content.
+
+Remaining work, in order:
+1. Section 3 of this file: the UI perfection pass (radii, no strokes on flat
+   controls, one type scale, ghost empty states, light-mode parity).
+2. `DeviceBrowser::keyPressed` — Escape while the search box has focus.
+3. Plugin editor ownership in `MainComponent::openPluginEditor` (JUCE rules).
+4. Delete or use the unused engine functions listed in the PDF.
+5. Prove the Metronome page visually and the click by ear.
+
+`pending/metronome-and-ui.patch` is now APPLIED and should be deleted along
+with `pending/Metronome.h`; `src/Metronome.h` is the live copy.
+
+---
+
+# Original work order
+
+State of the repo this part was written against: `main` at `15ed062`.
 Everything below is verified against the actual source. Nothing in this list is
 optional polish; items in section 1 are bugs users have hit, section 2 is the
 metronome feature, section 3 is the UI audit, section 4 is cheap add-ins.
