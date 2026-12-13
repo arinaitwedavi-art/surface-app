@@ -2266,6 +2266,11 @@ void Engine::setMetronomeStyle (const juce::String& name)
     auto engine = std::make_unique<MetronomeEngine>();
     engine->prepare (sampleRate, chosen->click, chosen->bed);
 
+    juce::Logger::writeToLog ("[surface] metronome style '" + chosen->name + "' prepared: click frames "
+                              + juce::String ((int) (chosen->click.size() / 2))
+                              + ", bed frames " + juce::String ((int) (chosen->bed.size() / 2))
+                              + " at " + juce::String (sampleRate, 0) + " Hz");
+
     {
         const juce::SpinLock::ScopedLockType lock (graphLock);
         activeMetronomeStyle = chosen->name;

@@ -1613,23 +1613,29 @@ void MixView::resized()
     const int masterWidth = stripWidth + 8;
     int x = 16;
 
-    const int right = getWidth() - 8;
-    clickToggle.setBounds (right - 560, 5, 74, 24);
-    patternToggle.setBounds (right - 480, 5, 92, 24);
-    metroStyle.setBounds (right - 380, 5, 130, 24);
-    bpmSlider.setBounds (right - 242, 5, 110, 24);
-    clickVolume.setBounds (right - 122, 5, 110, 24);
-    patternVolume.setBounds (right - 118, 29, 110, 22);
-
     const int stripHeight = juce::jmax (160, getHeight() - 50);
+
+    // the metronome controls stop short of the master strip, or they sit under it
+    const int masterX = juce::jmax (16 + 12, getWidth() - masterWidth - 16);
+    const int controlsRight = juce::jmax (260, masterX - 12);
+    int cx = juce::jmax (200, controlsRight - 436);
+
+    clickToggle.setBounds (cx, 4, 74, 24);
+    cx += 80;
+    patternToggle.setBounds (cx, 4, 96, 24);
+    cx += 102;
+    metroStyle.setBounds (cx, 4, juce::jmax (90, controlsRight - cx - 116), 24);
+    bpmSlider.setBounds (controlsRight - 110, 4, 110, 24);
+
+    clickVolume.setBounds (controlsRight - 250, 30, 118, 22);
+    patternVolume.setBounds (controlsRight - 124, 30, 118, 22);
 
     for (int i = 0; i < strips.size(); ++i)
     {
         if (i == strips.size() - 1)
         {
             // master sits hard right, separated from the device strips
-            strips[i]->setBounds (juce::jmax (x + 12, getWidth() - masterWidth - 16), 34,
-                                  masterWidth, stripHeight);
+            strips[i]->setBounds (masterX, 34, masterWidth, stripHeight);
             continue;
         }
 
