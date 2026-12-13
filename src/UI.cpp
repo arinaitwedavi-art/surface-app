@@ -1,5 +1,9 @@
 #include "UI.h"
 
+#if SURFACE_HAS_LOGO
+ #include <BinaryData.h>
+#endif
+
 #include <algorithm>
 #include <cmath>
 
@@ -570,8 +574,21 @@ void HeaderBar::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::panel);
 
-    g.setColour (SCol::accent);
-    g.fillRect (12.0f, (float) getHeight() * 0.5f - 5.0f, 9.0f, 10.0f);
+   #if SURFACE_HAS_LOGO
+    static const juce::Image logo = juce::ImageFileFormat::loadFrom (BinaryData::ivoryhost_png,
+                                                                      (size_t) BinaryData::ivoryhost_pngSize);
+
+    if (logo.isValid())
+    {
+        g.drawImage (logo, 12, (getHeight() - 24) / 2, 24, 24,
+                     0, 0, logo.getWidth(), logo.getHeight());
+    }
+    else
+   #endif
+    {
+        g.setColour (SCol::accent);
+        g.fillRect (12.0f, (float) getHeight() * 0.5f - 5.0f, 9.0f, 10.0f);
+    }
 
     g.setColour (SCol::text);
     g.setFont (uiFont (13.0f, true));
@@ -778,7 +795,6 @@ void GraphView::showNodeMenu (int nodeId, juce::Point<int> screenPosition)
                   editable, engine.isNodeBypassed (nodeId));
     menu.addItem (3, "Rename...");
     menu.addItem (6, "Duplicate device", editable);
-    menu.addItem (7, "Show controls on Visual", editable);
 
     juce::PopupMenu colours;
     const juce::Colour presets[6] { juce::Colour (0xff2dd4bf), juce::Colour (0xff60a5fa),
@@ -820,11 +836,6 @@ void GraphView::showNodeMenu (int nodeId, juce::Point<int> screenPosition)
         else if (result == 6)
         {
             safe->engine.duplicateNode (nodeId);
-        }
-        else if (result == 7)
-        {
-            if (safe->onShowControls)
-                safe->onShowControls (nodeId);
         }
         else if (result >= 20 && result <= 25)
         {
@@ -1781,6 +1792,35 @@ VisualView::VisualView (Engine& e)
     };
     addChildComponent (midiClear);
 
+    quickLearn.setColour (juce::TextButton::buttonColourId, SCol::accentDim);
+    quickLearn.onClick = [this]
+    {
+        auto* widget = findWidget (selectedWidget);
+
+        if (widget == nullptr)
+        {
+            inspectorStatus.setText ("Select a widget first", juce::dontSendNotification);
+            return;
+        }
+
+        const int nodeId = widget->nodeId >= 0 ? widget->nodeId : engine.getSelectedNode();
+
+        if (nodeId < 0)
+        {
+            inspectorStatus.setText ("Select a plugin device first", juce::dontSendNotification);
+            return;
+        }
+
+        engine.beginParameterLearn (nodeId);
+        engine.beginCcLearn (nodeId, widget->paramIndex);
+        inspectorStatus.setText ("Quick learn: move a plugin control, then a fader",
+                                 juce::dontSendNotification);
+
+        if (onOpenEditor)
+            onOpenEditor (nodeId);
+    };
+    addChildComponent (quickLearn);
+
     showOnPhone.setClickingTogglesState (true);
     showOnPhone.onClick = [this]
     {
@@ -1869,7 +1909,7 @@ VisualView::VisualView (Engine& e)
     modLabel.setText ("MOD", juce::dontSendNotification);
     addAndMakeVisible (modLabel);
 
-    pitch.setSliderStyle (juce::Slider::LinearHorizontal);
+    pitch.setSliderStyle (juce::Slider::LinearVertical);
     pitch.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     pitch.setRange (0.0, 16383.0, 1.0);
     pitch.setValue (8192.0, juce::dontSendNotification);
@@ -1884,7 +1924,7 @@ VisualView::VisualView (Engine& e)
     };
     addAndMakeVisible (pitch);
 
-    mod.setSliderStyle (juce::Slider::LinearHorizontal);
+    mod.setSliderStyle (juce::Slider::LinearVertical);
     mod.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     mod.setRange (0.0, 127.0, 1.0);
     mod.setValue (0.0, juce::dontSendNotification);
@@ -1993,6 +2033,18 @@ bool VisualView::loadLayout()
                [] (const Widget& a, const Widget& b) { return a.id < b.id; });
 
     layoutNeedsScaling = true;
+
+    // a layout saved before per-widget colours existed would render one colour
+    bool allSameColour = true;
+
+    for (size_t i = 1; i < widgets.size(); ++i)
+        if (widgets[i].colour != widgets[0].colour)
+            allSameColour = false;
+
+    if (allSameColour)
+        for (size_t i = 0; i < widgets.size(); ++i)
+            widgets[i].colour = (int) (i % 10);
+
     return ! widgets.empty();
 }
 
@@ -2042,7 +2094,7 @@ void VisualView::makeDefaultWidgets()
     const int faderWidth = juce::jlimit (46, 72, width / 14);
     const int gap = 10;
     const int top = 20;
-    const int faderHeight = juce::jlimit (90, 170, height - 150);
+    const int faderHeight = juce::jlimit (120, 230, height - 110);
 
     for (int i = 0; i < 8; ++i)
     {
@@ -2198,7 +2250,7 @@ void VisualView::bindToNode (int nodeId)
     const int faderWidth = juce::jlimit (46, 72, width / 14);
     const int faderGap = 10;
     const int knobSize = 64;
-    const int faderHeight = juce::jlimit (90, 170, canvasHeight - 150);
+    const int faderHeight = juce::jlimit (120, 230, canvasHeight - 110);
     int x = 16;
     int y = 20;
     int inRow = 0;
@@ -2335,6 +2387,7 @@ void VisualView::updateInspector()
 
     midiLearn.setVisible (midiTab);
     midiClear.setVisible (midiTab);
+    quickLearn.setVisible (midiTab);
     showOnPhone.setVisible (midiTab);
 
     labelEditor.setVisible (styleTab);
@@ -2391,14 +2444,21 @@ void VisualView::rebuildParameterList()
 
     auto* widget = findWidget (selectedWidget);
 
-    if (widget == nullptr)
-        return;
+    int nodeId = engine.getSelectedNode();
 
-    auto* node = dynamic_cast<PluginNode*> (engine.findNode (widget->nodeId >= 0 ? widget->nodeId
-                                                                                : engine.getSelectedNode()));
+    if (widget != nullptr && widget->nodeId >= 0)
+        nodeId = widget->nodeId;
+
+    auto* node = dynamic_cast<PluginNode*> (engine.findNode (nodeId));
 
     if (node == nullptr)
+    {
+        parameterBox.setEnabled (false);
+        parameterBox.addItem ("Select a plugin in Wiring", 1);
         return;
+    }
+
+    parameterBox.setEnabled (true);
 
     const int count = juce::jmin (300, node->getParameterCount());
 
@@ -2408,7 +2468,7 @@ void VisualView::rebuildParameterList()
         parameterBox.addItem (name.isNotEmpty() ? name : "Parameter " + juce::String (i + 1), i + 1);
     }
 
-    if (widget->paramIndex >= 0)
+    if (widget != nullptr && widget->paramIndex >= 0)
         parameterBox.setSelectedId (widget->paramIndex + 1, juce::dontSendNotification);
 }
 
@@ -2680,10 +2740,10 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
 
     if (widget.type == Widget::Type::fader)
     {
-        // liquid tank: ~1 cm wide, solid colour rising to the value
-        const int trackWidth = 20;
-        const int trackTop = area.getY() + 18;
-        const int trackBottom = area.getBottom() - 20;
+        // liquid tank: one solid block of colour, width follows the widget
+        const int trackWidth = juce::jlimit (12, 64, area.getWidth() - 16);
+        const int trackTop = area.getY() + 16;
+        const int trackBottom = area.getBottom() - 18;
         const auto track = juce::Rectangle<int> (area.getCentreX() - trackWidth / 2, trackTop,
                                                  trackWidth, juce::jmax (10, trackBottom - trackTop));
 
@@ -2743,11 +2803,6 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
                                        knobArea.getCentreX() + std::cos (angle - juce::MathConstants<float>::halfPi) * knobArea.getWidth() * 0.36f,
                                        knobArea.getCentreY() + std::sin (angle - juce::MathConstants<float>::halfPi) * knobArea.getHeight() * 0.36f),
                     2.0f);
-
-        g.setColour (SCol::dim);
-        g.setFont (uiFont (9.5f));
-        g.drawText (widget.label, area.getX(), area.getBottom() - 16, area.getWidth(), 14,
-                    juce::Justification::centred);
     }
     else if (widget.type == Widget::Type::button)
     {
@@ -2774,6 +2829,14 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
         g.drawRoundedRectangle (area.toFloat().expanded (2.0f), 6.0f, 1.5f);
         g.fillRect (area.getRight() - 7, area.getBottom() - 7, 9, 9);
     }
+
+    if (editMode && selectedWidget >= 0 && widget.id == selectedWidget
+        && (engine.isCcLearning() || engine.isParameterLearning()))
+    {
+        // obvious "waiting for a move" state
+        g.setColour (SCol::accent.withAlpha (0.75f));
+        g.drawRoundedRectangle (area.toFloat().expanded (4.0f), 8.0f, 2.0f);
+    }
 }
 
 void VisualView::resized()
@@ -2781,9 +2844,18 @@ void VisualView::resized()
     auto area = getLocalBounds();
     toolbarArea = {};
 
-    keyboardArea = area.removeFromBottom (76);
-    performArea = area.removeFromBottom (46);
-    performArea = performArea.reduced (10, 4);
+    auto bottomStrip = area.removeFromBottom (92);
+    performArea = bottomStrip.removeFromLeft (104);
+    keyboardArea = bottomStrip;
+
+    pitchLabel.setBounds (performArea.getX() + 6, performArea.getY(), 16, 14);
+    modLabel.setBounds (performArea.getX() + 56, performArea.getY(), 16, 14);
+
+    const int sliderTop = performArea.getY() + 18;
+    const int sliderHeight = juce::jmax (30, performArea.getHeight() - 22);
+
+    pitch.setBounds (performArea.getX() + 8, sliderTop, 34, sliderHeight);
+    mod.setBounds (performArea.getX() + 58, sliderTop, 34, sliderHeight);
 
     if (editMode)
     {
@@ -2836,22 +2908,19 @@ void VisualView::resized()
         layoutNeedsScaling = false;
     }
 
-    pitchLabel.setBounds (performArea.getX() + 10, performArea.getY() - 2, 42, 16);
-    pitch.setBounds (performArea.getX() + 56, performArea.getY() - 2, performArea.getWidth() - 66, 18);
-    modLabel.setBounds (performArea.getX() + 10, performArea.getY() + 24, 42, 16);
-    mod.setBounds (performArea.getX() + 56, performArea.getY() + 24, performArea.getWidth() - 66, 18);
-
     if (keyboard != nullptr)
     {
-        keyboard->setBounds (10, keyboardArea.getY(), juce::jmax (100, getWidth() - 116),
-                             keyboardArea.getHeight() - 6);
+        keyboard->setBounds (keyboardArea.getX() + 6, keyboardArea.getY(),
+                             juce::jmax (100, keyboardArea.getWidth() - 108),
+                             keyboardArea.getHeight());
 
         // white keys stretch so the keyboard always fills its strip
         keyboard->setKeyWidth (juce::jmax (8.0f,
                                            (float) keyboard->getWidth() / 36.0f));
 
-        octaveDown.setBounds (getWidth() - 98, keyboardArea.getY() + 26, 88, 26);
-        octaveUp.setBounds (getWidth() - 98, keyboardArea.getY() + 56, 88, 26);
+        const int buttonX = keyboardArea.getRight() - 94;
+        octaveDown.setBounds (buttonX, keyboardArea.getY() + 20, 88, 26);
+        octaveUp.setBounds (buttonX, keyboardArea.getY() + 50, 88, 26);
     }
 
     const int contentX = inspectorArea.getX() + 12;
@@ -2882,6 +2951,8 @@ void VisualView::resized()
 
     midiLearn.setBounds (contentX, y, half, 26);
     midiClear.setBounds (contentX + half + 6, y, half, 26);
+    y += 34;
+    quickLearn.setBounds (contentX, y, contentW, 26);
     y += 34;
     showOnPhone.setBounds (contentX, y, contentW, 24);
     y += 30;
@@ -4298,12 +4369,6 @@ MainComponent::MainComponent (Engine& e)
     };
     graphView->onRequestSettings = [this] { setTab (settings); };
     graphView->onAddDevice = [this] { openDeviceBrowser(); };
-    graphView->onShowControls = [this] (int nodeId)
-    {
-        engine.setSelectedNode (nodeId);
-        setTab (visual);
-        visualView->bindToNode (nodeId);
-    };
     addChildComponent (*graphView);
 
     mixView = std::make_unique<MixView> (engine);

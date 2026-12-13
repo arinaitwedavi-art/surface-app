@@ -157,7 +157,6 @@ public:
 
     std::function<void (int)> onOpenEditor;
     std::function<void (int)> onRemoveNode;
-    std::function<void (int)> onShowControls;
     std::function<void()> onRequestSettings;
     std::function<void()> onAddDevice;
 
@@ -363,6 +362,7 @@ private:
 
     juce::TextButton midiLearn { "Learn" };
     juce::TextButton midiClear { "Clear" };
+    juce::TextButton quickLearn { "Quick learn" };
     juce::ToggleButton showOnPhone { "Show on phone" };
 
     juce::TextEditor labelEditor;

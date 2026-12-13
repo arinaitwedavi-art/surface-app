@@ -63,6 +63,11 @@ target_compile_definitions(Surface PRIVATE
     JUCE_APPLICATION_VERSION_STRING="0.1.0"
 )
 
+# the logo is embedded so the app can draw it in the header
+if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host.png")
+    juce_add_binary_data(SurfaceAssets SOURCES assets/ivory-host.png)
+endif()
+
 target_link_libraries(Surface PRIVATE
     juce::juce_audio_utils
     juce::juce_audio_devices
@@ -71,3 +76,8 @@ target_link_libraries(Surface PRIVATE
     juce::juce_gui_extra
     juce::juce_recommended_config_flags
 )
+
+if (TARGET SurfaceAssets)
+    target_link_libraries(Surface PRIVATE SurfaceAssets)
+    target_compile_definitions(Surface PRIVATE SURFACE_HAS_LOGO=1)
+endif()
