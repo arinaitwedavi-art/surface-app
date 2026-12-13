@@ -461,9 +461,9 @@ void SurfaceLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, 
 //==============================================================================
 HeaderBar::HeaderBar()
 {
-    const juce::StringArray names { "Wiring", "Mix", "Visual", "Settings" };
+    const juce::StringArray names { "Wiring", "Mix", "Parts", "Visual", "Settings" };
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         tabs[i].setButtonText (names[i]);
         tabs[i].setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
@@ -520,7 +520,7 @@ void HeaderBar::setActiveTab (int index)
 {
     activeTab = index;
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
         tabs[i].setToggleState (i == index, juce::dontSendNotification);
 
     repaint();
@@ -549,7 +549,7 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setColour (SCol::dim);
     g.setFont (uiFont (10.5f));
 
-    const int statusX = 420;
+    const int statusX = 520;
     const int statusW = juce::jmax (0, getWidth() - statusX - 146);
 
     if (statusW > 60)
@@ -1385,6 +1385,150 @@ void MixView::timerCallback()
 {
     for (auto* strip : strips)
         strip->refresh();
+}
+
+//==============================================================================
+PartsView::PartsView (Engine& e)
+    : engine (e)
+{
+    setOpaque (true);
+
+    for (int i = 0; i < Engine::numParts; ++i)
+    {
+        auto* row = rows.add (new Row());
+        row->index = i;
+
+        row->channel.addItem ("Omni", 1);
+
+        for (int channel = 1; channel <= 16; ++channel)
+            row->channel.addItem (juce::String (channel), channel + 1);
+
+        row->channel.onChange = [this, i]
+        {
+            if (auto* row = rows[i])
+                engine.setPartChannel (i, row->channel.getSelectedId() - 1);
+        };
+        addAndMakeVisible (row->channel);
+
+        row->device.onChange = [this, i]
+        {
+            if (auto* row = rows[i])
+            {
+                const int index = row->device.getSelectedId() - 2;
+                engine.setPartNode (i, juce::isPositiveAndBelow (index, deviceIds.size())
+                                           ? deviceIds[index] : -1);
+            }
+        };
+        addAndMakeVisible (row->device);
+    }
+
+    rebuildCombos();
+}
+
+void PartsView::rebuildCombos()
+{
+    deviceIds.clear();
+    deviceNames.clear();
+
+    for (auto* node : engine.getNodes())
+    {
+        if (node->getId() < 2)
+            continue;
+
+        deviceIds.add (node->getId());
+        deviceNames.add (node->getName());
+    }
+
+    for (int i = 0; i < rows.size(); ++i)
+    {
+        auto* row = rows[i];
+
+        row->device.clear (juce::dontSendNotification);
+        row->device.addItem ("No device", 1);
+
+        for (int d = 0; d < deviceNames.size(); ++d)
+            row->device.addItem (deviceNames[d], d + 2);
+
+        const int assigned = deviceIds.indexOf (engine.getPartNode (i));
+        row->device.setSelectedId (assigned >= 0 ? assigned + 2 : 1, juce::dontSendNotification);
+        row->channel.setSelectedId (engine.getPartChannel (i) + 1, juce::dontSendNotification);
+    }
+
+    repaint();
+}
+
+void PartsView::paint (juce::Graphics& g)
+{
+    g.fillAll (SCol::bg);
+
+    g.setColour (SCol::text);
+    g.setFont (uiFont (13.0f, true));
+    g.drawText ("PARTS", 16, 6, 100, 18, juce::Justification::centredLeft);
+
+    g.setColour (SCol::dim);
+    g.setFont (uiFont (11.0f));
+    g.drawText ("each part sends one MIDI channel to one device · Omni passes every channel",
+                getLocalBounds().removeFromTop (30).removeFromRight (juce::jmax (0, getWidth() - 90)),
+                juce::Justification::centredRight, true);
+
+    auto area = getLocalBounds().reduced (16, 12);
+    area.removeFromTop (30);
+
+    const int colGap = 24;
+    const int colWidth = (area.getWidth() - colGap) / 2;
+    const int rowHeight = juce::jlimit (24, 34, (area.getHeight() - 12) / 8);
+
+    g.setFont (uiFont (9.5f, true));
+
+    for (int col = 0; col < 2; ++col)
+    {
+        const int x = area.getX() + col * (colWidth + colGap);
+
+        g.setColour (SCol::dim);
+        g.drawText ("PART", x, area.getY() - 16, 32, 12, juce::Justification::centredLeft);
+        g.drawText ("CHANNEL", x + 34, area.getY() - 16, 96, 12, juce::Justification::centredLeft);
+        g.drawText ("DEVICE", x + 138, area.getY() - 16, 120, 12, juce::Justification::centredLeft);
+
+        g.setColour (SCol::line);
+        g.fillRect (x, area.getY() - 3, colWidth, 1);
+    }
+
+    for (int i = 0; i < rows.size(); ++i)
+    {
+        const int col = i / 8;
+        const int rowIndex = i % 8;
+        const int x = area.getX() + col * (colWidth + colGap);
+        const int y = area.getY() + rowIndex * rowHeight;
+
+        const int assigned = deviceIds.indexOf (engine.getPartNode (i));
+
+        g.setColour (assigned >= 0 ? SCol::accent : SCol::dim);
+        g.setFont (uiFont (11.0f, assigned >= 0));
+        g.drawText (juce::String (i + 1).paddedLeft ('0', 2), x, y, 30, rowHeight - 4,
+                    juce::Justification::centredLeft);
+    }
+}
+
+void PartsView::resized()
+{
+    auto area = getLocalBounds().reduced (16, 12);
+    area.removeFromTop (30);
+
+    const int colGap = 24;
+    const int colWidth = (area.getWidth() - colGap) / 2;
+    const int rowHeight = juce::jlimit (24, 34, (area.getHeight() - 12) / 8);
+
+    for (int i = 0; i < rows.size(); ++i)
+    {
+        auto* row = rows[i];
+        const int col = i / 8;
+        const int rowIndex = i % 8;
+        const int x = area.getX() + col * (colWidth + colGap);
+        const int y = area.getY() + rowIndex * rowHeight;
+
+        row->channel.setBounds (x + 34, y, 98, rowHeight - 5);
+        row->device.setBounds (x + 138, y, juce::jmax (90, colWidth - 142), rowHeight - 5);
+    }
 }
 
 //==============================================================================
@@ -3692,18 +3836,21 @@ MainComponent::MainComponent (Engine& e)
         closePluginEditor (nodeId);
         engine.removeNode (nodeId);
     };
-    graphView->onRequestSettings = [this] { setTab (3); };
+    graphView->onRequestSettings = [this] { setTab (settings); };
     graphView->onAddDevice = [this] { openDeviceBrowser(); };
     graphView->onShowControls = [this] (int nodeId)
     {
         engine.setSelectedNode (nodeId);
-        setTab (2);
+        setTab (visual);
         visualView->bindToNode (nodeId);
     };
     addChildComponent (*graphView);
 
     mixView = std::make_unique<MixView> (engine);
     addChildComponent (*mixView);
+
+    partsView = std::make_unique<PartsView> (engine);
+    addChildComponent (*partsView);
 
     visualView = std::make_unique<VisualView> (engine);
     visualView->onOpenEditor = [this] (int nodeId) { openPluginEditor (nodeId); };
@@ -3743,13 +3890,14 @@ MainComponent::~MainComponent()
 
 void MainComponent::setTab (int index)
 {
-    currentTab = juce::jlimit (0, 3, index);
+    currentTab = juce::jlimit (0, 4, index);
 
     if (deviceBrowser != nullptr)
         deviceBrowser->setVisible (false);
 
     graphView->setVisible (currentTab == wiring);
     mixView->setVisible (currentTab == mix);
+    partsView->setVisible (currentTab == parts);
     visualView->setVisible (currentTab == visual);
     settingsView->setVisible (currentTab == settings);
 
@@ -3757,6 +3905,9 @@ void MainComponent::setTab (int index)
 
     if (currentTab == mix)
         mixView->rebuild();
+
+    if (currentTab == parts)
+        partsView->rebuildCombos();
 
     if (currentTab == visual)
         visualView->refresh();
@@ -3781,6 +3932,7 @@ void MainComponent::refreshAll()
 
     graphView->repaint();
     mixView->rebuild();
+    partsView->rebuildCombos();
 
     if (currentTab == visual)
         visualView->refresh();
@@ -3840,6 +3992,7 @@ void MainComponent::resized()
     const auto content = juce::Rectangle<int> (0, 56, getWidth(), getHeight() - 56);
     graphView->setBounds (content);
     mixView->setBounds (content);
+    partsView->setBounds (content);
     visualView->setBounds (content);
     settingsView->setBounds (content);
 

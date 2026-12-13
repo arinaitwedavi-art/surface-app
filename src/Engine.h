@@ -189,6 +189,13 @@ public:
     void setNodeGain (int nodeId, float newGain);
     float getNodeGain (int nodeId) const;
 
+    // 16 part rows: a MIDI channel feeding one device
+    static constexpr int numParts = 16;
+    void setPartNode (int part, int nodeId);
+    void setPartChannel (int part, int channel);
+    int getPartNode (int part) const;
+    int getPartChannel (int part) const;
+
     void setMasterGain (float newGain) noexcept { masterGain.store (newGain); }
     float getMasterGain() const noexcept { return masterGain.load(); }
     float getMasterPeak (int channel) const;
@@ -377,6 +384,9 @@ private:
     double clickSamplesLeft = 0.0;
     double clickFrequency = 1000.0;
     int clickBeat = 0;
+
+    std::array<std::atomic<int>, numParts> partNode;
+    std::array<std::atomic<int>, numParts> partChannel;
 
     juce::AudioDeviceManager devices;
     juce::MidiMessageCollector midiCollector;

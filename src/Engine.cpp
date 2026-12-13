@@ -217,6 +217,12 @@ Engine::Engine()
     entries.push_back ({ 1, std::make_unique<OutputNode> (1) });
     rebuildOrder();
 
+    for (int i = 0; i < numParts; ++i)
+    {
+        partNode[(size_t) i].store (-1, std::memory_order_relaxed);
+        partChannel[(size_t) i].store (0, std::memory_order_relaxed);
+    }
+
     juce::addDefaultFormatsToManager (formatManager);
     getAppDir().createDirectory();
 
@@ -761,9 +767,52 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
                                                numSamples);
 }
 
+namespace
+{
+void filterMidiByChannel (juce::MidiBuffer& buffer, int channel)
+{
+    if (channel <= 0)
+        return;
+
+    juce::MidiBuffer filtered;
+
+    for (const auto metadata : buffer)
+    {
+        const auto message = metadata.getMessage();
+
+        if (message.getChannel() == 0 || message.getChannel() == channel)
+            filtered.addEvent (message, metadata.samplePosition);
+    }
+
+    buffer.swapWith (filtered);
+}
+} // namespace
+
 void Engine::processGraph (int numSamples)
 {
     const bool soloActive = anyNodeSoloed();
+
+    // which MIDI channel each device listens on, taken from the part rows
+    std::array<int, numParts> partNodes {};
+    std::array<int, numParts> partChans {};
+
+    for (int i = 0; i < numParts; ++i)
+    {
+        partNodes[(size_t) i] = partNode[(size_t) i].load (std::memory_order_relaxed);
+        partChans[(size_t) i] = partChannel[(size_t) i].load (std::memory_order_relaxed);
+    }
+
+    const auto channelFor = [&partNodes, &partChans] (int nodeId) -> int
+    {
+        if (nodeId < 0)
+            return 0;
+
+        for (int i = 0; i < numParts; ++i)
+            if (partNodes[(size_t) i] == nodeId)
+                return partChans[(size_t) i];
+
+        return 0;
+    };
 
     for (int nodeId : order)
     {
@@ -818,6 +867,8 @@ void Engine::processGraph (int numSamples)
         if (node->isMidiOutput() && midiOut != nullptr)
             for (const auto metadata : node->midiBuffer)
                 midiOut->sendMessageNow (metadata.getMessage());
+
+        filterMidiByChannel (node->midiBuffer, channelFor (nodeId));
 
         node->updatePeak (node->buffer, numSamples);
 
@@ -1334,6 +1385,40 @@ juce::File Engine::getAutosaveFile() const
     return getAppDir().getChildFile ("autosave.rig");
 }
 
+void Engine::setPartNode (int part, int nodeId)
+{
+    if (! juce::isPositiveAndBelow (part, numParts))
+        return;
+
+    partNode[(size_t) part].store (nodeId, std::memory_order_relaxed);
+    dirty.store (true, std::memory_order_relaxed);
+}
+
+void Engine::setPartChannel (int part, int channel)
+{
+    if (! juce::isPositiveAndBelow (part, numParts))
+        return;
+
+    partChannel[(size_t) part].store (juce::jlimit (0, 16, channel), std::memory_order_relaxed);
+    dirty.store (true, std::memory_order_relaxed);
+}
+
+int Engine::getPartNode (int part) const
+{
+    if (! juce::isPositiveAndBelow (part, numParts))
+        return -1;
+
+    return partNode[(size_t) part].load (std::memory_order_relaxed);
+}
+
+int Engine::getPartChannel (int part) const
+{
+    if (! juce::isPositiveAndBelow (part, numParts))
+        return 0;
+
+    return partChannel[(size_t) part].load (std::memory_order_relaxed);
+}
+
 void Engine::writeAutosaveIfDirty()
 {
     if (! dirty.load (std::memory_order_relaxed))
@@ -1434,6 +1519,20 @@ void Engine::saveSession (const juce::File& file)
         tree.appendChild (connectionTree, nullptr);
     }
 
+    for (int i = 0; i < numParts; ++i)
+    {
+        const int node = partNode[(size_t) i].load (std::memory_order_relaxed);
+
+        if (node < 0)
+            continue;
+
+        juce::ValueTree partTree ("Part");
+        partTree.setProperty ("index", i, nullptr);
+        partTree.setProperty ("node", node, nullptr);
+        partTree.setProperty ("channel", partChannel[(size_t) i].load (std::memory_order_relaxed), nullptr);
+        tree.appendChild (partTree, nullptr);
+    }
+
     if (auto xml = tree.createXml())
         xml->writeTo (file);
 
@@ -1511,6 +1610,18 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
             savedConnections.push_back ({ child->getIntAttribute ("from", -1),
                                           child->getIntAttribute ("to", -1) });
         }
+        else if (child->hasTagName ("Part"))
+        {
+            const int index = child->getIntAttribute ("index", -1);
+
+            if (juce::isPositiveAndBelow (index, numParts))
+            {
+                partNode[(size_t) index].store (child->getIntAttribute ("node", -1),
+                                                std::memory_order_relaxed);
+                partChannel[(size_t) index].store (child->getIntAttribute ("channel", 0),
+                                                   std::memory_order_relaxed);
+            }
+        }
     }
 
     {
@@ -1545,6 +1656,13 @@ void Engine::newSession()
         positions[0] = { 40, 140 };
         positions[1] = { 548, 140 };
         nextId = 2;
+
+        for (int i = 0; i < numParts; ++i)
+        {
+            partNode[(size_t) i].store (-1, std::memory_order_relaxed);
+            partChannel[(size_t) i].store (0, std::memory_order_relaxed);
+        }
+
         rebuildOrder();
     }
 
