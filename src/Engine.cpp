@@ -2231,6 +2231,11 @@ void Engine::loadMetronomeStyles()
                 metronomeStyles.push_back (std::move (style));
         }
     }
+
+    for (const auto& style : metronomeStyles)
+        juce::Logger::writeToLog ("[surface] metronome style '" + style.name + "': click "
+                                  + juce::String ((int) (style.click.size() / 2)) + " frames, bed "
+                                  + juce::String ((int) (style.bed.size() / 2)) + " frames");
 }
 
 void Engine::saveMetronomeStyles()
