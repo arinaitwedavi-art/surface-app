@@ -1,0 +1,54 @@
+name: Build Windows
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache build tree
+        uses: actions/cache@v4
+        with:
+          path: build
+          key: ${{ runner.os }}-juce813-${{ hashFiles('CMakeLists.txt', 'src/**') }}
+          restore-keys: |
+            ${{ runner.os }}-juce813-
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: amd64
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --parallel
+
+      - name: Stage Surface.exe
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build -Recurse -Filter Surface.exe | Select-Object -First 1
+          if (-not $exe) { throw "no Surface.exe produced" }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item $exe.FullName out/Surface.exe
+          "staged $($exe.FullName) ($($exe.Length) bytes)"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: Surface-Windows
+          path: out/Surface.exe
+          if-no-files-found: error
