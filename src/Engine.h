@@ -24,6 +24,7 @@ public:
 
     int getId() const noexcept { return id; }
     const juce::String& getName() const noexcept { return name; }
+    void setName (juce::String newName) { name = std::move (newName); }
     juce::Colour getColour() const noexcept { return colour; }
 
     virtual bool isInput() const { return false; }
@@ -42,6 +43,7 @@ public:
     float getPeak (int channel) const noexcept;
 
     std::atomic<float> gain { 1.0f };
+    std::atomic<bool> bypassed { false };
 
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midiBuffer;
@@ -56,6 +58,7 @@ private:
     int id;
     juce::String name;
     juce::Colour colour;
+
     std::atomic<float> peakL { 0.0f };
     std::atomic<float> peakR { 0.0f };
 
@@ -148,6 +151,10 @@ public:
 
     int addPlugin (const juce::PluginDescription&, juce::String& error);
     bool removeNode (int nodeId);
+    void renameNode (int nodeId, const juce::String& newName);
+    void setNodeBypassed (int nodeId, bool shouldBypass);
+    bool isNodeBypassed (int nodeId) const;
+    int duplicateNode (int nodeId);
     bool connectNodes (int from, int to);
     void disconnectNodes (int from, int to);
 

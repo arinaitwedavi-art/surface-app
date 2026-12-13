@@ -3,6 +3,7 @@
 #include "Engine.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_data_structures/juce_data_structures.h>
 
 #include <map>
 #include <memory>
@@ -18,10 +19,47 @@ inline const juce::Colour panelAlt { 0xff1a2024 };
 inline const juce::Colour line { 0xff252d31 };
 inline const juce::Colour text { 0xffd7dee1 };
 inline const juce::Colour dim { 0xff7c8a90 };
-inline const juce::Colour accent { 0xff2dd4bf };
-inline const juce::Colour accentDim { 0xff1d6e66 };
+inline juce::Colour accent { 0xff2dd4bf };
+inline juce::Colour accentDim { 0xff1d6e66 };
 inline const juce::Colour warn { 0xffef6b6b };
 } // namespace SCol
+
+struct AccentPreset
+{
+    const char* name;
+    juce::uint32 accent;
+    juce::uint32 dim;
+};
+
+constexpr int numAccentPresets = 5;
+
+const AccentPreset& getAccentPreset (int index);
+void applyAccent (int index);
+
+struct AppConfig
+{
+    static AppConfig& get();
+
+    void load();
+    void save();
+
+    float zoom = 1.0f;
+    int accent = 0;
+    bool scanAtStartup = false;
+    bool showCanvasTips = true;
+    bool rememberWindow = true;
+};
+
+class WindowHost
+{
+public:
+    virtual ~WindowHost() = default;
+
+    virtual void minimiseWindow() = 0;
+    virtual void toggleMaximise() = 0;
+    virtual void closeWindow() = 0;
+    virtual void setUiZoom (float zoom) = 0;
+};
 
 juce::Font uiFont (float size, bool bold = false);
 
@@ -29,6 +67,8 @@ class SurfaceLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
     SurfaceLookAndFeel();
+
+    void refreshColours();
 
     juce::Font getTextButtonFont (juce::TextButton&, int height) override;
     juce::Font getLabelFont (juce::Label&) override;
@@ -53,6 +93,20 @@ public:
     void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
 };
 
+class WindowButton : public juce::Button
+{
+public:
+    enum class Kind { minimise, maximise, close };
+
+    explicit WindowButton (Kind kindToDraw);
+
+    void paintButton (juce::Graphics&, bool shouldDrawButtonAsHighlighted,
+                      bool shouldDrawButtonAsDown) override;
+
+private:
+    Kind kind;
+};
+
 class HeaderBar : public juce::Component
 {
 public:
@@ -65,10 +119,17 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
     juce::TextButton tabs[4];
+    WindowButton minimiseButton { WindowButton::Kind::minimise };
+    WindowButton maximiseButton { WindowButton::Kind::maximise };
+    WindowButton closeButton { WindowButton::Kind::close };
     juce::String statusText;
+    juce::ComponentDragger dragger;
     int activeTab = 0;
 };
 
@@ -80,6 +141,7 @@ public:
     std::function<void (int)> onOpenEditor;
     std::function<void (int)> onRemoveNode;
     std::function<void()> onRequestSettings;
+    std::function<void()> onAddDevice;
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -102,10 +164,15 @@ private:
     juce::Point<int> outputPort (int nodeId) const;
     void paintNode (juce::Graphics&, Node&, bool selected);
     void showAddMenu();
-    void showNodeMenu (int nodeId);
+    void showAddMenu (juce::Point<int> screenPosition);
+    void showNodeMenu (int nodeId, juce::Point<int> screenPosition);
+    void showCanvasMenu (juce::Point<int> screenPosition);
+    void renameNode (int nodeId);
+    void arrangeNodes();
 
     Engine& engine;
     juce::TextButton addDevice { "+ Device" };
+    juce::TextButton scanButton { "Scan" };
     int draggingNode = -1;
     juce::Point<int> dragOffset;
     int cableFrom = -1;
@@ -207,34 +274,93 @@ public:
     void closeButtonPressed() override { setVisible (false); }
 };
 
+class DeviceBrowser : public juce::Component,
+                      private juce::ListBoxModel
+{
+public:
+    explicit DeviceBrowser (Engine&);
+
+    std::function<void()> onClose;
+
+    void show();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
+
+    int getNumRows() override;
+    void paintListBoxItem (int rowNumber, juce::Graphics&, int width, int height,
+                           bool rowIsSelected) override;
+    void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
+    void returnKeyPressed (int lastRowSelected) override;
+
+private:
+    void rebuild();
+    void addRow (int row);
+
+    Engine& engine;
+    juce::TextEditor search;
+    juce::ListBox list { "devices", nullptr };
+    juce::TextButton scanButton { "Scan" };
+    juce::TextButton closeButton { "Close" };
+    juce::Array<juce::PluginDescription> types;
+    std::vector<int> filtered;
+    juce::Rectangle<int> panelBounds;
+};
+
 class SettingsView : public juce::Component,
                      private juce::Timer
 {
 public:
     explicit SettingsView (Engine&);
 
+    std::function<void (bool saveAs)> onSaveSession;
+    std::function<void()> onLoadSession;
+    std::function<void()> onNewSession;
+
+    void setSessionFile (const juce::File& file);
     void refresh();
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
+    enum Section { audioSection, pluginsSection, appearanceSection, sessionSection, aboutSection };
+
     void timerCallback() override;
+    void showSection (int index);
+    void applyAppearance();
+    juce::Rectangle<int> contentArea() const;
 
     Engine& engine;
+    juce::TextButton nav[5];
+    int section = audioSection;
+
     juce::AudioDeviceSelectorComponent audio;
-    juce::Label audioTitle;
-    juce::Label pluginTitle;
     juce::Label pluginInfo;
-    juce::Label sessionTitle;
-    juce::Label about;
-    juce::Label logPath;
+    juce::Label sessionInfo;
+    juce::Label versionInfo;
+    juce::Label audioHint;
+
     juce::TextButton scan { "Scan plugins" };
-    juce::TextButton save { "Save session" };
-    juce::TextButton load { "Load session" };
+    juce::TextButton clearPlugins { "Clear list" };
+    juce::ToggleButton scanAtLaunch { "Scan for plugins at launch" };
+
+    juce::TextButton accentButtons[numAccentPresets];
+    juce::ComboBox zoomBox;
+    juce::ToggleButton canvasTips { "Show hints on the canvas" };
+    juce::ToggleButton rememberWindow { "Remember window position and size" };
+
+    juce::TextButton save { "Save" };
+    juce::TextButton saveAs { "Save as..." };
+    juce::TextButton load { "Load..." };
     juce::TextButton fresh { "New session" };
-    juce::TextButton openLog { "Open log folder" };
+
+    juce::TextButton openDataFolder { "Open data folder" };
+    juce::TextButton openLog { "Open log" };
+
     std::unique_ptr<juce::FileChooser> chooser;
+    juce::File sessionFile;
 };
 
 class MainComponent : public juce::Component,
@@ -255,6 +381,10 @@ private:
     void refreshAll();
     void openPluginEditor (int nodeId);
     void closePluginEditor (int nodeId);
+    void openDeviceBrowser();
+    void saveSession (bool saveAs);
+    void loadSession();
+    void newSession();
     void timerCallback() override;
 
     Engine& engine;
@@ -263,7 +393,9 @@ private:
     std::unique_ptr<MixView> mixView;
     std::unique_ptr<VisualView> visualView;
     std::unique_ptr<SettingsView> settingsView;
+    std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;
+    juce::File sessionFile;
     int currentTab = 0;
 };
 

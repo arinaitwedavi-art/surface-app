@@ -22,6 +22,9 @@ public:
         auto& formats = engine.formats();
         auto& known = engine.knownPlugins();
 
+        const auto startTime = juce::Time::getMillisecondCounterHiRes();
+        const int before = known.getNumTypes();
+
         for (int i = 0; i < formats.getNumFormats(); ++i)
         {
             auto* format = formats.getFormat (i);
@@ -41,6 +44,11 @@ public:
             if (threadShouldExit())
                 break;
         }
+
+        const auto elapsed = juce::Time::getMillisecondCounterHiRes() - startTime;
+        juce::Logger::writeToLog ("[surface] scan finished in " + juce::String (elapsed, 0)
+                                  + " ms, " + juce::String (known.getNumTypes() - before)
+                                  + " new of " + juce::String (known.getNumTypes()) + " devices");
     }
 
     void threadComplete (bool) override
@@ -382,7 +390,8 @@ void Engine::processGraph (int numSamples)
         }
         else
         {
-            node->process (node->buffer, node->midiBuffer);
+            if (! node->bypassed.load (std::memory_order_relaxed))
+                node->process (node->buffer, node->midiBuffer);
         }
 
         node->updatePeak (node->buffer, numSamples);
@@ -514,6 +523,98 @@ int Engine::addPlugin (const juce::PluginDescription& description, juce::String&
         }
     }
 
+    notifyGraphChanged();
+    return id;
+}
+
+void Engine::renameNode (int nodeId, const juce::String& newName)
+{
+    const auto trimmed = newName.trim();
+
+    if (trimmed.isEmpty())
+        return;
+
+    if (auto* node = findNode (nodeId))
+    {
+        node->setName (trimmed);
+        juce::Logger::writeToLog ("[surface] renamed node " + juce::String (nodeId) + " to " + trimmed);
+        notifyGraphChanged();
+    }
+}
+
+void Engine::setNodeBypassed (int nodeId, bool shouldBypass)
+{
+    if (auto* node = findNode (nodeId))
+    {
+        node->bypassed.store (shouldBypass, std::memory_order_relaxed);
+        notifyGraphChanged();
+    }
+}
+
+bool Engine::isNodeBypassed (int nodeId) const
+{
+    if (auto* node = findNode (nodeId))
+        return node->bypassed.load (std::memory_order_relaxed);
+
+    return false;
+}
+
+int Engine::duplicateNode (int nodeId)
+{
+    auto* source = dynamic_cast<PluginNode*> (findNode (nodeId));
+
+    if (source == nullptr || source->getInstance() == nullptr)
+        return -1;
+
+    juce::String error;
+    auto instance = formatManager.createPluginInstance (source->getDescription(),
+                                                        sampleRate, blockSize, error);
+
+    if (instance == nullptr)
+    {
+        juce::Logger::writeToLog ("[surface] duplicate failed: " + error);
+        return -1;
+    }
+
+    juce::MemoryBlock state;
+    source->getInstance()->getStateInformation (state);
+
+    if (state.getSize() > 0)
+        instance->setStateInformation (state.getData(), (int) state.getSize());
+
+    const int id = nextId;
+
+    auto copy = std::make_unique<PluginNode> (id, std::move (instance), source->getColour());
+    copy->prepare (sampleRate, blockSize);
+    copy->gain.store (source->gain.load (std::memory_order_relaxed));
+    copy->bypassed.store (source->bypassed.load (std::memory_order_relaxed));
+    copy->setName (source->getName() + " copy");
+
+    {
+        const juce::SpinLock::ScopedLockType lock (graphLock);
+
+        const auto position = positions.count (nodeId) > 0 ? positions[nodeId]
+                                                           : juce::Point<int> (300, 140);
+        positions[id] = position.translated (26, 26);
+        entries.push_back ({ id, std::move (copy) });
+
+        std::vector<std::pair<int, int>> added;
+
+        for (const auto& connection : connections)
+        {
+            if (connection.first == nodeId)
+                added.push_back ({ id, connection.second });
+            else if (connection.second == nodeId)
+                added.push_back ({ connection.first, id });
+        }
+
+        connections.insert (connections.end(), added.begin(), added.end());
+        ++nextId;
+        rebuildOrder();
+    }
+
+    juce::Logger::writeToLog ("[surface] duplicated node " + juce::String (nodeId)
+                              + " as " + juce::String (id));
     notifyGraphChanged();
     return id;
 }

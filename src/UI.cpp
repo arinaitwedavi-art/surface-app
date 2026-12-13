@@ -13,7 +13,126 @@ juce::Font uiFont (float size, bool bold)
 }
 
 //==============================================================================
+namespace
+{
+const AccentPreset accentPresets[numAccentPresets] =
+{
+    { "Teal",   0xff2dd4bf, 0xff1d6e66 },
+    { "Sky",    0xff38bdf8, 0xff155e75 },
+    { "Violet", 0xffa78bfa, 0xff5b4a91 },
+    { "Amber",  0xfffbbf24, 0xff8a6a12 },
+    { "Rose",   0xfffb7185, 0xff8a3b4a }
+};
+
+juce::PropertiesFile::Options settingsOptions()
+{
+    juce::PropertiesFile::Options options;
+    options.applicationName = "Surface";
+    options.folderName = "Surface";
+    options.filenameSuffix = "settings";
+    options.osxLibrarySubFolder = "Application Support";
+    options.millisecondsBeforeSaving = 400;
+    return options;
+}
+} // namespace
+
+const AccentPreset& getAccentPreset (int index)
+{
+    return accentPresets[juce::jlimit (0, numAccentPresets - 1, index)];
+}
+
+void applyAccent (int index)
+{
+    const auto& preset = getAccentPreset (index);
+    SCol::accent = juce::Colour (preset.accent);
+    SCol::accentDim = juce::Colour (preset.dim);
+
+    if (auto* look = dynamic_cast<SurfaceLookAndFeel*> (juce::LookAndFeel::getDefaultLookAndFeel()))
+    {
+        look->refreshColours();
+        look->sendLookAndFeelChange();
+    }
+}
+
+AppConfig& AppConfig::get()
+{
+    static AppConfig config;
+    static bool loaded = false;
+
+    if (! loaded)
+    {
+        loaded = true;
+        config.load();
+    }
+
+    return config;
+}
+
+void AppConfig::load()
+{
+    juce::PropertiesFile file (settingsOptions());
+
+    zoom = (float) file.getDoubleValue ("uiZoom", 1.0);
+    accent = file.getIntValue ("accent", 0);
+    scanAtStartup = file.getBoolValue ("scanAtStartup", false);
+    showCanvasTips = file.getBoolValue ("showCanvasTips", true);
+    rememberWindow = file.getBoolValue ("rememberWindow", true);
+}
+
+void AppConfig::save()
+{
+    juce::PropertiesFile file (settingsOptions());
+
+    file.setValue ("uiZoom", (double) zoom);
+    file.setValue ("accent", accent);
+    file.setValue ("scanAtStartup", scanAtStartup);
+    file.setValue ("showCanvasTips", showCanvasTips);
+    file.setValue ("rememberWindow", rememberWindow);
+    file.saveIfNeeded();
+}
+
+//==============================================================================
+WindowButton::WindowButton (Kind kindToDraw)
+    : Button ({}), kind (kindToDraw)
+{
+    setSize (42, 28);
+}
+
+void WindowButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
+{
+    auto area = getLocalBounds().toFloat().reduced (2.0f, 1.0f);
+
+    if (highlighted || down)
+    {
+        g.setColour (kind == Kind::close ? SCol::warn.withAlpha (0.85f) : SCol::line);
+        g.fillRoundedRectangle (area, 4.0f);
+    }
+
+    const auto glyph = juce::Rectangle<float> (10.0f, 10.0f).withCentre (area.getCentre());
+    g.setColour (kind == Kind::close && highlighted ? juce::Colours::white : SCol::dim);
+
+    if (kind == Kind::minimise)
+    {
+        g.drawLine (glyph.getX(), glyph.getCentreY(), glyph.getRight(), glyph.getCentreY(), 1.2f);
+    }
+    else if (kind == Kind::maximise)
+    {
+        g.drawRect (glyph.reduced (1.0f), 1.2f);
+    }
+    else
+    {
+        g.drawLine (glyph.getX(), glyph.getY(), glyph.getRight(), glyph.getBottom(), 1.2f);
+        g.drawLine (glyph.getRight(), glyph.getY(), glyph.getX(), glyph.getBottom(), 1.2f);
+    }
+}
+
+//==============================================================================
 SurfaceLookAndFeel::SurfaceLookAndFeel()
+{
+    refreshColours();
+}
+
+void SurfaceLookAndFeel::refreshColours()
 {
     setColour (juce::ResizableWindow::backgroundColourId, SCol::bg);
     setColour (juce::DocumentWindow::textColourId, SCol::text);
@@ -250,7 +369,45 @@ HeaderBar::HeaderBar()
         addAndMakeVisible (tabs[i]);
     }
 
+    auto findHost = [this]() -> WindowHost*
+    {
+        return dynamic_cast<WindowHost*> (getTopLevelComponent());
+    };
+
+    minimiseButton.onClick = [findHost] { if (auto* host = findHost()) host->minimiseWindow(); };
+    maximiseButton.onClick = [findHost] { if (auto* host = findHost()) host->toggleMaximise(); };
+    closeButton.onClick = [findHost] { if (auto* host = findHost()) host->closeWindow(); };
+
+    minimiseButton.setTooltip ("Minimise");
+    maximiseButton.setTooltip ("Maximise");
+    closeButton.setTooltip ("Close");
+
+    addAndMakeVisible (minimiseButton);
+    addAndMakeVisible (maximiseButton);
+    addAndMakeVisible (closeButton);
+
     setActiveTab (0);
+}
+
+void HeaderBar::mouseDown (const juce::MouseEvent& e)
+{
+    if (! e.mods.isLeftButtonDown())
+        return;
+
+    if (auto* top = getTopLevelComponent(); top != nullptr && top != this)
+        dragger.startDraggingComponent (top, e);
+}
+
+void HeaderBar::mouseDrag (const juce::MouseEvent& e)
+{
+    if (auto* top = getTopLevelComponent(); top != nullptr && top != this)
+        dragger.dragComponent (top, e, nullptr);
+}
+
+void HeaderBar::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (auto* host = dynamic_cast<WindowHost*> (getTopLevelComponent()))
+        host->toggleMaximise();
 }
 
 void HeaderBar::setActiveTab (int index)
@@ -277,19 +434,21 @@ void HeaderBar::paint (juce::Graphics& g)
     g.fillAll (SCol::panel);
 
     g.setColour (SCol::accent);
-    g.fillRect (16.0f, (float) getHeight() * 0.5f - 5.0f, 9.0f, 10.0f);
+    g.fillRect (12.0f, (float) getHeight() * 0.5f - 5.0f, 9.0f, 10.0f);
 
     g.setColour (SCol::text);
-    g.setFont (uiFont (15.0f, true));
-    g.drawText ("SURFACE", 32, 0, 90, getHeight(), juce::Justification::centredLeft);
+    g.setFont (uiFont (13.0f, true));
+    g.drawText ("SURFACE", 26, 0, 78, getHeight(), juce::Justification::centredLeft);
 
     g.setColour (SCol::dim);
-    g.setFont (uiFont (11.0f));
+    g.setFont (uiFont (10.5f));
 
-    const int statusX = 480;
-    const int statusW = juce::jmax (0, getWidth() - statusX - 16);
-    g.drawText (statusText, statusX, 0, statusW, getHeight(),
-                juce::Justification::centredRight, true);
+    const int statusX = 420;
+    const int statusW = juce::jmax (0, getWidth() - statusX - 146);
+
+    if (statusW > 60)
+        g.drawFittedText (statusText, statusX, 0, statusW, getHeight(),
+                          juce::Justification::centredRight, 1);
 
     g.setColour (SCol::line);
     g.fillRect (0, getHeight() - 1, getWidth(), 1);
@@ -297,17 +456,23 @@ void HeaderBar::paint (juce::Graphics& g)
 
 void HeaderBar::resized()
 {
-    const int tabHeight = 28;
-    const int tabWidth = 84;
-    int x = 128;
+    const int tabHeight = 26;
+    const int tabWidth = 76;
+    int x = 112;
 
     for (auto& tab : tabs)
     {
         tab.setBounds (x, (getHeight() - tabHeight) / 2, tabWidth, tabHeight);
-        x += tabWidth;
+        x += tabWidth + 2;
     }
 
-    juce::ignoreUnused (activeTab);
+    int buttonX = getWidth() - 3 * 42 - 6;
+
+    for (auto* button : { &minimiseButton, &maximiseButton, &closeButton })
+    {
+        button->setBounds (buttonX, (getHeight() - 28) / 2, 42, 28);
+        buttonX += 42;
+    }
 }
 
 //==============================================================================
@@ -319,34 +484,99 @@ GraphView::GraphView (Engine& e)
 
     addDevice.setColour (juce::TextButton::buttonColourId, SCol::accentDim);
     addDevice.setColour (juce::TextButton::textColourOffId, SCol::text);
-    addDevice.onClick = [this] { showAddMenu(); };
+    addDevice.onClick = [this]
+    {
+        if (onAddDevice)
+            onAddDevice();
+        else
+            showAddMenu();
+    };
     addAndMakeVisible (addDevice);
+
+    scanButton.setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
+    scanButton.setColour (juce::TextButton::textColourOffId, SCol::dim);
+    scanButton.onClick = [this]
+    {
+        scanButton.setEnabled (false);
+        juce::Component::SafePointer<GraphView> safe (this);
+
+        engine.scanPlugins ([safe]
+        {
+            if (safe != nullptr)
+            {
+                safe->scanButton.setEnabled (true);
+                safe->repaint();
+            }
+        });
+    };
+    addAndMakeVisible (scanButton);
 }
 
 void GraphView::resized()
 {
-    addDevice.setBounds (getWidth() - 136, 12, 124, 26);
+    addDevice.setBounds (getWidth() - 136, 10, 124, 26);
+    scanButton.setBounds (getWidth() - 206, 10, 62, 26);
 }
 
 void GraphView::showAddMenu()
 {
+    showAddMenu ({});
+}
+
+void GraphView::showAddMenu (juce::Point<int> screenPosition)
+{
     const auto types = engine.knownPlugins().getTypes();
 
-    juce::PopupMenu menu;
-    menu.addSectionHeader ("Add a device");
+    std::vector<int> order ((size_t) types.size());
 
     for (int i = 0; i < types.size(); ++i)
-        menu.addItem (i + 1, types[i].name + "   (" + types[i].pluginFormatName + ")");
+        order[(size_t) i] = i;
 
-    if (types.isEmpty())
-        menu.addItem (9000, "No devices yet - scan first", false);
+    std::sort (order.begin(), order.end(), [&types] (int a, int b)
+    {
+        return types[a].name.compareIgnoreCase (types[b].name) < 0;
+    });
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader (types.isEmpty() ? juce::String ("No devices found yet")
+                                           : juce::String (types.size()) + " devices");
+
+    if (types.size() > 14)
+    {
+        std::map<juce::String, juce::PopupMenu> groups;
+
+        for (int index : order)
+        {
+            auto manufacturer = types[index].manufacturerName.trim();
+
+            if (manufacturer.isEmpty())
+                manufacturer = "Other";
+
+            groups[manufacturer].addItem (index + 1, types[index].name);
+        }
+
+        for (auto& group : groups)
+            menu.addSubMenu (group.first, group.second);
+    }
+    else
+    {
+        for (int index : order)
+            menu.addItem (index + 1, types[index].name);
+    }
 
     menu.addSeparator();
     menu.addItem (9001, "Scan for plugins...");
 
     juce::Component::SafePointer<GraphView> safe (this);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addDevice),
-                        [safe] (int result)
+
+    auto options = juce::PopupMenu::Options();
+
+    if (screenPosition.isOrigin())
+        options = options.withTargetComponent (&addDevice);
+    else
+        options = options.withTargetScreenArea ({ screenPosition.x, screenPosition.y, 1, 1 });
+
+    menu.showMenuAsync (options, [safe] (int result)
     {
         if (safe == nullptr || result == 0)
             return;
@@ -377,16 +607,37 @@ void GraphView::showAddMenu()
     });
 }
 
-void GraphView::showNodeMenu (int nodeId)
+void GraphView::showNodeMenu (int nodeId, juce::Point<int> screenPosition)
 {
+    auto* node = engine.findNode (nodeId);
+
+    if (node == nullptr)
+        return;
+
+    bool hasCables = false;
+
+    for (const auto& connection : engine.getConnections())
+        if (connection.first == nodeId || connection.second == nodeId)
+            hasCables = true;
+
+    const bool editable = nodeId >= 2;
+
+    juce::ignoreUnused (screenPosition);
+
     juce::PopupMenu menu;
-    menu.addSectionHeader ("Device");
-    menu.addItem (1, "Open editor");
-    menu.addItem (2, "Disconnect all cables");
-    menu.addItem (3, "Remove device");
+    menu.addSectionHeader (node->getName());
+    menu.addItem (1, "Open editor", editable);
+    menu.addItem (2, engine.isNodeBypassed (nodeId) ? "Enable device" : "Bypass device",
+                  editable, engine.isNodeBypassed (nodeId));
+    menu.addItem (3, "Rename...");
+    menu.addItem (6, "Duplicate device", editable);
+    menu.addSeparator();
+    menu.addItem (4, "Disconnect all cables", hasCables);
+    menu.addItem (5, "Remove device", editable);
 
     juce::Component::SafePointer<GraphView> safe (this);
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
                         [safe, nodeId] (int result)
     {
         if (safe == nullptr || result == 0)
@@ -399,6 +650,19 @@ void GraphView::showNodeMenu (int nodeId)
         }
         else if (result == 2)
         {
+            safe->engine.setNodeBypassed (nodeId, ! safe->engine.isNodeBypassed (nodeId));
+            safe->repaint();
+        }
+        else if (result == 3)
+        {
+            safe->renameNode (nodeId);
+        }
+        else if (result == 6)
+        {
+            safe->engine.duplicateNode (nodeId);
+        }
+        else if (result == 4)
+        {
             const auto connections = safe->engine.getConnections();
 
             for (const auto& connection : connections)
@@ -407,12 +671,92 @@ void GraphView::showNodeMenu (int nodeId)
 
             safe->repaint();
         }
-        else if (result == 3)
+        else if (result == 5)
         {
             if (safe->onRemoveNode)
                 safe->onRemoveNode (nodeId);
         }
     });
+}
+
+void GraphView::showCanvasMenu (juce::Point<int> screenPosition)
+{
+    juce::ignoreUnused (screenPosition);
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Canvas");
+    menu.addItem (10, "Add device...");
+    menu.addItem (11, "Scan for plugins...");
+    menu.addItem (12, "Arrange nodes");
+    menu.addSeparator();
+    menu.addItem (13, "Audio and MIDI settings");
+
+    juce::Component::SafePointer<GraphView> safe (this);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+                        [safe, screenPosition] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        if (result == 10)
+        {
+            if (safe->onAddDevice)
+                safe->onAddDevice();
+            else
+                safe->showAddMenu (screenPosition);
+        }
+        else if (result == 11)
+            safe->scanButton.onClick();
+        else if (result == 12)
+            safe->arrangeNodes();
+        else if (result == 13 && safe->onRequestSettings)
+            safe->onRequestSettings();
+    });
+}
+
+void GraphView::renameNode (int nodeId)
+{
+    auto* node = engine.findNode (nodeId);
+
+    if (node == nullptr)
+        return;
+
+    auto* window = new juce::AlertWindow ("Rename device", {},
+                                          juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("name", node->getName());
+    window->addButton ("Rename", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<GraphView> safe (this);
+    window->enterModalState (true, juce::ModalCallbackFunction::create (
+        [safe, window, nodeId] (int result)
+        {
+            if (safe != nullptr && result == 1)
+                safe->engine.renameNode (nodeId, window->getTextEditorContents ("name"));
+        }), true);
+}
+
+void GraphView::arrangeNodes()
+{
+    const auto nodes = engine.getNodes();
+    int pluginIndex = 0;
+
+    for (auto* node : nodes)
+    {
+        if (node->isInput())
+            engine.setNodePosition (node->getId(), { 20, 60 });
+        else if (node->isOutput())
+            engine.setNodePosition (node->getId(), { juce::jmax (300, getWidth() - nodeWidth - 20), 60 });
+        else
+        {
+            engine.setNodePosition (node->getId(), { 240 + (pluginIndex % 2) * (nodeWidth + 24),
+                                                     60 + (pluginIndex / 2) * (nodeHeight + 28) });
+            ++pluginIndex;
+        }
+    }
+
+    repaint();
 }
 
 juce::Rectangle<int> GraphView::nodeBounds (int nodeId) const
@@ -504,13 +848,13 @@ void GraphView::paint (juce::Graphics& g)
     for (auto* node : engine.getNodes())
         paintNode (g, *node, node->getId() == selectedNodeId);
 
-    if (engine.getNodes().size() <= 2)
+    if (engine.getNodes().size() <= 2 && AppConfig::get().showCanvasTips)
     {
         g.setColour (SCol::dim);
-        g.setFont (uiFont (13.0f));
-        g.drawText ("Drag an output dot into another node's input dot. Right-click a node for options. "
-                    "Use + Device to add a plugin.",
-                    getLocalBounds().removeFromBottom (36).reduced (16, 0),
+        g.setFont (uiFont (12.0f));
+        g.drawText ("Drag an output dot into another node's input dot. "
+                    "Right-click for device and canvas menus. Double-click empty space to add.",
+                    getLocalBounds().removeFromBottom (30).reduced (16, 0),
                     juce::Justification::centredLeft, true);
     }
 }
@@ -519,17 +863,18 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
 {
     const auto bounds = nodeBounds (node.getId());
     const auto area = bounds.toFloat();
+    const bool bypassed = node.bypassed.load();
 
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (area, 7.0f);
 
-    g.setColour (node.getColour().withAlpha (0.18f));
+    g.setColour (node.getColour().withAlpha (bypassed ? 0.07f : 0.18f));
     g.fillRoundedRectangle (area.withHeight (24.0f), 7.0f);
 
     g.setColour (selected ? SCol::accent : SCol::line);
     g.drawRoundedRectangle (area, 7.0f, selected ? 1.6f : 1.0f);
 
-    g.setColour (SCol::text);
+    g.setColour (bypassed ? SCol::dim : SCol::text);
     g.setFont (uiFont (13.0f, true));
     g.drawText (node.getName(), bounds.withTrimmedLeft (12).withTrimmedRight (40).withHeight (24),
                 juce::Justification::centredLeft, true);
@@ -544,6 +889,9 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
         subtitle = "audio in + midi";
     else
         subtitle = "audio out";
+
+    if (bypassed)
+        subtitle = "bypassed  ·  " + subtitle;
 
     g.setColour (SCol::dim);
     g.setFont (uiFont (11.0f));
@@ -588,12 +936,16 @@ void GraphView::mouseDown (const juce::MouseEvent& e)
 
     if (e.mods.isPopupMenu())
     {
-        if (hit.port == 0 && hit.node >= 0)
+        if (hit.node >= 0)
         {
             selectedNodeId = hit.node;
             engine.setSelectedNode (hit.node);
             repaint();
-            showNodeMenu (hit.node);
+            showNodeMenu (hit.node, e.getScreenPosition());
+        }
+        else
+        {
+            showCanvasMenu (e.getScreenPosition());
         }
 
         return;
@@ -659,8 +1011,10 @@ void GraphView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const auto hit = hitTest (e.getPosition());
 
-    if (hit.port == 0 && hit.node >= 2 && onOpenEditor)
+    if (hit.node >= 2 && onOpenEditor)
         onOpenEditor (hit.node);
+    else if (hit.node < 0)
+        showAddMenu (e.getScreenPosition());
 }
 
 bool GraphView::keyPressed (const juce::KeyPress& key)
@@ -672,6 +1026,21 @@ bool GraphView::keyPressed (const juce::KeyPress& key)
             onRemoveNode (selectedNodeId);
 
         selectedNodeId = -1;
+        return true;
+    }
+
+    if (selectedNodeId >= 0 && (key.getTextCharacter() == 'b' || key.getTextCharacter() == 'B'))
+    {
+        engine.setNodeBypassed (selectedNodeId, ! engine.isNodeBypassed (selectedNodeId));
+        repaint();
+        return true;
+    }
+
+    if (key == juce::KeyPress::escapeKey)
+    {
+        selectedNodeId = -1;
+        cableFrom = -1;
+        repaint();
         return true;
     }
 
@@ -865,6 +1234,11 @@ VisualView::VisualView (Engine& e)
     pitch.onValueChange = [this]
     {
         engine.sendMidiMessage (juce::MidiMessage::pitchWheel (1, (int) pitch.getValue()));
+    };
+    pitch.onDragEnd = [this]
+    {
+        // a pitch wheel is a spring: let go and it snaps back to centre
+        pitch.setValue (8192.0, juce::sendNotificationSync);
     };
     addAndMakeVisible (pitch);
 
@@ -1100,6 +1474,212 @@ void VisualView::timerCallback()
 }
 
 //==============================================================================
+DeviceBrowser::DeviceBrowser (Engine& e)
+    : engine (e)
+{
+    setWantsKeyboardFocus (true);
+
+    search.setFont (uiFont (14.0f));
+    search.setTextToShowWhenEmpty ("Search devices by name or maker", SCol::dim);
+    search.onTextChange = [this] { rebuild(); };
+    search.onReturnKey = [this]
+    {
+        const int row = list.getSelectedRow();
+
+        if (row >= 0 || ! filtered.empty())
+            addRow (row >= 0 ? row : 0);
+    };
+    addAndMakeVisible (search);
+
+    list.setModel (this);
+    list.setRowHeight (30);
+    list.setColour (juce::ListBox::backgroundColourId, SCol::panel);
+    list.setColour (juce::ListBox::outlineColourId, SCol::line);
+    list.setColour (juce::ListBox::textColourId, SCol::text);
+    addAndMakeVisible (list);
+
+    scanButton.onClick = [this]
+    {
+        scanButton.setEnabled (false);
+        juce::Component::SafePointer<DeviceBrowser> safe (this);
+
+        engine.scanPlugins ([safe]
+        {
+            if (safe != nullptr)
+            {
+                safe->scanButton.setEnabled (true);
+                safe->rebuild();
+                safe->repaint();
+            }
+        });
+    };
+    addAndMakeVisible (scanButton);
+
+    closeButton.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible (closeButton);
+}
+
+void DeviceBrowser::show()
+{
+    search.clear();
+    rebuild();
+    setVisible (true);
+    toFront (true);
+    search.grabKeyboardFocus();
+}
+
+void DeviceBrowser::rebuild()
+{
+    types = engine.knownPlugins().getTypes();
+    filtered.clear();
+
+    const auto query = search.getText().trim().toLowerCase();
+
+    for (int i = 0; i < types.size(); ++i)
+    {
+        if (query.isNotEmpty()
+            && ! types[i].name.toLowerCase().contains (query)
+            && ! types[i].manufacturerName.toLowerCase().contains (query))
+            continue;
+
+        filtered.push_back (i);
+    }
+
+    list.updateContent();
+
+    if (! filtered.empty())
+        list.selectRow (0);
+
+    repaint();
+}
+
+int DeviceBrowser::getNumRows()
+{
+    return (int) filtered.size();
+}
+
+void DeviceBrowser::paintListBoxItem (int rowNumber, juce::Graphics& g, int width, int height,
+                                      bool rowIsSelected)
+{
+    if (! juce::isPositiveAndBelow (rowNumber, (int) filtered.size()))
+        return;
+
+    const auto& description = types[filtered[(size_t) rowNumber]];
+
+    g.fillAll (rowIsSelected ? SCol::accentDim : SCol::panel);
+
+    g.setColour (SCol::text);
+    g.setFont (uiFont (13.0f));
+    g.drawText (description.name, 12, 0, width - 96, height, juce::Justification::centredLeft, true);
+
+    g.setColour (SCol::dim);
+    g.setFont (uiFont (10.0f, true));
+    g.drawText (description.pluginFormatName, width - 76, 0, 64, height,
+                juce::Justification::centredRight, true);
+}
+
+void DeviceBrowser::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
+{
+    addRow (row);
+}
+
+void DeviceBrowser::returnKeyPressed (int lastRowSelected)
+{
+    addRow (lastRowSelected);
+}
+
+void DeviceBrowser::addRow (int row)
+{
+    if (! juce::isPositiveAndBelow (row, (int) filtered.size()))
+        return;
+
+    juce::String error;
+
+    if (engine.addPlugin (types[filtered[(size_t) row]], error) < 0)
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                "Could not load device",
+                                                error.isNotEmpty() ? error
+                                                                   : juce::String ("Unknown error"));
+        return;
+    }
+
+    if (onClose)
+        onClose();
+}
+
+void DeviceBrowser::paint (juce::Graphics& g)
+{
+    g.fillAll (SCol::bg.withAlpha (0.78f));
+
+    const auto panel = panelBounds.toFloat();
+    g.setColour (SCol::panelAlt);
+    g.fillRoundedRectangle (panel, 10.0f);
+    g.setColour (SCol::line);
+    g.drawRoundedRectangle (panel.reduced (0.5f), 10.0f, 1.0f);
+
+    g.setColour (SCol::text);
+    g.setFont (uiFont (15.0f, true));
+    g.drawText ("Add device", panelBounds.getX() + 18, panelBounds.getY() + 12,
+                panelBounds.getWidth() - 36, 22, juce::Justification::centredLeft);
+
+    g.setColour (SCol::dim);
+    g.setFont (uiFont (11.0f));
+    g.drawText (juce::String ((int) filtered.size()) + " of " + juce::String (types.size())
+                    + " devices",
+                panelBounds.getX() + 18, panelBounds.getY() + 34,
+                panelBounds.getWidth() - 36, 16, juce::Justification::centredLeft);
+
+    if (types.isEmpty())
+    {
+        g.setFont (uiFont (12.0f));
+        g.drawText ("Nothing scanned yet. Press Scan to look for VST3 plugins.",
+                    panelBounds.getX() + 20, panelBounds.getY() + 110,
+                    panelBounds.getWidth() - 40, 30, juce::Justification::centred);
+    }
+}
+
+void DeviceBrowser::resized()
+{
+    const int w = juce::jmin (520, juce::jmax (320, getWidth() - 40));
+    const int h = juce::jmin (420, juce::jmax (260, getHeight() - 40));
+    panelBounds = juce::Rectangle<int> ((getWidth() - w) / 2, (getHeight() - h) / 2, w, h);
+
+    auto inner = panelBounds.reduced (18);
+    inner.removeFromTop (44);
+
+    search.setBounds (inner.removeFromTop (30));
+    inner.removeFromTop (10);
+
+    auto buttons = inner.removeFromBottom (34);
+    scanButton.setBounds (buttons.removeFromLeft (88));
+    buttons.removeFromLeft (8);
+    closeButton.setBounds (buttons.removeFromRight (80));
+    inner.removeFromBottom (10);
+
+    list.setBounds (inner);
+}
+
+void DeviceBrowser::mouseDown (const juce::MouseEvent& e)
+{
+    if (! panelBounds.contains (e.getPosition()) && onClose)
+        onClose();
+}
+
+bool DeviceBrowser::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey)
+    {
+        if (onClose)
+            onClose();
+
+        return true;
+    }
+
+    return false;
+}
+
+//==============================================================================
 PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor)
     : DocumentWindow (name, SCol::panel, DocumentWindow::closeButton | DocumentWindow::minimiseButton)
 {
@@ -1117,164 +1697,349 @@ SettingsView::SettingsView (Engine& e)
 {
     setOpaque (true);
 
-    audioTitle.setFont (uiFont (10.0f, true));
-    audioTitle.setColour (juce::Label::textColourId, SCol::dim);
-    audioTitle.setText ("AUDIO & MIDI", juce::dontSendNotification);
-    addAndMakeVisible (audioTitle);
+    const juce::StringArray names { "Audio", "Plugins", "Appearance", "Session", "About" };
 
-    addAndMakeVisible (audio);
+    for (int i = 0; i < 5; ++i)
+    {
+        nav[i].setButtonText (names[i]);
+        nav[i].setClickingTogglesState (true);
+        nav[i].setRadioGroupId (7001);
+        nav[i].setColour (juce::TextButton::buttonOnColourId, SCol::accentDim);
+        nav[i].onClick = [this, i] { showSection (i); };
+        addAndMakeVisible (nav[i]);
+    }
 
-    pluginTitle.setFont (uiFont (10.0f, true));
-    pluginTitle.setColour (juce::Label::textColourId, SCol::dim);
-    pluginTitle.setText ("DEVICES", juce::dontSendNotification);
-    addAndMakeVisible (pluginTitle);
+    addChildComponent (audio);
+
+    audioHint.setFont (uiFont (10.5f));
+    audioHint.setColour (juce::Label::textColourId, SCol::dim);
+    audioHint.setText ("ASIO appears in the device type list once an ASIO driver such as Koord ASIO is installed.",
+                       juce::dontSendNotification);
+    addChildComponent (audioHint);
 
     pluginInfo.setFont (uiFont (12.0f));
-    pluginInfo.setColour (juce::Label::textColourId, SCol::dim);
-    addAndMakeVisible (pluginInfo);
+    pluginInfo.setColour (juce::Label::textColourId, SCol::text);
+    pluginInfo.setJustificationType (juce::Justification::topLeft);
+    addChildComponent (pluginInfo);
 
-    sessionTitle.setFont (uiFont (10.0f, true));
-    sessionTitle.setColour (juce::Label::textColourId, SCol::dim);
-    sessionTitle.setText ("SESSION", juce::dontSendNotification);
-    addAndMakeVisible (sessionTitle);
+    sessionInfo.setFont (uiFont (12.0f));
+    sessionInfo.setColour (juce::Label::textColourId, SCol::text);
+    addChildComponent (sessionInfo);
 
-    for (auto* button : { &scan, &save, &load, &fresh, &openLog })
-        addAndMakeVisible (*button);
+    versionInfo.setFont (uiFont (12.0f));
+    versionInfo.setColour (juce::Label::textColourId, SCol::dim);
+    versionInfo.setText ("Surface 0.1.0  ·  JUCE 8  ·  AGPLv3", juce::dontSendNotification);
+    addChildComponent (versionInfo);
+
+    for (auto* button : { &scan, &clearPlugins, &save, &saveAs, &load, &fresh,
+                          &openDataFolder, &openLog })
+        addChildComponent (*button);
+
+    addChildComponent (scanAtLaunch);
+    addChildComponent (canvasTips);
+    addChildComponent (rememberWindow);
+    addChildComponent (zoomBox);
+
+    for (int i = 0; i < numAccentPresets; ++i)
+    {
+        auto& button = accentButtons[i];
+        button.setButtonText (getAccentPreset (i).name);
+        button.setColour (juce::TextButton::buttonColourId,
+                          juce::Colour (getAccentPreset (i).accent).withAlpha (0.4f));
+        button.onClick = [this, i]
+        {
+            AppConfig::get().accent = i;
+            AppConfig::get().save();
+            applyAppearance();
+        };
+        addChildComponent (button);
+    }
+
+    zoomBox.addItem ("85%", 1);
+    zoomBox.addItem ("100%", 2);
+    zoomBox.addItem ("115%", 3);
+    zoomBox.addItem ("130%", 4);
+    zoomBox.onChange = [this]
+    {
+        static const float zooms[] { 0.85f, 1.0f, 1.15f, 1.3f };
+        const int index = juce::jlimit (0, 3, zoomBox.getSelectedId() - 1);
+        AppConfig::get().zoom = zooms[index];
+        AppConfig::get().save();
+
+        if (auto* host = dynamic_cast<WindowHost*> (getTopLevelComponent()))
+            host->setUiZoom (AppConfig::get().zoom);
+    };
+    addChildComponent (zoomBox);
+
+    scanAtLaunch.setClickingTogglesState (true);
+    scanAtLaunch.setToggleState (AppConfig::get().scanAtStartup, juce::dontSendNotification);
+    scanAtLaunch.onClick = [this]
+    {
+        AppConfig::get().scanAtStartup = scanAtLaunch.getToggleState();
+        AppConfig::get().save();
+    };
+
+    canvasTips.setClickingTogglesState (true);
+    canvasTips.setToggleState (AppConfig::get().showCanvasTips, juce::dontSendNotification);
+    canvasTips.onClick = [this]
+    {
+        AppConfig::get().showCanvasTips = canvasTips.getToggleState();
+        AppConfig::get().save();
+
+        if (auto* top = getTopLevelComponent())
+            top->repaint();
+    };
+
+    rememberWindow.setClickingTogglesState (true);
+    rememberWindow.setToggleState (AppConfig::get().rememberWindow, juce::dontSendNotification);
+    rememberWindow.onClick = [this]
+    {
+        AppConfig::get().rememberWindow = rememberWindow.getToggleState();
+        AppConfig::get().save();
+    };
 
     scan.onClick = [this]
     {
+        scan.setEnabled (false);
         juce::Component::SafePointer<SettingsView> safe (this);
+
         engine.scanPlugins ([safe]
         {
             if (safe != nullptr)
+            {
+                safe->scan.setEnabled (true);
                 safe->refresh();
+            }
         });
     };
 
-    save.onClick = [this]
+    clearPlugins.onClick = [this]
     {
-        chooser = std::make_unique<juce::FileChooser> ("Save session",
-                                                       engine.getAppDir().getChildFile ("Session.surface"),
-                                                       "*.surface");
-        chooser->launchAsync (juce::FileBrowserComponent::saveMode
-                                  | juce::FileBrowserComponent::canSelectFiles
-                                  | juce::FileBrowserComponent::warnAboutOverwriting,
-                              [this] (const juce::FileChooser& fc)
-                              {
-                                  auto file = fc.getResult();
-                                  if (file != juce::File())
-                                  {
-                                      if (! file.hasFileExtension ("surface"))
-                                          file = file.withFileExtension ("surface");
-
-                                      engine.saveSession (file);
-                                  }
-                              });
+        engine.knownPlugins().clear();
+        engine.saveKnownPlugins();
+        refresh();
     };
 
-    load.onClick = [this]
-    {
-        chooser = std::make_unique<juce::FileChooser> ("Load session",
-                                                       engine.getAppDir(),
-                                                       "*.surface");
-        chooser->launchAsync (juce::FileBrowserComponent::openMode
-                                  | juce::FileBrowserComponent::canSelectFiles,
-                              [this] (const juce::FileChooser& fc)
-                              {
-                                  auto file = fc.getResult();
-                                  if (file == juce::File())
-                                      return;
+    save.onClick = [this] { if (onSaveSession) onSaveSession (false); };
+    saveAs.onClick = [this] { if (onSaveSession) onSaveSession (true); };
+    load.onClick = [this] { if (onLoadSession) onLoadSession(); };
+    fresh.onClick = [this] { if (onNewSession) onNewSession(); };
 
-                                  juce::String error;
-                                  if (! engine.loadSession (file, error))
-                                      juce::AlertWindow::showMessageBoxAsync (
-                                          juce::MessageBoxIconType::WarningIcon, "Load failed", error);
-                              });
-    };
+    openDataFolder.onClick = [this] { engine.getAppDir().revealToUser(); };
+    openLog.onClick = [this] { engine.getLogFile().revealToUser(); };
 
-    fresh.onClick = [this] { engine.newSession(); refresh(); };
-    openLog.onClick = [this] { engine.getAppDir().revealToUser(); };
-
-    about.setFont (uiFont (11.0f));
-    about.setColour (juce::Label::textColourId, SCol::dim);
-    about.setText ("Surface 0.1  ·  JUCE 8  ·  AGPLv3  ·  pre-fader meters, fan-out graph, VST3 hosting",
-                   juce::dontSendNotification);
-    addAndMakeVisible (about);
-
-    logPath.setFont (uiFont (10.0f));
-    logPath.setColour (juce::Label::textColourId, SCol::dim);
-    logPath.setText (engine.getLogFile().getFullPathName(), juce::dontSendNotification);
-    addAndMakeVisible (logPath);
-
+    showSection (audioSection);
     refresh();
     startTimerHz (2);
+}
+
+void SettingsView::showSection (int index)
+{
+    section = juce::jlimit (0, 4, index);
+
+    for (int i = 0; i < 5; ++i)
+        nav[i].setToggleState (i == section, juce::dontSendNotification);
+
+    audio.setVisible (section == audioSection);
+    audioHint.setVisible (section == audioSection);
+
+    for (auto* component : { (juce::Component*) &pluginInfo, &scan, &clearPlugins, &scanAtLaunch })
+        component->setVisible (section == pluginsSection);
+
+    for (int i = 0; i < numAccentPresets; ++i)
+        accentButtons[i].setVisible (section == appearanceSection);
+
+    zoomBox.setVisible (section == appearanceSection);
+    canvasTips.setVisible (section == appearanceSection);
+    rememberWindow.setVisible (section == appearanceSection);
+
+    sessionInfo.setVisible (section == sessionSection);
+
+    for (auto* component : { (juce::Component*) &save, &saveAs, &load, &fresh })
+        component->setVisible (section == sessionSection);
+
+    versionInfo.setVisible (section == aboutSection);
+    openDataFolder.setVisible (section == aboutSection);
+    openLog.setVisible (section == aboutSection);
+
+    refresh();
+    resized();
+    repaint();
+}
+
+void SettingsView::applyAppearance()
+{
+    applyAccent (AppConfig::get().accent);
+
+    for (int i = 0; i < numAccentPresets; ++i)
+        accentButtons[i].setColour (juce::TextButton::buttonOnColourId,
+                                     juce::Colour (getAccentPreset (i).accent));
+
+    repaint();
+
+    if (auto* top = getTopLevelComponent())
+        top->repaint();
+}
+
+void SettingsView::setSessionFile (const juce::File& file)
+{
+    sessionFile = file;
+    refresh();
 }
 
 void SettingsView::refresh()
 {
     const int count = engine.getKnownPluginCount();
+
     pluginInfo.setText (juce::String (count) + " device" + (count == 1 ? "" : "s")
-                            + " known  ·  scan adds VST3 plugins from the default folders",
+                            + " known. Scanning reads the standard VST3 folders and remembers the result.",
                         juce::dontSendNotification);
+
+    sessionInfo.setText (sessionFile.existsAsFile()
+                             ? "Open session: " + sessionFile.getFileName()
+                             : "No session saved yet.",
+                         juce::dontSendNotification);
+
+    const auto currentZoom = AppConfig::get().zoom;
+    const int zoomId = currentZoom <= 0.9f ? 1 : currentZoom <= 1.05f ? 2
+                                      : currentZoom <= 1.2f ? 3 : 4;
+
+    if (zoomBox.getSelectedId() != zoomId)
+        zoomBox.setSelectedId (zoomId, juce::dontSendNotification);
+
+    for (int i = 0; i < numAccentPresets; ++i)
+        accentButtons[i].setToggleState (i == AppConfig::get().accent, juce::dontSendNotification);
+
+    canvasTips.setToggleState (AppConfig::get().showCanvasTips, juce::dontSendNotification);
+    rememberWindow.setToggleState (AppConfig::get().rememberWindow, juce::dontSendNotification);
+    scanAtLaunch.setToggleState (AppConfig::get().scanAtStartup, juce::dontSendNotification);
 }
 
-namespace
+juce::Rectangle<int> SettingsView::contentArea() const
 {
-int settingsAudioHeight (int viewHeight)
-{
-    return juce::jlimit (110, 190, viewHeight - 230);
+    return { 160, 12, juce::jmax (0, getWidth() - 174), juce::jmax (0, getHeight() - 24) };
 }
-} // namespace
 
 void SettingsView::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::bg);
 
-    const int width = juce::jmin (620, getWidth() - 32);
-
     g.setColour (SCol::panel);
-    g.fillRoundedRectangle (16.0f, 10.0f, (float) width,
-                            (float) juce::jmax (0, getHeight() - 20), 8.0f);
+    g.fillRoundedRectangle (10.0f, 10.0f, 136.0f, (float) getHeight() - 20.0f, 8.0f);
     g.setColour (SCol::line);
-    g.drawRoundedRectangle (16.5f, 10.5f, (float) juce::jmax (0, width - 1),
-                            (float) juce::jmax (0, getHeight() - 21), 8.0f, 1.0f);
+    g.drawRoundedRectangle (10.5f, 10.5f, 135.0f, (float) getHeight() - 21.0f, 8.0f, 1.0f);
 
-    const int separatorY = 44 + settingsAudioHeight (getHeight()) + 6;
-    g.setColour (SCol::line);
-    g.fillRect (32, separatorY, juce::jmax (0, width - 32), 1);
+    const auto area = contentArea();
+
+    juce::String title;
+    juce::String description;
+
+    switch (section)
+    {
+        case audioSection:
+            title = "Audio & MIDI";
+            description = "Device type, interface, sample rate, buffer size and MIDI inputs.";
+            break;
+        case pluginsSection:
+            title = "Plugins";
+            description = "Scan for VST3 devices, clear the list, or scan automatically on launch.";
+            break;
+        case appearanceSection:
+            title = "Appearance";
+            description = "Accent colour, interface zoom and canvas hints.";
+            break;
+        case sessionSection:
+            title = "Session";
+            description = "Save and load the whole graph together with plugin states.";
+            break;
+        default:
+            title = "About";
+            description = "Surface is a live keyboard host built on JUCE.";
+            break;
+    }
+
+    g.setColour (SCol::text);
+    g.setFont (uiFont (15.0f, true));
+    g.drawText (title, area.getX(), area.getY(), area.getWidth(), 22,
+                juce::Justification::centredLeft);
+
+    g.setColour (SCol::dim);
+    g.setFont (uiFont (11.0f));
+    g.drawText (description, area.getX(), area.getY() + 24, area.getWidth(), 16,
+                juce::Justification::centredLeft);
+
+    if (section == appearanceSection)
+    {
+        g.setFont (uiFont (10.0f, true));
+        g.drawText ("ACCENT", area.getX(), area.getY() + 56, 160, 14,
+                    juce::Justification::centredLeft);
+        g.drawText ("INTERFACE ZOOM", area.getX(), area.getY() + 116, 160, 14,
+                    juce::Justification::centredLeft);
+    }
+    else if (section == sessionSection)
+    {
+        g.setFont (uiFont (10.0f, true));
+        g.drawText ("CURRENT SESSION", area.getX(), area.getY() + 56, 200, 14,
+                    juce::Justification::centredLeft);
+    }
+    else if (section == aboutSection)
+    {
+        g.setColour (SCol::dim);
+        g.setFont (uiFont (11.0f));
+        g.drawFittedText ("Surface 0.1.0  ·  JUCE 8  ·  AGPLv3\n"
+                          "Pre-fader meters · fan-out graph · VST3 hosting · ASIO\n\n"
+                          "SHORTCUTS\n"
+                          "Ctrl+S save   Ctrl+Shift+S save as   Ctrl+O open   Ctrl+N new\n"
+                          "Ctrl+D duplicate device   Delete remove   B bypass   Esc deselect\n"
+                          "Right-click a device or the canvas for its menu\n"
+                          "Double-click empty canvas to add a device\n\n"
+                          "Log: " + engine.getLogFile().getFullPathName(),
+                          area.getX(), area.getY() + 52, area.getWidth(), 200,
+                          juce::Justification::topLeft, 12);
+    }
 }
 
 void SettingsView::resized()
 {
-    const int width = juce::jmin (620, getWidth() - 32);
-    int y = 24;
+    auto navArea = juce::Rectangle<int> (18, 18, 120, getHeight() - 36);
+    const int navHeight = juce::jlimit (26, 34, (navArea.getHeight() - 16) / 5);
 
-    audioTitle.setBounds (32, y, width - 32, 16);
-    y += 20;
+    for (int i = 0; i < 5; ++i)
+    {
+        nav[i].setBounds (navArea.getX(), navArea.getY() + i * (navHeight + 4),
+                          navArea.getWidth(), navHeight);
+    }
 
-    const int audioHeight = settingsAudioHeight (getHeight());
-    audio.setBounds (32, y, width - 64, audioHeight);
-    y += audioHeight + 14;
+    const auto area = contentArea();
 
-    pluginTitle.setBounds (32, y, width - 32, 16);
-    y += 20;
-    pluginInfo.setBounds (32, y, width - 64, 18);
-    y += 24;
+    audio.setBounds (area.getX(), area.getY() + 52, area.getWidth(),
+                     juce::jmax (120, area.getHeight() - 82));
+    audioHint.setBounds (area.getX(), area.getBottom() - 20, area.getWidth(), 18);
 
-    scan.setBounds (32, y, 96, 24);
-    save.setBounds (136, y, 96, 24);
-    load.setBounds (240, y, 96, 24);
-    fresh.setBounds (344, y, 96, 24);
-    y += 32;
+    pluginInfo.setBounds (area.getX(), area.getY() + 52, area.getWidth(), 38);
+    scan.setBounds (area.getX(), area.getY() + 102, 118, 28);
+    clearPlugins.setBounds (area.getX() + 128, area.getY() + 102, 96, 28);
+    scanAtLaunch.setBounds (area.getX(), area.getY() + 146, 320, 24);
 
-    sessionTitle.setBounds (32, y, width - 32, 16);
-    y += 20;
-    openLog.setBounds (32, y, 120, 24);
-    y += 32;
+    const int swatchWidth = juce::jlimit (58, 84, (area.getWidth() - 32) / numAccentPresets);
 
-    about.setBounds (32, y, width - 64, 18);
-    y += 20;
-    logPath.setBounds (32, y, width - 64, 16);
+    for (int i = 0; i < numAccentPresets; ++i)
+        accentButtons[i].setBounds (area.getX() + i * (swatchWidth + 8), area.getY() + 74,
+                                     swatchWidth, 30);
+
+    zoomBox.setBounds (area.getX(), area.getY() + 134, 140, 26);
+    canvasTips.setBounds (area.getX(), area.getY() + 176, 320, 24);
+    rememberWindow.setBounds (area.getX(), area.getY() + 204, 340, 24);
+
+    sessionInfo.setBounds (area.getX(), area.getY() + 74, area.getWidth(), 20);
+    save.setBounds (area.getX(), area.getY() + 112, 84, 28);
+    saveAs.setBounds (area.getX() + 92, area.getY() + 112, 104, 28);
+    load.setBounds (area.getX() + 204, area.getY() + 112, 84, 28);
+    fresh.setBounds (area.getX() + 296, area.getY() + 112, 120, 28);
+
+    versionInfo.setBounds (area.getX(), area.getY() + 52, area.getWidth(), 18);
+    openDataFolder.setBounds (area.getX(), area.getY() + 140, 132, 28);
+    openLog.setBounds (area.getX() + 140, area.getY() + 140, 100, 28);
 }
 
 void SettingsView::timerCallback()
@@ -1297,6 +2062,7 @@ MainComponent::MainComponent (Engine& e)
         engine.removeNode (nodeId);
     };
     graphView->onRequestSettings = [this] { setTab (3); };
+    graphView->onAddDevice = [this] { openDeviceBrowser(); };
     addChildComponent (*graphView);
 
     mixView = std::make_unique<MixView> (engine);
@@ -1306,6 +2072,9 @@ MainComponent::MainComponent (Engine& e)
     addChildComponent (*visualView);
 
     settingsView = std::make_unique<SettingsView> (engine);
+    settingsView->onSaveSession = [this] (bool saveAs) { saveSession (saveAs); };
+    settingsView->onLoadSession = [this] { loadSession(); };
+    settingsView->onNewSession = [this] { newSession(); };
     addChildComponent (*settingsView);
 
     engine.onGraphChanged = [this] { refreshAll(); };
@@ -1325,6 +2094,9 @@ MainComponent::~MainComponent()
 void MainComponent::setTab (int index)
 {
     currentTab = juce::jlimit (0, 3, index);
+
+    if (deviceBrowser != nullptr)
+        deviceBrowser->setVisible (false);
 
     graphView->setVisible (currentTab == wiring);
     mixView->setVisible (currentTab == mix);
@@ -1348,6 +2120,15 @@ void MainComponent::setTab (int index)
 
 void MainComponent::refreshAll()
 {
+    // drop editor windows whose plugin node no longer exists
+    for (auto it = pluginWindows.begin(); it != pluginWindows.end();)
+    {
+        if (engine.findNode (it->first) == nullptr)
+            it = pluginWindows.erase (it);
+        else
+            ++it;
+    }
+
     graphView->repaint();
     mixView->rebuild();
 
@@ -1411,27 +2192,144 @@ void MainComponent::resized()
     mixView->setBounds (content);
     visualView->setBounds (content);
     settingsView->setBounds (content);
+
+    if (deviceBrowser != nullptr)
+        deviceBrowser->setBounds (content);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    const auto mods = key.getModifiers();
+
+    if (mods.isCommandDown())
+    {
+        const int code = key.getKeyCode();
+
+        if (code == 'S' || code == 's')
+        {
+            saveSession (mods.isShiftDown());
+            return true;
+        }
+
+        if (code == 'O' || code == 'o')
+        {
+            loadSession();
+            return true;
+        }
+
+        if (code == 'N' || code == 'n')
+        {
+            newSession();
+            return true;
+        }
+
+        if (code == 'D' || code == 'd')
+        {
+            engine.duplicateNode (engine.getSelectedNode());
+            return true;
+        }
+    }
+
     if (currentTab == wiring)
         return graphView->keyPressed (key);
 
     return false;
 }
 
+void MainComponent::openDeviceBrowser()
+{
+    if (deviceBrowser == nullptr)
+    {
+        deviceBrowser = std::make_unique<DeviceBrowser> (engine);
+        deviceBrowser->onClose = [this]
+        {
+            if (deviceBrowser != nullptr)
+                deviceBrowser->setVisible (false);
+        };
+        addChildComponent (*deviceBrowser);
+    }
+
+    deviceBrowser->setBounds (getLocalBounds().withTrimmedTop (56));
+    deviceBrowser->show();
+}
+
+void MainComponent::saveSession (bool saveAs)
+{
+    if (! saveAs && sessionFile != juce::File() && sessionFile.existsAsFile())
+    {
+        engine.saveSession (sessionFile);
+        settingsView->setSessionFile (sessionFile);
+        return;
+    }
+
+    const auto startFile = sessionFile != juce::File()
+                               ? sessionFile
+                               : engine.getAppDir().getChildFile ("Session.surface");
+
+    auto chooser = std::make_shared<juce::FileChooser> ("Save session", startFile, "*.surface");
+
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode
+                              | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this, chooser] (const juce::FileChooser& fc)
+                          {
+                              auto file = fc.getResult();
+
+                              if (file == juce::File())
+                                  return;
+
+                              if (! file.hasFileExtension ("surface"))
+                                  file = file.withFileExtension ("surface");
+
+                              sessionFile = file;
+                              engine.saveSession (file);
+                              settingsView->setSessionFile (file);
+                          });
+}
+
+void MainComponent::loadSession()
+{
+    auto chooser = std::make_shared<juce::FileChooser> ("Load session", engine.getAppDir(),
+                                                        "*.surface");
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode
+                              | juce::FileBrowserComponent::canSelectFiles,
+                          [this, chooser] (const juce::FileChooser& fc)
+                          {
+                              auto file = fc.getResult();
+
+                              if (file == juce::File())
+                                  return;
+
+                              juce::String error;
+
+                              if (! engine.loadSession (file, error))
+                              {
+                                  juce::AlertWindow::showMessageBoxAsync (
+                                      juce::MessageBoxIconType::WarningIcon, "Load failed", error);
+                                  return;
+                              }
+
+                              sessionFile = file;
+                              settingsView->setSessionFile (file);
+                              refreshAll();
+                          });
+}
+
+void MainComponent::newSession()
+{
+    pluginWindows.clear();
+    engine.newSession();
+    sessionFile = juce::File();
+    settingsView->setSessionFile (sessionFile);
+    refreshAll();
+    setTab (wiring);
+}
+
 void MainComponent::timerCallback()
 {
     const auto status = engine.getAudioStatus() + "    "
                             + juce::String (engine.getKnownPluginCount()) + " devices";
-
-    static bool loggedOnce = false;
-    if (! loggedOnce)
-    {
-        loggedOnce = true;
-        juce::Logger::writeToLog ("[surface] header status: " + status);
-    }
 
     header.setStatus (status);
 }

@@ -3,48 +3,228 @@
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#endif
+
 namespace surface
 {
 
-class MainWindow : public juce::DocumentWindow
+class MainWindow : public juce::DocumentWindow,
+                   public WindowHost
 {
 public:
-    explicit MainWindow (Engine& engine)
-        : DocumentWindow ("Surface", SCol::bg, DocumentWindow::allButtons)
+    explicit MainWindow (Engine& e)
+        : DocumentWindow ("Surface", SCol::bg, DocumentWindow::allButtons),
+          engine (e)
     {
-        setUsingNativeTitleBar (true);
+        setUsingNativeTitleBar (false);
+        setTitleBarHeight (0);
         setContentOwned (new MainComponent (engine), true);
+        setResizable (true, false);
+        setResizeLimits (560, 360, 8000, 6000);
 
-        auto area = juce::Rectangle<int> (0, 0, 1280, 720);
+        auto area = workingArea();
 
-        if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
-            area = display->userArea;
+        juce::Logger::writeToLog ("[surface] logical work area " + area.toString());
 
-        const int width = juce::jlimit (640, juce::jmax (640, area.getWidth() - 24), 1180);
-        const int height = juce::jlimit (400, juce::jmax (400, area.getHeight() - 72), 680);
+        const int defaultWidth = juce::jlimit (560, juce::jmax (560, area.getWidth() - 20), 1180);
+        const int defaultHeight = juce::jlimit (360, juce::jmax (360, area.getHeight() - 20), 680);
 
-        setResizeLimits (640, 400, 8000, 6000);
-        centreWithSize (width, height);
+        auto saved = loadPlacement();
+
+        if (saved.isEmpty())
+            saved = juce::Rectangle<int> (area.getX() + (area.getWidth() - defaultWidth) / 2,
+                                          area.getY() + (area.getHeight() - defaultHeight) / 2,
+                                          defaultWidth, defaultHeight);
+
+        setBounds (saved);
         setVisible (true);
+        clampToWorkArea();
 
-        // native title bars are outside JUCE's content size, so clamp the whole frame
-        auto bounds = getBounds();
+        juce::Logger::writeToLog ("[surface] window " + juce::String (getWidth()) + "x"
+                                  + juce::String (getHeight()));
+    }
 
-        if (bounds.getWidth() > area.getWidth())
-            bounds.setWidth (area.getWidth());
+    ~MainWindow() override
+    {
+        savePlacement();
+    }
 
-        if (bounds.getHeight() > area.getHeight())
-            bounds.setHeight (area.getHeight());
+    void minimiseWindow() override
+    {
+       #if JUCE_WINDOWS
+        if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
+            ShowWindow (hwnd, SW_MINIMIZE);
+       #endif
+    }
 
-        bounds.setPosition (area.getX() + (area.getWidth() - bounds.getWidth()) / 2,
-                            area.getY() + (area.getHeight() - bounds.getHeight()) / 2);
-        setBounds (bounds);
+    void toggleMaximise() override
+    {
+        if (maximised)
+        {
+            maximised = false;
+            setBounds (restoreBounds.isEmpty() ? workingArea() : restoreBounds);
+            clampToWorkArea();
+            return;
+        }
+
+        restoreBounds = getBounds();
+        maximised = true;
+        setBounds (workingArea());
+        clampToWorkArea();
+    }
+
+    void closeWindow() override
+    {
+        if (auto* app = juce::JUCEApplication::getInstance())
+            app->systemRequestedQuit();
+    }
+
+    void setUiZoom (float zoom) override
+    {
+        zoom = juce::jlimit (0.75f, 1.75f, zoom);
+        AppConfig::get().zoom = zoom;
+        AppConfig::get().save();
+
+        juce::Desktop::getInstance().setGlobalScaleFactor (zoom);
+
+        // keep the window fully on screen after the interface changes size
+        const auto area = workingArea();
+        const int width = juce::jlimit (560, juce::jmax (560, area.getWidth() - 20), getWidth());
+        const int height = juce::jlimit (360, juce::jmax (360, area.getHeight() - 20), getHeight());
+
+        setBounds (juce::Rectangle<int> (area.getX() + (area.getWidth() - width) / 2,
+                                         area.getY() + (area.getHeight() - height) / 2,
+                                         width, height));
+        clampToWorkArea();
     }
 
     void closeButtonPressed() override
     {
-        juce::JUCEApplication::getInstance()->systemRequestedQuit();
+        closeWindow();
     }
+
+    void clampToWorkArea()
+    {
+       #if JUCE_WINDOWS
+        auto* peer = getPeer();
+
+        if (peer == nullptr)
+            return;
+
+        auto* hwnd = static_cast<HWND> (peer->getNativeHandle());
+        RECT r {};
+
+        if (! GetWindowRect (hwnd, &r))
+            return;
+
+        MONITORINFO info {};
+        info.cbSize = sizeof (info);
+
+        if (! GetMonitorInfo (MonitorFromWindow (hwnd, MONITOR_DEFAULTTONEAREST), &info))
+            return;
+
+        const auto work = info.rcWork;
+        int w = r.right - r.left;
+        int h = r.bottom - r.top;
+        int x = r.left;
+        int y = r.top;
+        bool changed = false;
+
+        if (w > work.right - work.left) { w = work.right - work.left; changed = true; }
+        if (h > work.bottom - work.top) { h = work.bottom - work.top; changed = true; }
+        if (x < work.left || x + w > work.right) { x = work.left + (work.right - work.left - w) / 2; changed = true; }
+        if (y < work.top || y + h > work.bottom) { y = work.top + (work.bottom - work.top - h) / 2; changed = true; }
+
+        juce::Logger::writeToLog ("[surface] frame " + juce::String (w) + "x" + juce::String (h)
+                                  + " at " + juce::String (x) + "," + juce::String (y)
+                                  + " in work area " + juce::String (work.left) + ","
+                                  + juce::String (work.top) + " "
+                                  + juce::String (work.right - work.left) + "x"
+                                  + juce::String (work.bottom - work.top));
+
+        if (changed)
+            SetWindowPos (hwnd, nullptr, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+       #endif
+    }
+
+private:
+    // logical pixels, excluding the taskbar
+    juce::Rectangle<int> workingArea() const
+    {
+        auto& displays = juce::Desktop::getInstance().getDisplays();
+
+        if (auto* display = displays.getPrimaryDisplay())
+        {
+            auto area = display->userBounds.toNearestInt();
+
+            if (area.isEmpty())
+                area = display->logicalBounds.toNearestInt();
+
+            if (! area.isEmpty())
+                return area;
+        }
+
+        return { 0, 0, 1280, 720 };
+    }
+
+    juce::File placementFile() const
+    {
+        return engine.getAppDir().getChildFile ("window.txt");
+    }
+
+    juce::Rectangle<int> loadPlacement() const
+    {
+        if (! AppConfig::get().rememberWindow)
+            return {};
+
+        const auto file = placementFile();
+
+        if (! file.existsAsFile())
+            return {};
+
+        juce::StringArray parts;
+        parts.addTokens (file.loadFileAsString().trim(), " ", "");
+
+        if (parts.size() != 4)
+            return {};
+
+        const juce::Rectangle<int> saved (parts[0].getIntValue(), parts[1].getIntValue(),
+                                          parts[2].getIntValue(), parts[3].getIntValue());
+
+        if (saved.getWidth() < 560 || saved.getHeight() < 360)
+            return {};
+
+        return saved;
+    }
+
+    void savePlacement()
+    {
+        if (! AppConfig::get().rememberWindow)
+            return;
+
+       #if JUCE_WINDOWS
+        if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
+            if (IsZoomed (hwnd))
+                return;
+       #endif
+
+        if (maximised)
+            return;
+
+        const auto b = getBounds();
+        placementFile().replaceWithText (juce::String (b.getX()) + " " + juce::String (b.getY()) + " "
+                                         + juce::String (b.getWidth()) + " "
+                                         + juce::String (b.getHeight()));
+    }
+
+    Engine& engine;
+    juce::Rectangle<int> restoreBounds;
+    bool maximised = false;
 };
 
 class SurfaceApplication : public juce::JUCEApplication
@@ -66,12 +246,20 @@ public:
 
         juce::Logger::writeToLog ("[surface] initialising");
 
+        auto& config = AppConfig::get();
+
         look = std::make_unique<SurfaceLookAndFeel>();
         juce::LookAndFeel::setDefaultLookAndFeel (look.get());
+
+        applyAccent (config.accent);
+        juce::Desktop::getInstance().setGlobalScaleFactor (config.zoom);
 
         engine = std::make_unique<Engine>();
         mainWindow = std::make_unique<MainWindow> (*engine);
         engine->startAudio();
+
+        if (config.scanAtStartup)
+            engine->scanPlugins ([] {});
 
         juce::Logger::writeToLog ("[surface] ready");
     }
