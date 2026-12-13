@@ -231,7 +231,7 @@ private:
     {
         auto& displays = juce::Desktop::getInstance().getDisplays();
 
-        auto* display = displays.getDisplayContaining (getBounds().getCentre());
+        auto* display = displays.getDisplayForPoint (getBounds().getCentre());
 
         if (display == nullptr)
             display = displays.getPrimaryDisplay();
