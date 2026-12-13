@@ -1864,6 +1864,10 @@ bool VisualView::loadLayout()
     if (xml == nullptr)
         return false;
 
+    // older files were written against a different canvas size, so start fresh
+    if (xml->getIntAttribute ("version", 1) < 2)
+        return false;
+
     widgets.clear();
     nextWidgetId = 1;
 
@@ -1880,6 +1884,15 @@ bool VisualView::loadLayout()
         widget.label = element->getStringAttribute ("label");
         widget.bounds = { element->getIntAttribute ("x"), element->getIntAttribute ("y"),
                           element->getIntAttribute ("w", 70), element->getIntAttribute ("h", 120) };
+
+        // a widget saved on a bigger canvas must not land outside this one
+        if (canvasArea.getWidth() > 100 && canvasArea.getHeight() > 100)
+        {
+            const int maxX = juce::jmax (0, canvasArea.getWidth() - widget.bounds.getWidth());
+            const int maxY = juce::jmax (0, canvasArea.getHeight() - widget.bounds.getHeight());
+            widget.bounds.setPosition (juce::jlimit (0, maxX, widget.bounds.getX()),
+                                       juce::jlimit (0, maxY, widget.bounds.getY()));
+        }
 
         const auto type = element->getStringAttribute ("type");
         widget.type = type == "knob" ? Widget::Type::knob
@@ -1904,6 +1917,7 @@ void VisualView::saveLayout()
         return;
 
     juce::XmlElement root ("VisualLayout");
+    root.setAttribute ("version", 2);
 
     for (const auto& widget : widgets)
     {
@@ -1935,12 +1949,13 @@ void VisualView::makeDefaultWidgets()
     widgets.clear();
     nextWidgetId = 1;
 
-    const int width = juce::jmax (480, canvasArea.getWidth());
-    const int height = juce::jmax (120, canvasArea.getHeight());
+    const int width = canvasArea.getWidth() > 100 ? canvasArea.getWidth() : 900;
+    const int height = canvasArea.getHeight() > 100 ? canvasArea.getHeight() : 420;
 
-    const int faderWidth = juce::jlimit (46, 72, width / 12);
-    const int faderHeight = juce::jlimit (90, height - 40, 170);
-    const int top = 30;
+    const int faderWidth = juce::jlimit (46, 72, width / 14);
+    const int gap = 10;
+    const int faderHeight = juce::jlimit (70, juce::jmax (70, height - 150), 150);
+    const int top = 24;
 
     for (int i = 0; i < 8; ++i)
     {
@@ -1950,11 +1965,12 @@ void VisualView::makeDefaultWidgets()
         widget.cc = 20 + i;
         widget.channel = 1;
         widget.label = "Fader " + juce::String (i + 1);
-        widget.bounds = { 20 + i * (faderWidth + 10), top, faderWidth, faderHeight };
+        widget.bounds = { 16 + i * (faderWidth + gap), top, faderWidth, faderHeight };
         widgets.push_back (widget);
     }
 
-    const int knobTop = top + faderHeight + 34;
+    const int knobTop = top + faderHeight + 30;
+    const int knobSize = 64;
 
     for (int i = 0; i < 4; ++i)
     {
@@ -1964,9 +1980,11 @@ void VisualView::makeDefaultWidgets()
         widget.cc = 30 + i;
         widget.channel = 1;
         widget.label = "Knob " + juce::String (i + 1);
-        widget.bounds = { 20 + i * 78, knobTop, 64, 76 };
+        widget.bounds = { 16 + i * (faderWidth + gap), knobTop, knobSize, knobSize + 20 };
         widgets.push_back (widget);
     }
+
+    const int buttonLeft = 16 + 4 * (faderWidth + gap) + 20;
 
     for (int i = 0; i < 4; ++i)
     {
@@ -1976,7 +1994,7 @@ void VisualView::makeDefaultWidgets()
         widget.cc = 40 + i;
         widget.channel = 1;
         widget.label = "Button " + juce::String (i + 1);
-        widget.bounds = { 20 + 4 * 78 + 20 + i * 62, knobTop + 18, 54, 34 };
+        widget.bounds = { buttonLeft + i * 64, knobTop + 14, 56, 34 };
         widgets.push_back (widget);
     }
 }

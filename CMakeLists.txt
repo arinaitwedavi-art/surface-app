@@ -8,6 +8,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # static CRT: the shipped Surface.exe needs no VC++ redistributable
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+# source files carry UTF-8 text (·, etc); without this MSVC reads them as the
+# system codepage and every non-ASCII character renders as mojibake
+if (MSVC)
+    add_compile_options(/utf-8)
+endif()
+
 include(FetchContent)
 
 FetchContent_Declare(
