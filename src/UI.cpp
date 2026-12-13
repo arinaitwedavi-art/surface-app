@@ -362,24 +362,21 @@ void SurfaceLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
     if (vertical)
     {
         // liquid tank: one solid block of colour rising to the value
-        const float trackWidth = juce::jlimit (18.0f, 30.0f, (float) width * 0.34f);
+        const float trackWidth = juce::jlimit (22.0f, 48.0f, (float) width * 0.5f);
         const auto track = juce::Rectangle<float> ((float) x + ((float) width - trackWidth) * 0.5f,
                                                    (float) y + 4.0f,
                                                    trackWidth, (float) height - 8.0f);
 
         g.setColour (SCol::panelAlt);
-        g.fillRoundedRectangle (track, 5.0f);
+        g.fillRoundedRectangle (track, 7.0f);
 
         auto fill = track.withTop (juce::jlimit (track.getY(), track.getBottom(), sliderPos));
 
         if (fill.getHeight() > 1.0f)
         {
             g.setColour (slider.findColour (juce::Slider::thumbColourId));
-            g.fillRoundedRectangle (fill, 5.0f);
+            g.fillRoundedRectangle (fill, 7.0f);
         }
-
-        g.setColour (SCol::text.withAlpha (0.85f));
-        g.fillRect (track.getX() + 2.0f, sliderPos - 1.0f, track.getWidth() - 4.0f, 2.0f);
     }
     else
     {
@@ -1752,10 +1749,12 @@ VisualView::VisualView (Engine& e)
     };
     addChildComponent (applyLabel);
 
-    static const juce::uint32 palettes[6] { 0xff2dd4bf, 0xff60a5fa, 0xffa78bfa,
-                                           0xfffbbf24, 0xfff472b6, 0xff94a3b8 };
+    static const juce::uint32 palettes[10] { 0xff2dd4bf, 0xff60a5fa, 0xffa78bfa,
+                                             0xfffbbf24, 0xfff472b6, 0xff94a3b8,
+                                             0xff4ade80, 0xff22d3ee, 0xfffb923c,
+                                             0xfff87171 };
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 10; ++i)
     {
         colourButtons[i].setButtonText (juce::String());
         colourButtons[i].setColour (juce::TextButton::buttonColourId, juce::Colour (palettes[i]));
@@ -1966,7 +1965,7 @@ void VisualView::makeDefaultWidgets()
     const int faderWidth = juce::jlimit (46, 72, width / 14);
     const int gap = 10;
     const int top = 24;
-    const int faderHeight = 150;
+    const int faderHeight = 200;
 
     for (int i = 0; i < 8; ++i)
     {
@@ -2151,7 +2150,7 @@ void VisualView::bindToNode (int nodeId)
             widget.paramIndex = pick.index;
             widget.label = pick.label;
             widget.colour = (int) (widget.id % 6);
-            widget.bounds = nextPosition (faderWidth, 150, juce::jmax (2, (width - 32) / (faderWidth + faderGap)));
+            widget.bounds = nextPosition (faderWidth, 200, juce::jmax (2, (width - 32) / (faderWidth + faderGap)));
             widgets.push_back (widget);
         }
     }
@@ -2200,6 +2199,19 @@ void VisualView::bindToNode (int nodeId)
     saveLayout();
     updateInspector();
     refresh();
+}
+
+void VisualView::resetWidgets()
+{
+    engine.getAppDir().getChildFile ("layout.xml").deleteFile();
+
+    widgets.clear();
+    nextWidgetId = 1;
+    selectedWidget = -1;
+    layoutLoaded = true;
+    makeDefaultWidgets();
+    updateInspector();
+    repaint();
 }
 
 void VisualView::setEditMode (bool shouldEdit)
@@ -2574,26 +2586,28 @@ void VisualView::paint (juce::Graphics& g)
 
 void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool selected)
 {
-    static const juce::Colour colours[6] { juce::Colour (0xff2dd4bf), juce::Colour (0xff60a5fa),
-                                          juce::Colour (0xffa78bfa), juce::Colour (0xfffbbf24),
-                                          juce::Colour (0xfff472b6), juce::Colour (0xff94a3b8) };
+    static const juce::Colour colours[10] { juce::Colour (0xff2dd4bf), juce::Colour (0xff60a5fa),
+                                            juce::Colour (0xffa78bfa), juce::Colour (0xfffbbf24),
+                                            juce::Colour (0xfff472b6), juce::Colour (0xff94a3b8),
+                                            juce::Colour (0xff4ade80), juce::Colour (0xff22d3ee),
+                                            juce::Colour (0xfffb923c), juce::Colour (0xfff87171) };
 
     const auto colour = widget.id == pressedWidget
-                            ? colours[juce::jlimit (0, 5, widget.colour)].brighter (0.28f)
-                            : colours[juce::jlimit (0, 5, widget.colour)];
+                            ? colours[juce::jlimit (0, 9, widget.colour)].brighter (0.28f)
+                            : colours[juce::jlimit (0, 9, widget.colour)];
     const auto area = widget.bounds;
 
     if (widget.type == Widget::Type::fader)
     {
         // liquid tank: a solid column of colour rising to the value
-        const int trackWidth = juce::jlimit (16, 34, area.getWidth() / 2);
+        const int trackWidth = juce::jlimit (24, 54, (int) ((float) area.getWidth() * 0.62f));
         const int trackTop = area.getY() + 20;
         const int trackBottom = area.getBottom() - 18;
         const auto track = juce::Rectangle<int> (area.getCentreX() - trackWidth / 2, trackTop,
                                                  trackWidth, juce::jmax (10, trackBottom - trackTop));
 
         g.setColour (SCol::panelAlt);
-        g.fillRoundedRectangle (track.toFloat(), 6.0f);
+        g.fillRoundedRectangle (track.toFloat(), 7.0f);
 
         const float fill = juce::jlimit (0.0f, 1.0f, widget.value);
         const int handleY = track.getBottom() - (int) (fill * (float) track.getHeight());
@@ -2602,14 +2616,10 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
         if (filled.getHeight() > 1)
         {
             g.setColour (colour);
-            g.fillRoundedRectangle (filled.toFloat(), 6.0f);
+            g.fillRoundedRectangle (filled.toFloat(), 7.0f);
         }
 
         g.setColour (SCol::text.withAlpha (0.85f));
-        g.fillRect ((float) track.getX() + 2.0f, (float) handleY - 1.0f,
-                    (float) track.getWidth() - 4.0f, 2.0f);
-
-        g.setColour (SCol::text);
         g.setFont (uiFont (10.0f, true));
         g.drawText (widget.label, area.getX(), area.getY(), area.getWidth(), 14,
                     juce::Justification::centred);
@@ -2699,9 +2709,9 @@ void VisualView::resized()
 
     if (editMode)
     {
-        const int targetHeight = juce::jlimit (130, 200, area.getHeight() - 90);
-        inspectorArea = area.removeFromBottom (juce::jmax (0, (int) ((float) targetHeight * inspectorSlide)));
-        inspectorArea = inspectorArea.reduced (10, 0);
+        // side panel: the canvas narrows instead of being covered
+        const int targetWidth = juce::jlimit (240, 340, getWidth() / 4);
+        inspectorArea = area.removeFromRight (juce::jmax (0, (int) ((float) targetWidth * inspectorSlide)));
     }
     else
     {
@@ -2714,6 +2724,15 @@ void VisualView::resized()
     {
         makeDefaultWidgets();
         layoutLoaded = true;
+    }
+
+    // widgets follow the canvas as it narrows
+    for (auto& widget : widgets)
+    {
+        const int maxX = juce::jmax (0, canvasArea.getWidth() - widget.bounds.getWidth());
+        const int maxY = juce::jmax (0, canvasArea.getHeight() - widget.bounds.getHeight());
+        widget.bounds.setPosition (juce::jlimit (0, maxX, widget.bounds.getX()),
+                                   juce::jlimit (0, maxY, widget.bounds.getY()));
     }
 
     pitchLabel.setBounds (performArea.getX() + 10, performArea.getY() - 2, 42, 16);
@@ -2734,37 +2753,50 @@ void VisualView::resized()
         octaveUp.setBounds (getWidth() - 98, keyboardArea.getY() + 56, 88, 26);
     }
 
-    const int tabWidth = juce::jmin (110, (inspectorArea.getWidth() - 16) / 4);
+    const int contentX = inspectorArea.getX() + 12;
+    const int contentW = juce::jmax (80, inspectorArea.getWidth() - 24);
+    const int half = juce::jmax (50, (contentW - 6) / 2);
+    int y = inspectorArea.getY() + 10;
 
     for (int i = 0; i < 4; ++i)
-        tabButtons[i].setBounds (inspectorArea.getX() + 12 + i * (tabWidth + 6),
-                                 inspectorArea.getY() + 8, tabWidth, 24);
+        tabButtons[i].setBounds (contentX + (i % 2) * (half + 6), y + (i / 2) * 30, half, 26);
 
-    const int contentX = inspectorArea.getX() + 12;
-    const int contentY = inspectorArea.getY() + 56;
+    y += 68;
 
-    addFaderButton.setBounds (contentX, contentY, 74, 26);
-    addKnobButton.setBounds (contentX + 80, contentY, 74, 26);
-    addButtonButton.setBounds (contentX + 160, contentY, 80, 26);
-    addLabelButton.setBounds (contentX + 246, contentY, 74, 26);
-    deleteWidget.setBounds (contentX, contentY + 34, 74, 26);
-    duplicateWidget.setBounds (contentX + 80, contentY + 34, 90, 26);
+    addFaderButton.setBounds (contentX, y, half, 26);
+    addKnobButton.setBounds (contentX + half + 6, y, half, 26);
+    y += 32;
+    addButtonButton.setBounds (contentX, y, half, 26);
+    addLabelButton.setBounds (contentX + half + 6, y, half, 26);
+    y += 32;
+    deleteWidget.setBounds (contentX, y, half, 26);
+    duplicateWidget.setBounds (contentX + half + 6, y, half, 26);
+    y += 34;
 
-    parameterBox.setBounds (contentX, contentY, 260, 26);
-    paramLearn.setBounds (contentX + 270, contentY, 74, 26);
-    paramClear.setBounds (contentX + 352, contentY, 74, 26);
+    parameterBox.setBounds (contentX, y, contentW, 26);
+    y += 32;
+    paramLearn.setBounds (contentX, y, half, 26);
+    paramClear.setBounds (contentX + half + 6, y, half, 26);
+    y += 34;
 
-    midiLearn.setBounds (contentX, contentY, 74, 26);
-    midiClear.setBounds (contentX + 80, contentY, 74, 26);
-    showOnPhone.setBounds (contentX + 170, contentY, 170, 24);
+    midiLearn.setBounds (contentX, y, half, 26);
+    midiClear.setBounds (contentX + half + 6, y, half, 26);
+    y += 34;
+    showOnPhone.setBounds (contentX, y, contentW, 24);
+    y += 30;
 
-    labelEditor.setBounds (contentX, contentY, 220, 26);
-    applyLabel.setBounds (contentX + 230, contentY, 70, 26);
+    labelEditor.setBounds (contentX, y, juce::jmax (60, contentW - 78), 26);
+    applyLabel.setBounds (contentX + contentW - 72, y, 72, 26);
+    y += 34;
 
-    for (int i = 0; i < 6; ++i)
-        colourButtons[i].setBounds (contentX + i * 34, contentY + 46, 28, 24);
+    const int swatch = juce::jmax (24, (contentW - 4) / 5);
 
-    toggleMode.setBounds (contentX + 230, contentY + 46, 190, 24);
+    for (int i = 0; i < 10; ++i)
+        colourButtons[i].setBounds (contentX + (i % 5) * swatch, y + (i / 5) * 30,
+                                    swatch - 4, 26);
+
+    y += 66;
+    toggleMode.setBounds (contentX, y, contentW, 24);
 
     inspectorStatus.setBounds (inspectorArea.getX() + 12, inspectorArea.getBottom() - 24,
                                inspectorArea.getWidth() - 24, 18);
@@ -4362,6 +4394,7 @@ void MainComponent::newSession()
     engine.newSession();
     sessionFile = juce::File();
     settingsView->setSessionFile (sessionFile);
+    visualView->resetWidgets();
     refreshAll();
     setTab (wiring);
 }

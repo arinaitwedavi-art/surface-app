@@ -262,6 +262,7 @@ public:
 
     void refresh();
     void bindToNode (int nodeId);
+    void resetWidgets();
     void setEditMode (bool shouldEdit);
     bool isEditing() const noexcept { return editMode; }
 
@@ -352,7 +353,7 @@ private:
     juce::ToggleButton showOnPhone { "Show on phone" };
 
     juce::TextEditor labelEditor;
-    juce::TextButton colourButtons[6];
+    juce::TextButton colourButtons[10];
     juce::TextButton applyLabel { "Apply" };
     juce::ToggleButton toggleMode { "Toggle (latching)" };
 
