@@ -27,6 +27,7 @@ public:
     const juce::String& getName() const noexcept { return name; }
     void setName (juce::String newName) { name = std::move (newName); }
     juce::Colour getColour() const noexcept { return colour; }
+    void setColour (juce::Colour newColour) { colour = newColour; }
 
     virtual bool isInput() const { return false; }
     virtual bool isOutput() const { return false; }
@@ -188,6 +189,7 @@ public:
 
     void setNodeGain (int nodeId, float newGain);
     float getNodeGain (int nodeId) const;
+    void setNodeColour (int nodeId, juce::Colour);
 
     // 16 part rows: a MIDI channel feeding one device
     static constexpr int numParts = 16;

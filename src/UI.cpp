@@ -244,9 +244,9 @@ void SurfaceLookAndFeel::refreshColours()
     setColour (juce::DocumentWindow::textColourId, SCol::text);
 
     setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
-    setColour (juce::TextButton::buttonOnColourId, SCol::accentDim);
-    setColour (juce::TextButton::textColourOffId, SCol::dim);
-    setColour (juce::TextButton::textColourOnId, SCol::text);
+    setColour (juce::TextButton::buttonOnColourId, SCol::accent);
+    setColour (juce::TextButton::textColourOffId, SCol::text);
+    setColour (juce::TextButton::textColourOnId, SCol::bg);
 
     setColour (juce::Label::textColourId, SCol::text);
     setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
@@ -324,21 +324,28 @@ void SurfaceLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& 
     auto bounds = button.getLocalBounds().toFloat().reduced (0.5f);
     const bool on = button.getToggleState() || shouldDrawButtonAsDown;
 
-    g.setColour (on ? SCol::accentDim.withAlpha (0.55f) : backgroundColour);
-    g.fillRoundedRectangle (bounds, 4.0f);
-
-    g.setColour (on ? SCol::accent.withAlpha (0.55f)
-                    : (shouldDrawButtonAsHighlighted ? SCol::dim.withAlpha (0.5f)
-                                                     : SCol::line));
-    g.drawRoundedRectangle (bounds, 4.0f, 1.0f);
+    // solid fills only: no dimmed accent, no coloured outline
+    if (on)
+    {
+        g.setColour (backgroundColour);
+        g.fillRoundedRectangle (bounds, 4.0f);
+    }
+    else
+    {
+        g.setColour (shouldDrawButtonAsHighlighted ? SCol::panelAlt.brighter (0.12f) : SCol::panelAlt);
+        g.fillRoundedRectangle (bounds, 4.0f);
+    }
 }
 
 void SurfaceLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button,
                                          bool, bool)
 {
     const bool on = button.getToggleState();
+    const auto onColour = button.findColour (juce::TextButton::buttonOnColourId);
+
     g.setFont (getTextButtonFont (button, button.getHeight()));
-    g.setColour (on ? SCol::text : button.findColour (juce::TextButton::textColourOffId));
+    g.setColour (on ? (onColour.getPerceivedBrightness() > 0.55f ? SCol::bg : juce::Colours::white)
+                    : button.findColour (juce::TextButton::textColourOffId));
     g.drawFittedText (button.getButtonText(), button.getLocalBounds().reduced (6, 0),
                       juce::Justification::centred, 1);
 }
@@ -354,18 +361,25 @@ void SurfaceLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
 
     if (vertical)
     {
-        const float cx = (float) x + (float) width * 0.5f;
-        const float top = (float) y + 6.0f;
-        const float bottom = (float) y + (float) height - 6.0f;
+        // liquid tank: one solid block of colour rising to the value
+        const float trackWidth = juce::jlimit (18.0f, 30.0f, (float) width * 0.34f);
+        const auto track = juce::Rectangle<float> ((float) x + ((float) width - trackWidth) * 0.5f,
+                                                   (float) y + 4.0f,
+                                                   trackWidth, (float) height - 8.0f);
 
-        g.setColour (SCol::line);
-        g.fillRect (cx - 1.0f, top, 2.0f, bottom - top);
+        g.setColour (SCol::panelAlt);
+        g.fillRoundedRectangle (track, 5.0f);
 
-        g.setColour (SCol::accent.withAlpha (0.75f));
-        g.fillRect (cx - 1.0f, sliderPos, 2.0f, bottom - sliderPos);
+        auto fill = track.withTop (juce::jlimit (track.getY(), track.getBottom(), sliderPos));
 
-        g.setColour (SCol::text);
-        g.fillRoundedRectangle (cx - 9.0f, sliderPos - 2.5f, 18.0f, 5.0f, 2.0f);
+        if (fill.getHeight() > 1.0f)
+        {
+            g.setColour (slider.findColour (juce::Slider::thumbColourId));
+            g.fillRoundedRectangle (fill, 5.0f);
+        }
+
+        g.setColour (SCol::text.withAlpha (0.85f));
+        g.fillRect (track.getX() + 2.0f, sliderPos - 1.0f, track.getWidth() - 4.0f, 2.0f);
     }
     else
     {
@@ -738,6 +752,18 @@ void GraphView::showNodeMenu (int nodeId, juce::Point<int> screenPosition)
     menu.addItem (3, "Rename...");
     menu.addItem (6, "Duplicate device", editable);
     menu.addItem (7, "Show controls on Visual", editable);
+
+    juce::PopupMenu colours;
+    const juce::Colour presets[6] { juce::Colour (0xff2dd4bf), juce::Colour (0xff60a5fa),
+                                    juce::Colour (0xffa78bfa), juce::Colour (0xfffbbf24),
+                                    juce::Colour (0xfff472b6), juce::Colour (0xff94a3b8) };
+
+    for (int i = 0; i < 6; ++i)
+        colours.addItem (20 + i, "Colour " + juce::String (i + 1), true,
+                         node->getColour() == presets[i]);
+
+    menu.addSubMenu ("Colour", colours);
+
     menu.addSeparator();
     menu.addItem (4, "Disconnect all cables", hasCables);
     menu.addItem (5, "Remove device", editable);
@@ -772,6 +798,14 @@ void GraphView::showNodeMenu (int nodeId, juce::Point<int> screenPosition)
         {
             if (safe->onShowControls)
                 safe->onShowControls (nodeId);
+        }
+        else if (result >= 20 && result <= 25)
+        {
+            const juce::Colour presets[6] { juce::Colour (0xff2dd4bf), juce::Colour (0xff60a5fa),
+                                            juce::Colour (0xffa78bfa), juce::Colour (0xfffbbf24),
+                                            juce::Colour (0xfff472b6), juce::Colour (0xff94a3b8) };
+            safe->engine.setNodeColour (nodeId, presets[result - 20]);
+            safe->repaint();
         }
         else if (result == 4)
         {
@@ -976,10 +1010,12 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (area, 7.0f);
 
-    g.setColour (node.getColour().withAlpha (bypassed ? 0.07f : 0.18f));
+    // accent lives inside the head, never on the border
+    g.setColour (bypassed ? SCol::accent.withAlpha (0.05f)
+                          : SCol::accent.withAlpha (selected ? 0.32f : 0.16f));
     g.fillRoundedRectangle (area.withHeight (24.0f), 7.0f);
 
-    g.setColour (selected ? SCol::accent : SCol::line);
+    g.setColour (SCol::line);
     g.drawRoundedRectangle (area, 7.0f, selected ? 1.6f : 1.0f);
 
     g.setColour (bypassed ? SCol::dim : SCol::text);
@@ -1191,7 +1227,8 @@ ChannelStrip::ChannelStrip (Engine& e, int id)
     };
     addAndMakeVisible (fader);
 
-    muteButton.setColour (juce::TextButton::buttonOnColourId, SCol::warn.withAlpha (0.5f));
+    muteButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe0483f));
+    muteButton.setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
     muteButton.setClickingTogglesState (true);
     muteButton.setTooltip ("Mute this device");
     muteButton.onClick = [this]
@@ -1200,7 +1237,8 @@ ChannelStrip::ChannelStrip (Engine& e, int id)
         repaint();
     };
     addChildComponent (muteButton);
-    soloButton.setColour (juce::TextButton::buttonOnColourId, SCol::accentDim);
+    soloButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffe08b2f));
+    soloButton.setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
     soloButton.setClickingTogglesState (true);
     soloButton.setTooltip ("Solo this device");
     soloButton.onClick = [this]
@@ -2380,33 +2418,37 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
 
     if (widget.type == Widget::Type::fader)
     {
-        const int trackWidth = 10;
+        // liquid tank: a solid column of colour rising to the value
+        const int trackWidth = juce::jlimit (16, 34, area.getWidth() / 2);
         const int trackTop = area.getY() + 20;
         const int trackBottom = area.getBottom() - 18;
-        auto track = juce::Rectangle<int> (area.getCentreX() - trackWidth / 2, trackTop,
-                                           trackWidth, juce::jmax (10, trackBottom - trackTop));
+        const auto track = juce::Rectangle<int> (area.getCentreX() - trackWidth / 2, trackTop,
+                                                 trackWidth, juce::jmax (10, trackBottom - trackTop));
 
         g.setColour (SCol::panelAlt);
-        g.fillRoundedRectangle (track.toFloat(), 5.0f);
-        g.setColour (SCol::line);
-        g.drawRoundedRectangle (track.toFloat().reduced (0.5f), 5.0f, 1.0f);
+        g.fillRoundedRectangle (track.toFloat(), 6.0f);
 
         const float fill = juce::jlimit (0.0f, 1.0f, widget.value);
-        auto filled = track.withTop (track.getBottom() - (int) (fill * (float) track.getHeight()));
-        g.setColour (colour.withAlpha (0.85f));
-        g.fillRoundedRectangle (filled.toFloat(), 5.0f);
-
         const int handleY = track.getBottom() - (int) (fill * (float) track.getHeight());
-        g.setColour (SCol::text);
-        g.fillRoundedRectangle ((float) (area.getCentreX() - 22), (float) (handleY - 4), 44.0f, 8.0f, 4.0f);
+        auto filled = track.withTop (handleY);
+
+        if (filled.getHeight() > 1)
+        {
+            g.setColour (colour);
+            g.fillRoundedRectangle (filled.toFloat(), 6.0f);
+        }
+
+        g.setColour (SCol::text.withAlpha (0.85f));
+        g.fillRect ((float) track.getX() + 2.0f, (float) handleY - 1.0f,
+                    (float) track.getWidth() - 4.0f, 2.0f);
 
         g.setColour (SCol::text);
         g.setFont (uiFont (10.0f, true));
         g.drawText (widget.label, area.getX(), area.getY(), area.getWidth(), 14,
                     juce::Justification::centred);
 
-        g.setColour (SCol::dim);
-        g.setFont (uiFont (9.5f));
+        g.setColour (colour.brighter (0.35f));
+        g.setFont (uiFont (10.0f, true));
         g.drawText (juce::String ((int) std::round (fill * 100.0f)) + "%",
                     area.getX(), area.getBottom() - 16, area.getWidth(), 14,
                     juce::Justification::centred);

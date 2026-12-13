@@ -1186,6 +1186,16 @@ float Engine::getNodeGain (int nodeId) const
     return 1.0f;
 }
 
+void Engine::setNodeColour (int nodeId, juce::Colour colour)
+{
+    if (auto* node = findNode (nodeId))
+    {
+        node->setColour (colour);
+        dirty.store (true, std::memory_order_relaxed);
+        notifyGraphChanged();
+    }
+}
+
 float Engine::getMasterPeak (int channel) const
 {
     return (channel == 0 ? masterPeakL : masterPeakR).load (std::memory_order_relaxed);
@@ -1492,6 +1502,7 @@ void Engine::saveSession (const juce::File& file)
         float gain = 1.0f;
         bool muted = false;
         bool soloed = false;
+        juce::uint32 colour = 0;
     };
 
     std::vector<SavedNode> savedNodes;
@@ -1533,6 +1544,7 @@ void Engine::saveSession (const juce::File& file)
             saved.gain = pluginNode->gain.load (std::memory_order_relaxed);
             saved.muted = pluginNode->muted.load (std::memory_order_relaxed);
             saved.soloed = pluginNode->soloed.load (std::memory_order_relaxed);
+            saved.colour = pluginNode->getColour().getARGB();
 
             savedNodes.push_back (std::move (saved));
         }
@@ -1555,6 +1567,7 @@ void Engine::saveSession (const juce::File& file)
         nodeTree.setProperty ("gain", (double) saved.gain, nullptr);
         nodeTree.setProperty ("muted", saved.muted, nullptr);
         nodeTree.setProperty ("soloed", saved.soloed, nullptr);
+        nodeTree.setProperty ("colour", (int) saved.colour, nullptr);
         tree.appendChild (nodeTree, nullptr);
     }
 
@@ -1662,6 +1675,11 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
                               std::memory_order_relaxed);
             node->muted.store (child->getBoolAttribute ("muted", false), std::memory_order_relaxed);
             node->soloed.store (child->getBoolAttribute ("soloed", false), std::memory_order_relaxed);
+
+            const auto storedColour = (juce::uint32) child->getIntAttribute ("colour", 0);
+
+            if (storedColour != 0)
+                node->setColour (juce::Colour (storedColour));
 
             {
                 const juce::SpinLock::ScopedLockType lock (graphLock);
