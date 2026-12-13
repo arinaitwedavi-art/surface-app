@@ -302,6 +302,7 @@ private:
     void syncFromPlugin();
     void addWidget (Widget::Type type);
     void removeSelectedWidget();
+    void renameWidget (int id);
     void updateInspector();
     void rebuildParameterList();
     void refreshSelectionText();

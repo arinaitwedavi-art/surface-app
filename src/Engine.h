@@ -32,6 +32,7 @@ public:
     virtual bool isInput() const { return false; }
     virtual bool isOutput() const { return false; }
     virtual bool isMidiOutput() const { return false; }
+    virtual bool isMidiInput() const { return false; }
 
     virtual void prepare (double sampleRate, int blockSize) = 0;
     virtual void process (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) = 0;
@@ -125,6 +126,30 @@ public:
     void process (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
 };
 
+// one hardware keyboard feeding the graph on its own
+class MidiInputNode : public Node
+{
+public:
+    MidiInputNode (int nodeId, juce::String identifier, juce::String deviceName)
+        : Node (nodeId, std::move (deviceName), juce::Colour (0xff22d3ee)),
+          deviceId (std::move (identifier))
+    {
+    }
+
+    bool isMidiInput() const override { return true; }
+    const juce::String& getDeviceId() const noexcept { return deviceId; }
+
+    void prepare (double, int blockSize) override
+    {
+        setBufferSize (2, blockSize);
+    }
+
+    void process (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+
+private:
+    juce::String deviceId;
+};
+
 class PluginNode : public Node
 {
 public:
@@ -176,6 +201,7 @@ public:
 
     int addPlugin (const juce::PluginDescription&, juce::String& error);
     int addMidiOutputNode();
+    int addMidiInputNode (const juce::String& deviceId, const juce::String& deviceName);
     bool removeNode (int nodeId);
     void renameNode (int nodeId, const juce::String& newName);
     void setNodeBypassed (int nodeId, bool shouldBypass);
@@ -377,6 +403,10 @@ private:
 
     std::unique_ptr<juce::MidiOutput> midiOut;
     juce::String midiOutIdentifier;
+
+    // per-device MIDI, filled on the MIDI thread and drained by the audio thread
+    juce::CriticalSection midiInLock;
+    std::map<juce::String, juce::MidiBuffer> perDeviceMidi;
 
     juce::Array<juce::File> extraPluginPaths;
 

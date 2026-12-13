@@ -829,6 +829,15 @@ void GraphView::showCanvasMenu (juce::Point<int> screenPosition)
     juce::PopupMenu menu;
     menu.addSectionHeader ("Canvas");
     menu.addItem (10, "Add device...");
+
+    const auto midiInputs = juce::MidiInput::getAvailableDevices();
+    juce::PopupMenu midiInMenu;
+
+    for (int i = 0; i < midiInputs.size(); ++i)
+        midiInMenu.addItem (100 + i, midiInputs[i].name);
+
+    menu.addSubMenu ("Add MIDI in", midiInMenu, ! midiInputs.isEmpty());
+
     menu.addItem (14, "Add MIDI out node");
     menu.addItem (11, "Scan for plugins...");
     menu.addItem (12, "Arrange nodes");
@@ -858,6 +867,17 @@ void GraphView::showCanvasMenu (juce::Point<int> screenPosition)
         {
             safe->engine.addMidiOutputNode();
             safe->repaint();
+        }
+        else if (result >= 100)
+        {
+            const auto devices = juce::MidiInput::getAvailableDevices();
+            const int index = result - 100;
+
+            if (juce::isPositiveAndBelow (index, devices.size()))
+            {
+                safe->engine.addMidiInputNode (devices[index].identifier, devices[index].name);
+                safe->repaint();
+            }
         }
         else if (result == 13 && safe->onRequestSettings)
             safe->onRequestSettings();
@@ -1028,6 +1048,8 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
                                                      : juce::String ("  effect"));
     else if (node.isInput())
         subtitle = "audio in, midi in";
+    else if (node.isMidiInput())
+        subtitle = "midi in";
     else if (node.isMidiOutput())
         subtitle = "midi out";
     else
@@ -1748,6 +1770,18 @@ VisualView::VisualView (Engine& e)
         }
     };
     addChildComponent (applyLabel);
+
+    labelEditor.onReturnKey = [this]
+    {
+        if (auto* widget = findWidget (selectedWidget))
+        {
+            widget->label = labelEditor.getText();
+            saveLayout();
+            refreshSelectionText();
+            updateInspector();
+            repaint();
+        }
+    };
 
     static const juce::uint32 palettes[10] { 0xff2dd4bf, 0xff60a5fa, 0xffa78bfa,
                                              0xfffbbf24, 0xfff472b6, 0xff94a3b8,
@@ -2987,9 +3021,53 @@ void VisualView::mouseDoubleClick (const juce::MouseEvent& e)
 
     selectedWidget = hit;
 
+    if (editMode)
+    {
+        renameWidget (hit);
+        return;
+    }
+
     if (auto* widget = findWidget (hit))
         if (widget->nodeId >= 0 && onOpenEditor)
             onOpenEditor (widget->nodeId);
+}
+
+void VisualView::renameWidget (int id)
+{
+    auto* widget = findWidget (id);
+
+    if (widget == nullptr)
+        return;
+
+    auto* alert = new juce::AlertWindow ("Rename widget", {}, juce::MessageBoxIconType::NoIcon);
+    alert->addTextEditor ("name", widget->label, "Name");
+    alert->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<VisualView> safe (this);
+
+    alert->enterModalState (true, juce::ModalCallbackFunction::create (
+                                [safe, alert, id] (int result)
+    {
+        if (safe == nullptr)
+            return;
+
+        if (result != 1)
+            return;
+
+        auto* target = safe->findWidget (id);
+        if (target == nullptr)
+            return;
+
+        const auto name = alert->getTextEditorContents ("name").trim();
+        if (name.isEmpty())
+            return;
+
+        target->label = name;
+        safe->saveLayout();
+        safe->updateInspector();
+        safe->repaint();
+    }), true);
 }
 
 bool VisualView::keyPressed (const juce::KeyPress& key)

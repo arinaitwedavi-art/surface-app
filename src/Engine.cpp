@@ -327,9 +327,15 @@ void Engine::audioDeviceStopped()
     juce::Logger::writeToLog ("[surface] audio device stopped");
 }
 
-void Engine::handleIncomingMidiMessage (juce::MidiInput*, const juce::MidiMessage& message)
+void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& message)
 {
     midiCollector.addMessageToQueue (message);
+
+    if (source == nullptr)
+        return;
+
+    const juce::ScopedLock lock (midiInLock);
+    perDeviceMidi[source->getIdentifier()].addEvent (message, 0);
 }
 
 void Engine::sendMidiMessage (const juce::MidiMessage& message)
@@ -792,6 +798,14 @@ void Engine::processGraph (int numSamples)
 {
     const bool soloActive = anyNodeSoloed();
 
+    // drain per-device MIDI once per block
+    std::map<juce::String, juce::MidiBuffer> deviceMidi;
+
+    {
+        const juce::ScopedLock lock (midiInLock);
+        deviceMidi.swap (perDeviceMidi);
+    }
+
     // which MIDI channel each device listens on, taken from the part rows
     std::array<int, numParts> partNodes {};
     std::array<int, numParts> partChans {};
@@ -849,6 +863,17 @@ void Engine::processGraph (int numSamples)
                     node->buffer.addFrom (ch, 0, source->buffer, ch, 0, numSamples);
 
                 node->midiBuffer.addEvents (source->midiBuffer, 0, -1, 0);
+            }
+        }
+
+        if (node->isMidiInput())
+        {
+            if (auto* midiNode = dynamic_cast<MidiInputNode*> (node))
+            {
+                const auto found = deviceMidi.find (midiNode->getDeviceId());
+
+                if (found != deviceMidi.end())
+                    node->midiBuffer.addEvents (found->second, 0, -1, 0);
             }
         }
 
@@ -970,6 +995,28 @@ Node* Engine::findNode (int nodeId) const
             return entry.node.get();
 
     return nullptr;
+}
+
+int Engine::addMidiInputNode (const juce::String& deviceId, const juce::String& deviceName)
+{
+    const int id = nextId;
+
+    auto node = std::make_unique<MidiInputNode> (id, deviceId,
+                                                 deviceName.isNotEmpty() ? deviceName
+                                                                         : juce::String ("MIDI In"));
+    node->prepare (sampleRate, blockSize);
+
+    {
+        const juce::SpinLock::ScopedLockType lock (graphLock);
+        positions[id] = defaultPositionForNewNode();
+        entries.push_back ({ id, std::move (node) });
+        ++nextId;
+    }
+
+    rebuildOrder();
+    juce::Logger::writeToLog ("[surface] added MIDI in node " + juce::String (id) + " for " + deviceName);
+    notifyGraphChanged();
+    return id;
 }
 
 int Engine::addMidiOutputNode()
@@ -1498,7 +1545,9 @@ void Engine::saveSession (const juce::File& file)
         juce::Point<int> position;
         juce::String description;
         juce::String state;
-        juce::String type;          // "plugin" or "midiout"
+        juce::String type;          // "plugin", "midiout" or "midiin"
+        juce::String device;
+        juce::String name;
         float gain = 1.0f;
         bool muted = false;
         bool soloed = false;
@@ -1513,6 +1562,21 @@ void Engine::saveSession (const juce::File& file)
 
         for (const auto& entry : entries)
         {
+            if (entry.node->isMidiInput())
+            {
+                auto* midiNode = dynamic_cast<MidiInputNode*> (entry.node.get());
+
+                SavedNode saved;
+                saved.id = entry.id;
+                saved.type = "midiin";
+                saved.device = midiNode != nullptr ? midiNode->getDeviceId() : juce::String();
+                saved.name = entry.node->getName();
+                const auto position = positions.find (entry.id);
+                saved.position = position != positions.end() ? position->second : juce::Point<int>();
+                savedNodes.push_back (std::move (saved));
+                continue;
+            }
+
             if (entry.node->isMidiOutput())
             {
                 SavedNode saved;
@@ -1560,6 +1624,12 @@ void Engine::saveSession (const juce::File& file)
         juce::ValueTree nodeTree ("Node");
         nodeTree.setProperty ("id", saved.id, nullptr);
         nodeTree.setProperty ("type", saved.type, nullptr);
+
+        if (saved.device.isNotEmpty())
+            nodeTree.setProperty ("device", saved.device, nullptr);
+
+        if (saved.name.isNotEmpty())
+            nodeTree.setProperty ("name", saved.name, nullptr);
         nodeTree.setProperty ("x", saved.position.x, nullptr);
         nodeTree.setProperty ("y", saved.position.y, nullptr);
         nodeTree.setProperty ("description", saved.description, nullptr);
@@ -1627,6 +1697,26 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
 
         if (child->hasTagName ("Node"))
         {
+            if (child->getStringAttribute ("type") == "midiin")
+            {
+                const int id = child->getIntAttribute ("id", nextId);
+                highestId = juce::jmax (highestId, id);
+
+                auto node = std::make_unique<MidiInputNode> (id,
+                                                             child->getStringAttribute ("device"),
+                                                             child->getStringAttribute ("name", "MIDI In"));
+                node->prepare (sampleRate, blockSize);
+
+                {
+                    const juce::SpinLock::ScopedLockType lock (graphLock);
+                    positions[id] = { child->getIntAttribute ("x", 300),
+                                      child->getIntAttribute ("y", 150) };
+                    entries.push_back ({ id, std::move (node) });
+                }
+
+                continue;
+            }
+
             if (child->getStringAttribute ("type") == "midiout")
             {
                 const int id = child->getIntAttribute ("id", nextId);
