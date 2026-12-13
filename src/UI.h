@@ -140,6 +140,7 @@ public:
 
     std::function<void (int)> onOpenEditor;
     std::function<void (int)> onRemoveNode;
+    std::function<void (int)> onShowControls;
     std::function<void()> onRequestSettings;
     std::function<void()> onAddDevice;
 
@@ -241,30 +242,106 @@ public:
     explicit VisualView (Engine&);
     ~VisualView() override;
 
+    std::function<void (int)> onOpenEditor;
+
     void refresh();
+    void bindToNode (int nodeId);
+    void setEditMode (bool shouldEdit);
+    bool isEditing() const noexcept { return editMode; }
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
 
 private:
+    struct Widget
+    {
+        enum class Type { fader, knob, button, label };
+
+        int id = 0;
+        Type type = Type::fader;
+        int nodeId = -1;
+        int paramIndex = -1;
+        int cc = -1;
+        int channel = 1;
+        bool showOnPhone = true;
+        bool toggle = true;
+        juce::String label;
+        juce::Rectangle<int> bounds;
+        float value = 0.0f;
+        int colour = 0;
+    };
+
     void timerCallback() override;
-    void rebuildControls();
+    void makeDefaultWidgets();
+    int widgetAt (juce::Point<int>) const;
+    Widget* findWidget (int id);
+    void paintWidget (juce::Graphics&, const Widget&, bool selected);
+    void setWidgetValue (int index, float newValue);
+    void syncFromPlugin();
+    void addWidget (Widget::Type type);
+    void removeSelectedWidget();
+    void updateInspector();
+    void rebuildParameterList();
+    void refreshSelectionText();
+    void saveLayout();
+    bool loadLayout();
 
     Engine& engine;
+
+    std::vector<Widget> widgets;
+    int nextWidgetId = 1;
+    int selectedWidget = -1;
+    int selectedTab = 0;
+    bool editMode = false;
+    bool layoutLoaded = false;
+
+    int draggingWidget = -1;
+    bool resizingWidget = false;
+    float dragStartValue = 0.0f;
+    juce::Point<int> dragStart;
+    juce::Rectangle<int> dragBounds;
+
+    juce::Rectangle<int> toolbarArea;
+    juce::Rectangle<int> canvasArea;
+    juce::Rectangle<int> performArea;
+    juce::Rectangle<int> keyboardArea;
+    juce::Rectangle<int> inspectorArea;
+
+    juce::TextButton editButton { "Edit" };
     juce::Label hint;
+    juce::Label inspectorStatus;
+
+    juce::TextButton tabButtons[4];
+    juce::TextButton addFaderButton { "+ Fader" };
+    juce::TextButton addKnobButton { "+ Knob" };
+    juce::TextButton addButtonButton { "+ Button" };
+    juce::TextButton addLabelButton { "+ Label" };
+    juce::TextButton deleteWidget { "Delete" };
+    juce::TextButton duplicateWidget { "Duplicate" };
+
+    juce::ComboBox parameterBox;
+    juce::TextButton paramLearn { "Learn" };
+    juce::TextButton paramClear { "Clear" };
+
+    juce::TextButton midiLearn { "Learn" };
+    juce::TextButton midiClear { "Clear" };
+    juce::ToggleButton showOnPhone { "Show on phone" };
+
+    juce::TextEditor labelEditor;
+    juce::TextButton colourButtons[6];
+    juce::TextButton applyLabel { "Apply" };
+    juce::ToggleButton toggleMode { "Toggle (latching)" };
+
     juce::Label pitchLabel;
     juce::Label modLabel;
-    juce::OwnedArray<juce::Slider> faders;
-    juce::OwnedArray<juce::Label> faderLabels;
-    juce::OwnedArray<juce::Slider> knobs;
-    juce::OwnedArray<juce::Label> knobLabels;
-    juce::OwnedArray<PadButton> pads;
     juce::Slider pitch;
     juce::Slider mod;
     std::unique_ptr<juce::MidiKeyboardComponent> keyboard;
-
-    int currentSelection = -1;
-    int currentParamCount = -1;
 };
 
 class PluginWindow : public juce::DocumentWindow
@@ -325,15 +402,16 @@ public:
     void resized() override;
 
 private:
-    enum Section { audioSection, pluginsSection, appearanceSection, sessionSection, aboutSection };
+    enum Section { audioSection, midiSection, pluginsSection, appearanceSection, sessionSection, aboutSection };
 
     void timerCallback() override;
     void showSection (int index);
     void applyAppearance();
+    void rebuildMidiInputs();
     juce::Rectangle<int> contentArea() const;
 
     Engine& engine;
-    juce::TextButton nav[5];
+    juce::TextButton nav[6];
     int section = audioSection;
 
     juce::AudioDeviceSelectorComponent audio;
@@ -341,6 +419,18 @@ private:
     juce::Label sessionInfo;
     juce::Label versionInfo;
     juce::Label audioHint;
+    juce::Label midiHint;
+    juce::Label midiMonitor;
+    juce::Label midiMapInfo;
+
+    juce::OwnedArray<juce::ToggleButton> midiInputButtons;
+    juce::StringArray midiInputIds;
+    juce::ComboBox midiChannel;
+    juce::ComboBox midiTranspose;
+    juce::ComboBox midiVelocity;
+    juce::TextButton midiRefresh { "Rescan" };
+    juce::TextButton panicButton { "Panic" };
+    juce::TextButton clearMidiMappings { "Clear mappings" };
 
     juce::TextButton scan { "Scan plugins" };
     juce::TextButton clearPlugins { "Clear list" };

@@ -172,6 +172,11 @@ int PluginNode::getNumParameters() const
     return plugin != nullptr ? juce::jmin (8, plugin->getParameters().size()) : 0;
 }
 
+int PluginNode::getParameterCount() const
+{
+    return plugin != nullptr ? plugin->getParameters().size() : 0;
+}
+
 juce::String PluginNode::getParameterName (int index) const
 {
     if (auto* parameter = getParameter (index))
@@ -191,7 +196,7 @@ float PluginNode::getParameterValue (int index) const
 void PluginNode::setParameterValue (int index, float value)
 {
     if (auto* parameter = getParameter (index))
-        parameter->setValue (juce::jlimit (0.0f, 1.0f, value));
+        parameter->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, value));
 }
 
 //==============================================================================
@@ -207,6 +212,7 @@ Engine::Engine()
     juce::addDefaultFormatsToManager (formatManager);
     getAppDir().createDirectory();
     loadKnownPlugins();
+    loadMidiMap();
 }
 
 Engine::~Engine()
@@ -225,8 +231,17 @@ void Engine::startAudio()
         juce::Logger::writeToLog ("[surface] audio init error: " + error);
 
     const auto midiDevices = juce::MidiInput::getAvailableDevices();
+
+    bool anyEnabled = false;
+
     for (const auto& device : midiDevices)
-        devices.setMidiInputDeviceEnabled (device.identifier, true);
+        if (devices.isMidiInputDeviceEnabled (device.identifier))
+            anyEnabled = true;
+
+    // first run: listen to every keyboard, later runs keep the user's choices
+    if (! anyEnabled)
+        for (const auto& device : midiDevices)
+            devices.setMidiInputDeviceEnabled (device.identifier, true);
 
     devices.addMidiInputDeviceCallback (juce::String(), this);
     juce::Logger::writeToLog ("[surface] MIDI inputs: " + juce::String (midiDevices.size()));
@@ -302,6 +317,319 @@ void Engine::sendMidiMessage (const juce::MidiMessage& message)
     uiMidi.addMessageToQueue (message);
 }
 
+void Engine::panic()
+{
+    for (int channel = 1; channel <= 16; ++channel)
+    {
+        uiMidi.addMessageToQueue (juce::MidiMessage::allNotesOff (channel));
+        uiMidi.addMessageToQueue (juce::MidiMessage::allSoundOff (channel));
+    }
+
+    keyboard.allNotesOff (1);
+}
+
+//==============================================================================
+void Engine::pushMidiEvent (const juce::MidiMessage& message)
+{
+    MidiEvent event;
+
+    if (message.isController())
+    {
+        event.type = 0;
+        event.data1 = message.getControllerNumber();
+        event.data2 = message.getControllerValue();
+    }
+    else if (message.isNoteOn())
+    {
+        event.type = 1;
+        event.data1 = message.getNoteNumber();
+        event.data2 = message.getVelocity();
+    }
+    else if (message.isNoteOff())
+    {
+        event.type = 2;
+        event.data1 = message.getNoteNumber();
+        event.data2 = message.getVelocity();
+    }
+    else
+    {
+        return;
+    }
+
+    event.channel = message.getChannel();
+
+    const auto write = midiWriteIndex.load (std::memory_order_relaxed);
+    const auto read = midiReadIndex.load (std::memory_order_acquire);
+
+    if (write - read >= (juce::uint32) midiRingSize)
+        return;
+
+    midiRing[write % midiRingSize] = event;
+    midiWriteIndex.store (write + 1, std::memory_order_release);
+}
+
+void Engine::applyCc (int cc, int channel, int value)
+{
+    for (const auto& mapping : ccMappings)
+    {
+        if (mapping.cc != cc)
+            continue;
+
+        if (mapping.channel != 0 && mapping.channel != channel)
+            continue;
+
+        if (auto* pluginNode = dynamic_cast<PluginNode*> (findNode (mapping.nodeId)))
+            pluginNode->setParameterValue (mapping.paramIndex, value / 127.0f);
+    }
+}
+
+void Engine::pumpMidiEvents()
+{
+    auto read = midiReadIndex.load (std::memory_order_relaxed);
+    const auto write = midiWriteIndex.load (std::memory_order_acquire);
+
+    while (read != write)
+    {
+        const auto event = midiRing[read % midiRingSize];
+        ++read;
+
+        juce::String line = "Ch " + juce::String (event.channel) + "  ";
+
+        if (event.type == 0)
+            line += "CC " + juce::String (event.data1) + "   " + juce::String (event.data2);
+        else
+            line += (event.type == 1 ? "Note on  " : "Note off  ") + juce::String (event.data1)
+                    + "   " + juce::String (event.data2);
+
+        midiMonitor.push_back (line);
+
+        if (midiMonitor.size() > 40)
+            midiMonitor.erase (midiMonitor.begin());
+
+        if (event.type == 0)
+        {
+            if (ccLearning.load())
+            {
+                const int nodeId = ccLearnNode.load();
+                const int paramIndex = ccLearnParam.load();
+
+                if (nodeId >= 0 && paramIndex >= 0)
+                {
+                    setCcMapping (event.data1, event.channel, nodeId, paramIndex);
+                    learnedCc.store (event.data1);
+                    learnedChannel.store (event.channel);
+                }
+
+                ccLearning.store (false);
+            }
+            else
+            {
+                applyCc (event.data1, event.channel, event.data2);
+            }
+        }
+    }
+
+    midiReadIndex.store (read, std::memory_order_release);
+
+    const int learnNodeId = parameterLearnNode.load();
+
+    if (learnNodeId < 0)
+        return;
+
+    auto* pluginNode = dynamic_cast<PluginNode*> (findNode (learnNodeId));
+
+    if (pluginNode == nullptr)
+    {
+        cancelParameterLearn();
+        return;
+    }
+
+    const int count = juce::jmin (parameterLearnCount, pluginNode->getParameterCount());
+
+    for (int i = 0; i < count; ++i)
+    {
+        const float value = pluginNode->getParameterValue (i);
+
+        if (juce::isPositiveAndBelow (i, (int) parameterSnapshot.size())
+            && std::abs (value - parameterSnapshot[(size_t) i]) > 0.01f)
+        {
+            learnedParameter.store (i);
+            parameterLearnNode.store (-1);
+            parameterSnapshot.clear();
+            return;
+        }
+    }
+}
+
+void Engine::beginCcLearn (int nodeId, int paramIndex)
+{
+    ccLearnNode.store (nodeId);
+    ccLearnParam.store (paramIndex);
+    learnedCc.store (-1);
+    learnedChannel.store (0);
+    ccLearning.store (true);
+}
+
+void Engine::cancelCcLearn()
+{
+    ccLearning.store (false);
+    ccLearnNode.store (-1);
+    ccLearnParam.store (-1);
+}
+
+int Engine::findCcForParameter (int nodeId, int paramIndex, int& channel) const
+{
+    for (const auto& mapping : ccMappings)
+    {
+        if (mapping.nodeId == nodeId && mapping.paramIndex == paramIndex)
+        {
+            channel = mapping.channel;
+            return mapping.cc;
+        }
+    }
+
+    channel = 0;
+    return -1;
+}
+
+void Engine::clearCcMapping (int nodeId, int paramIndex)
+{
+    ccMappings.erase (std::remove_if (ccMappings.begin(), ccMappings.end(),
+                                      [nodeId, paramIndex] (const CcMapping& mapping)
+                                      {
+                                          return mapping.nodeId == nodeId
+                                                 && mapping.paramIndex == paramIndex;
+                                      }),
+                      ccMappings.end());
+    saveMidiMap();
+}
+
+void Engine::setCcMapping (int cc, int channel, int nodeId, int paramIndex)
+{
+    clearCcMapping (nodeId, paramIndex);
+
+    CcMapping mapping;
+    mapping.cc = cc;
+    mapping.channel = channel;
+    mapping.nodeId = nodeId;
+    mapping.paramIndex = paramIndex;
+    ccMappings.push_back (mapping);
+    saveMidiMap();
+
+    juce::Logger::writeToLog ("[surface] MIDI learn: CC " + juce::String (cc) + " ch "
+                              + juce::String (channel) + " -> node " + juce::String (nodeId)
+                              + " param " + juce::String (paramIndex));
+}
+
+int Engine::takeLearnedCc (int& channel)
+{
+    channel = learnedChannel.load();
+    return learnedCc.exchange (-1);
+}
+
+void Engine::clearAllCcMappings()
+{
+    ccMappings.clear();
+    saveMidiMap();
+}
+
+juce::String Engine::describeCcMappings() const
+{
+    juce::StringArray lines;
+
+    for (const auto& mapping : ccMappings)
+    {
+        auto* node = findNode (mapping.nodeId);
+        auto* pluginNode = dynamic_cast<PluginNode*> (node);
+
+        const auto deviceName = pluginNode != nullptr ? pluginNode->getName() : juce::String ("device");
+        const auto parameterName = pluginNode != nullptr
+                                       ? pluginNode->getParameterName (mapping.paramIndex)
+                                       : juce::String();
+
+        lines.add ("CC " + juce::String (mapping.cc)
+                   + (mapping.channel > 0 ? "  ch " + juce::String (mapping.channel)
+                                          : "  all channels")
+                   + "  ->  " + deviceName
+                   + (parameterName.isNotEmpty() ? " / " + parameterName : juce::String()));
+    }
+
+    return lines.isEmpty() ? "No MIDI mappings yet. Use Edit on Visual, select a widget, then MIDI -> Learn."
+                           : lines.joinIntoString ("\n");
+}
+
+void Engine::beginParameterLearn (int nodeId)
+{
+    auto* pluginNode = dynamic_cast<PluginNode*> (findNode (nodeId));
+
+    if (pluginNode == nullptr)
+        return;
+
+    parameterLearnCount = juce::jmin (512, pluginNode->getParameterCount());
+    parameterSnapshot.resize ((size_t) parameterLearnCount);
+
+    for (int i = 0; i < parameterLearnCount; ++i)
+        parameterSnapshot[(size_t) i] = pluginNode->getParameterValue (i);
+
+    learnedParameter.store (-1);
+    parameterLearnNode.store (nodeId);
+}
+
+void Engine::cancelParameterLearn()
+{
+    parameterLearnNode.store (-1);
+    parameterSnapshot.clear();
+    parameterLearnCount = 0;
+}
+
+int Engine::takeLearnedParameter()
+{
+    return learnedParameter.exchange (-1);
+}
+
+void Engine::saveMidiMap()
+{
+    juce::XmlElement root ("MidiMap");
+
+    for (const auto& mapping : ccMappings)
+    {
+        auto* element = root.createNewChildElement ("Map");
+        element->setAttribute ("cc", mapping.cc);
+        element->setAttribute ("channel", mapping.channel);
+        element->setAttribute ("node", mapping.nodeId);
+        element->setAttribute ("param", mapping.paramIndex);
+    }
+
+    root.writeTo (getAppDir().getChildFile ("midi-map.xml"));
+}
+
+void Engine::loadMidiMap()
+{
+    const auto file = getAppDir().getChildFile ("midi-map.xml");
+
+    if (! file.existsAsFile())
+        return;
+
+    auto xml = juce::XmlDocument::parse (file);
+
+    if (xml == nullptr)
+        return;
+
+    ccMappings.clear();
+
+    for (auto* element : xml->getChildWithTagNameIterator ("Map"))
+    {
+        CcMapping mapping;
+        mapping.cc = element->getIntAttribute ("cc", -1);
+        mapping.channel = element->getIntAttribute ("channel", 0);
+        mapping.nodeId = element->getIntAttribute ("node", -1);
+        mapping.paramIndex = element->getIntAttribute ("param", -1);
+
+        if (mapping.cc >= 0 && mapping.cc < 128 && mapping.nodeId >= 0 && mapping.paramIndex >= 0)
+            ccMappings.push_back (mapping);
+    }
+}
+
 void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelData,
                                                int numInputChannels,
                                                float* const* outputChannelData,
@@ -323,9 +651,49 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
     incomingMidi.clear();
     midiCollector.removeNextBlockOfMessages (incomingMidi, numSamples);
 
+    const int channelFilter = midiChannelFilter.load (std::memory_order_relaxed);
+    const int transpose = midiTranspose.load (std::memory_order_relaxed);
+    const int curve = velocityCurve.load (std::memory_order_relaxed);
+
+    if (channelFilter != 0 || transpose != 0 || curve != 0)
+    {
+        juce::MidiBuffer shaped;
+
+        for (const auto metadata : incomingMidi)
+        {
+            auto message = metadata.getMessage();
+
+            if (channelFilter != 0 && message.getChannel() != channelFilter)
+                continue;
+
+            if (transpose != 0 && message.isNoteOnOrOff())
+                message.setNoteNumber (juce::jlimit (0, 127, message.getNoteNumber() + transpose));
+
+            if (message.isNoteOn() && curve != 0)
+            {
+                const auto curveValue = curve == 1 ? 0.7f : 1.4f;
+                const auto scaled = std::pow (message.getVelocity() / 127.0f, curveValue) * 127.0f;
+                message.setVelocity ((juce::uint8) juce::jlimit (1, 127, (int) std::round (scaled)));
+            }
+
+            pushMidiEvent (message);
+            shaped.addEvent (message, metadata.samplePosition);
+        }
+
+        incomingMidi.swapWith (shaped);
+    }
+    else
+    {
+        for (const auto metadata : incomingMidi)
+            pushMidiEvent (metadata.getMessage());
+    }
+
     uiMidiBuffer.clear();
     uiMidi.removeNextBlockOfMessages (uiMidiBuffer, numSamples);
     incomingMidi.addEvents (uiMidiBuffer, 0, -1, 0);
+
+    for (const auto metadata : uiMidiBuffer)
+        pushMidiEvent (metadata.getMessage());
 
     inputBuffer.clear();
     for (int ch = 0; ch < juce::jmin (2, numInputChannels); ++ch)

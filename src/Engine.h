@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <vector>
+#include <array>
 
 namespace surface
 {
@@ -116,6 +117,7 @@ public:
     void reset() override;
 
     int getNumParameters() const override;
+    int getParameterCount() const;
     juce::String getParameterName (int index) const override;
     float getParameterValue (int index) const override;
     void setParameterValue (int index, float value) override;
@@ -175,6 +177,41 @@ public:
 
     void scanPlugins (std::function<void()> onFinished);
     void sendMidiMessage (const juce::MidiMessage&);
+    void panic();
+
+    // MIDI input shaping
+    void setMidiChannelFilter (int channel) noexcept { midiChannelFilter.store (channel); }
+    int getMidiChannelFilter() const noexcept { return midiChannelFilter.load(); }
+    void setMidiTranspose (int semitones) noexcept { midiTranspose.store (semitones); }
+    int getMidiTranspose() const noexcept { return midiTranspose.load(); }
+    void setVelocityCurve (int curve) noexcept { velocityCurve.store (curve); }
+    int getVelocityCurve() const noexcept { return velocityCurve.load(); }
+
+    // MIDI learn: a hardware CC drives a plugin parameter
+    void beginCcLearn (int nodeId, int paramIndex);
+    void cancelCcLearn();
+    bool isCcLearning() const noexcept { return ccLearning.load(); }
+    int getLearnedCc() const noexcept { return learnedCc.load(); }
+    int getLearnedChannel() const noexcept { return learnedChannel.load(); }
+    int findCcForParameter (int nodeId, int paramIndex, int& channel) const;
+    void clearCcMapping (int nodeId, int paramIndex);
+    void setCcMapping (int cc, int channel, int nodeId, int paramIndex);
+    int takeLearnedCc (int& channel);
+    void clearAllCcMappings();
+    int getNumCcMappings() const noexcept { return (int) ccMappings.size(); }
+    juce::String describeCcMappings() const;
+
+    // parameter learn: move a control in the plugin window and capture it
+    void beginParameterLearn (int nodeId);
+    void cancelParameterLearn();
+    bool isParameterLearning() const noexcept { return parameterLearnNode.load() >= 0; }
+    int takeLearnedParameter();
+
+    void pumpMidiEvents();
+    const std::vector<juce::String>& getMidiMonitor() const noexcept { return midiMonitor; }
+
+    void saveMidiMap();
+    void loadMidiMap();
 
     juce::File getAppDir() const;
     juce::File getLogFile() const;
@@ -215,6 +252,49 @@ private:
     std::vector<int> order;
     std::map<int, juce::Point<int>> positions;
     int nextId = 2;
+
+    struct MidiEvent
+    {
+        int type = 0; // 0 cc, 1 note on, 2 note off
+        int channel = 1;
+        int data1 = 0;
+        int data2 = 0;
+    };
+
+    struct CcMapping
+    {
+        int cc = 0;
+        int channel = 0;
+        int nodeId = -1;
+        int paramIndex = -1;
+    };
+
+    static constexpr int midiRingSize = 512;
+
+    void pushMidiEvent (const juce::MidiMessage&);
+    void applyCc (int cc, int channel, int value);
+
+    std::array<MidiEvent, midiRingSize> midiRing;
+    std::atomic<juce::uint32> midiWriteIndex { 0 };
+    std::atomic<juce::uint32> midiReadIndex { 0 };
+
+    std::vector<CcMapping> ccMappings;
+    std::vector<juce::String> midiMonitor;
+
+    std::atomic<bool> ccLearning { false };
+    std::atomic<int> ccLearnNode { -1 };
+    std::atomic<int> ccLearnParam { -1 };
+    std::atomic<int> learnedCc { -1 };
+    std::atomic<int> learnedChannel { 0 };
+
+    std::atomic<int> parameterLearnNode { -1 };
+    std::atomic<int> learnedParameter { -1 };
+    std::vector<float> parameterSnapshot;
+    int parameterLearnCount = 0;
+
+    std::atomic<int> midiChannelFilter { 0 };
+    std::atomic<int> midiTranspose { 0 };
+    std::atomic<int> velocityCurve { 0 };
 
     juce::AudioDeviceManager devices;
     juce::MidiMessageCollector midiCollector;
