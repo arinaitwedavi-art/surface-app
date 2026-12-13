@@ -645,7 +645,8 @@ void HeaderBar::resized()
 
     for (auto* button : { &minimiseButton, &maximiseButton, &closeButton })
     {
-        button->setBounds (buttonX, (getHeight() - 28) / 2, 42, 28);
+        // full header height so the exact top-right corner is clickable when maximised
+        button->setBounds (buttonX, 0, 42, getHeight());
         buttonX += 42;
     }
 }
@@ -1420,7 +1421,95 @@ void ChannelStrip::paint (juce::Graphics& g)
         g.setColour (peak > 0.9f ? SCol::warn : accent);
         const int h = (int) std::round ((float) bar.getHeight() * std::sqrt (peak));
         g.fillRect (bar.withTop (bar.getBottom() - h));
+
+        // peak hold line, matched to the node meters in Wiring
+        const int hold = (int) std::round ((float) bar.getHeight()
+                                           * std::sqrt (juce::jlimit (0.0f, 1.0f,
+                                                                      ch == 0 ? holdL : holdR)));
+
+        if (hold > 0)
+        {
+            g.setColour (SCol::text.withAlpha (0.7f));
+            g.fillRect (bar.getX(), bar.getBottom() - hold - 1, bar.getWidth(), 1);
+        }
     }
+}
+
+void ChannelStrip::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.mods.isPopupMenu())
+        showStripMenu();
+}
+
+void ChannelStrip::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (! isMaster())
+        engine.setNodeGain (nodeId, 1.0f);
+}
+
+void ChannelStrip::showStripMenu()
+{
+    if (isMaster())
+        return;
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader (name);
+    menu.addItem (1, "Rename...");
+    menu.addItem (2, "Reset fader to 0 dB");
+
+    static const juce::uint32 presets[6] { 0xff2dd4bf, 0xff60a5fa, 0xffa78bfa,
+                                           0xfffbbf24, 0xfff472b6, 0xff94a3b8 };
+
+    juce::PopupMenu colours;
+
+    for (int i = 0; i < 6; ++i)
+        colours.addItem (20 + i, "Colour " + juce::String (i + 1));
+
+    menu.addSubMenu ("Colour", colours);
+
+    juce::Component::SafePointer<ChannelStrip> safe (this);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withMousePosition(),
+                        [safe] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        if (result == 2)
+        {
+            safe->engine.setNodeGain (safe->nodeId, 1.0f);
+            return;
+        }
+
+        if (result >= 20 && result <= 25)
+        {
+            safe->engine.setNodeColour (safe->nodeId, juce::Colour (presets[result - 20]));
+            return;
+        }
+
+        if (result == 1)
+        {
+            auto* alert = new juce::AlertWindow ("Rename device", {}, juce::MessageBoxIconType::NoIcon);
+            alert->addTextEditor ("name", safe->name, "Name");
+            alert->addButton ("OK", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+            juce::Component::SafePointer<ChannelStrip> inner (safe);
+            const int nodeId = safe->nodeId;
+
+            alert->enterModalState (true, juce::ModalCallbackFunction::create (
+                                        [inner, alert, nodeId] (int outcome)
+            {
+                if (outcome != 1 || inner == nullptr)
+                    return;
+
+                const auto newName = alert->getTextEditorContents ("name").trim();
+
+                if (newName.isNotEmpty())
+                    inner->engine.renameNode (nodeId, newName);
+            }), true);
+        }
+    });
 }
 
 //==============================================================================
@@ -1442,8 +1531,52 @@ MixView::MixView (Engine& e)
     bpmSlider.onValueChange = [this] { engine.setBpm (bpmSlider.getValue()); };
     addAndMakeVisible (bpmSlider);
 
+    metroStyle.onChange = [this]
+    {
+        const int index = metroStyle.getSelectedId() - 1;
+        const auto names = engine.getMetronomeStyles();
+
+        if (juce::isPositiveAndBelow (index, names.size()))
+            engine.setMetronomeStyle (names[index]);
+    };
+    addAndMakeVisible (metroStyle);
+
+    patternToggle.setClickingTogglesState (true);
+    patternToggle.setToggleState (engine.isPatternEnabled(), juce::dontSendNotification);
+    patternToggle.onClick = [this] { engine.setPatternEnabled (patternToggle.getToggleState()); };
+    addAndMakeVisible (patternToggle);
+
+    clickVolume.setSliderStyle (juce::Slider::LinearHorizontal);
+    clickVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 18);
+    clickVolume.setRange (0.0, 1.5, 0.01);
+    clickVolume.setValue ((double) engine.getClickVolume(), juce::dontSendNotification);
+    clickVolume.onValueChange = [this] { engine.setClickVolume ((float) clickVolume.getValue()); };
+    addAndMakeVisible (clickVolume);
+
+    patternVolume.setSliderStyle (juce::Slider::LinearHorizontal);
+    patternVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 18);
+    patternVolume.setRange (0.0, 1.5, 0.01);
+    patternVolume.setValue ((double) engine.getPatternVolume(), juce::dontSendNotification);
+    patternVolume.onValueChange = [this] { engine.setPatternVolume ((float) patternVolume.getValue()); };
+    addAndMakeVisible (patternVolume);
+
+    rebuildMetronomeControls();
+
     rebuild();
     startTimerHz (30);
+}
+
+void MixView::rebuildMetronomeControls()
+{
+    metroStyle.clear (juce::dontSendNotification);
+
+    const auto names = engine.getMetronomeStyles();
+
+    for (int i = 0; i < names.size(); ++i)
+        metroStyle.addItem (names[i], i + 1);
+
+    const int index = juce::jmax (0, names.indexOf (engine.getMetronomeStyle()));
+    metroStyle.setSelectedId (index + 1, juce::dontSendNotification);
 }
 
 void MixView::rebuild()
@@ -1480,8 +1613,13 @@ void MixView::resized()
     const int masterWidth = stripWidth + 8;
     int x = 16;
 
-    clickToggle.setBounds (getWidth() - 190, 5, 74, 24);
-    bpmSlider.setBounds (getWidth() - 112, 5, 100, 24);
+    const int right = getWidth() - 8;
+    clickToggle.setBounds (right - 560, 5, 74, 24);
+    patternToggle.setBounds (right - 480, 5, 92, 24);
+    metroStyle.setBounds (right - 380, 5, 130, 24);
+    bpmSlider.setBounds (right - 242, 5, 110, 24);
+    clickVolume.setBounds (right - 122, 5, 110, 24);
+    patternVolume.setBounds (right - 118, 29, 110, 22);
 
     const int stripHeight = juce::jmax (160, getHeight() - 50);
 
@@ -2064,6 +2202,8 @@ bool VisualView::loadLayout()
         widget.channel = element->getIntAttribute ("channel", 1);
         widget.showOnPhone = element->getBoolAttribute ("phone", true);
         widget.colour = element->getIntAttribute ("colour", 0);
+        widget.pairId = element->getIntAttribute ("pair", -1);
+        widget.storedValue = (float) element->getDoubleAttribute ("stored", -1.0);
         widget.label = element->getStringAttribute ("label");
         widget.bounds = { element->getIntAttribute ("x"), element->getIntAttribute ("y"),
                           element->getIntAttribute ("w", 70), element->getIntAttribute ("h", 120) };
@@ -2130,6 +2270,8 @@ void VisualView::saveLayout()
         element->setAttribute ("channel", widget.channel);
         element->setAttribute ("phone", widget.showOnPhone);
         element->setAttribute ("colour", widget.colour);
+        element->setAttribute ("pair", widget.pairId);
+        element->setAttribute ("stored", (double) widget.storedValue);
         element->setAttribute ("label", widget.label);
         element->setAttribute ("x", widget.bounds.getX());
         element->setAttribute ("y", widget.bounds.getY());
@@ -2172,6 +2314,7 @@ void VisualView::makeDefaultWidgets()
         fader.label = "Fader " + juce::String (i + 1);
         fader.bounds = { x, top, faderWidth, faderHeight };
         widgets.push_back (fader);
+        const int faderId = fader.id;
 
         // the button sits directly under its fader
         Widget button;
@@ -2180,7 +2323,8 @@ void VisualView::makeDefaultWidgets()
         button.cc = 40 + i;
         button.channel = 1;
         button.colour = i % 10;
-        button.label = "Button " + juce::String (i + 1);
+        button.label = "Mute " + juce::String (i + 1);
+        button.pairId = faderId;   // pressing it silences the fader above
         button.bounds = { x, top + faderHeight + 14, faderWidth, buttonHeight };
         widgets.push_back (button);
     }
@@ -2414,6 +2558,41 @@ void VisualView::setEditMode (bool shouldEdit)
     refresh();
 }
 
+void VisualView::applyPairMute (Widget& button)
+{
+    auto* fader = findWidget (button.pairId);
+
+    if (fader == nullptr)
+        return;
+
+    const int index = widgetIndex (button.pairId);
+
+    if (index < 0)
+        return;
+
+    if (button.value > 0.5f)
+    {
+        // muted: remember where the fader was, then drop it to zero
+        button.storedValue = fader->value;
+        setWidgetValue (index, 0.0f);
+    }
+    else if (button.storedValue >= 0.0f)
+    {
+        setWidgetValue (index, button.storedValue);
+    }
+
+    saveLayout();
+}
+
+int VisualView::widgetIndex (int id) const
+{
+    for (size_t i = 0; i < widgets.size(); ++i)
+        if (widgets[i].id == id)
+            return (int) i;
+
+    return -1;
+}
+
 void VisualView::updateInspector()
 {
     const bool visible = editMode;
@@ -2564,7 +2743,7 @@ void VisualView::rebuildParameterList()
 
     parameterBox.setEnabled (true);
 
-    const int count = juce::jmin (300, node->getParameterCount());
+    const int count = node->getParameterCount();   // no cap: a 1000-parameter plugin lists all of them
 
     for (int i = 0; i < count; ++i)
     {
@@ -2990,20 +3169,20 @@ void VisualView::resized()
     auto area = getLocalBounds();
     toolbarArea = {};
 
-    auto bottomStrip = area.removeFromBottom (92);
-    performArea = bottomStrip.removeFromLeft (104);
+    auto bottomStrip = area.removeFromBottom (124);
+    performArea = bottomStrip.removeFromLeft (128);
     keyboardArea = bottomStrip;
 
-    pitchLabel.setBounds (performArea.getX() + 8, performArea.getY(), 34, 14);
+    pitchLabel.setBounds (performArea.getX() + 10, performArea.getY(), 44, 14);
     pitchLabel.setJustificationType (juce::Justification::centred);
-    modLabel.setBounds (performArea.getX() + 58, performArea.getY(), 34, 14);
+    modLabel.setBounds (performArea.getX() + 74, performArea.getY(), 44, 14);
     modLabel.setJustificationType (juce::Justification::centred);
 
     const int sliderTop = performArea.getY() + 18;
-    const int sliderHeight = juce::jmax (30, performArea.getHeight() - 22);
+    const int sliderHeight = juce::jmax (40, performArea.getHeight() - 24);
 
-    pitch.setBounds (performArea.getX() + 8, sliderTop, 34, sliderHeight);
-    mod.setBounds (performArea.getX() + 58, sliderTop, 34, sliderHeight);
+    pitch.setBounds (performArea.getX() + 10, sliderTop, 44, sliderHeight);
+    mod.setBounds (performArea.getX() + 74, sliderTop, 44, sliderHeight);
 
     if (editMode)
     {
@@ -3178,6 +3357,9 @@ void VisualView::mouseDown (const juce::MouseEvent& e)
         {
             const bool on = widget->toggle ? ! (widget->value > 0.5f) : true;
             setWidgetValue (index, on ? 1.0f : 0.0f);
+
+            if (widget->pairId >= 0)
+                applyPairMute (*widget);
         }
         else if (widget->type == Widget::Type::fader)
         {
@@ -3284,6 +3466,9 @@ void VisualView::mouseUp (const juce::MouseEvent&)
                                                    { return w.id == draggingWidget; })
                                       - widgets.begin());
             setWidgetValue (index, 0.0f);
+
+            if (widget->pairId >= 0)
+                applyPairMute (*widget);
         }
 
     if (pressedWidget >= 0)
@@ -3604,22 +3789,44 @@ PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor
 
     const auto remembered = loadPlacement();
 
-    if (remembered.getWidth() > 100 && remembered.getHeight() > 80)
+    if (fitToScreen)
+    {
+        // with fit on, the window is always scaled to the screen; a remembered
+        // size would otherwise win and open huge again, which looked random
+        fitToWorkArea (true);
+    }
+    else if (remembered.getWidth() > 100 && remembered.getHeight() > 80)
     {
         setBounds (remembered);
-        fitToWorkArea (false);
-    }
-    else if (fitToScreen)
-    {
-        fitToWorkArea (true);
+        clampInsideWorkArea();
     }
     else
     {
         centreWithSize (getWidth(), getHeight());
+        clampInsideWorkArea();
     }
 
     placementReady = true;
     setVisible (true);
+}
+
+void PluginWindow::clampInsideWorkArea()
+{
+    auto* display = juce::Desktop::getInstance().getDisplays()
+                        .getDisplayForPoint ({ getScreenX() + getWidth() / 2, getScreenY() + getHeight() / 2 });
+
+    if (display == nullptr)
+        display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+
+    if (display == nullptr)
+        return;
+
+    const auto bounds = display->userBounds.toNearestInt();
+    auto target = getBounds();
+
+    target.setX (juce::jlimit (bounds.getX(), juce::jmax (bounds.getX(), bounds.getRight() - target.getWidth()), target.getX()));
+    target.setY (juce::jlimit (bounds.getY(), juce::jmax (bounds.getY(), bounds.getBottom() - target.getHeight()), target.getY()));
+    setBoundsConstrained (target);
 }
 
 PluginWindow::~PluginWindow()
@@ -3746,10 +3953,10 @@ SettingsView::SettingsView (Engine& e)
 {
     setOpaque (true);
 
-    const juce::StringArray names { "Audio", "MIDI", "Routing", "Plugins",
+    const juce::StringArray names { "Audio", "MIDI", "Metronome", "Routing", "Plugins",
                                     "Appearance", "Session", "Shortcuts", "About" };
 
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 9; ++i)
     {
         nav[i].setButtonText (names[i]);
         nav[i].setClickingTogglesState (true);
@@ -3941,6 +4148,83 @@ SettingsView::SettingsView (Engine& e)
     };
     addChildComponent (pluginOnTop);
 
+    // metronome styles
+    addChildComponent (metroStyleBox);
+    addChildComponent (metroAdd);
+    addChildComponent (metroDelete);
+    addChildComponent (metroPatternToggle);
+    addChildComponent (metroSpacing);
+    addChildComponent (metroClickVolume);
+    addChildComponent (metroPatternVolume);
+
+    metroStyleBox.onChange = [this]
+    {
+        const auto names = engine.getMetronomeStyles();
+        const int index = metroStyleBox.getSelectedId() - 1;
+
+        if (juce::isPositiveAndBelow (index, names.size()))
+            engine.setMetronomeStyle (names[index]);
+
+        metroDelete.setEnabled (index >= 0 && index < 2 ? false : index >= 2);
+    };
+
+    metroAdd.onClick = [this] { promptForNewMetronomeStyle(); };
+
+    metroDelete.onClick = [this]
+    {
+        const auto names = engine.getMetronomeStyles();
+        const int index = metroStyleBox.getSelectedId() - 1;
+
+        if (! juce::isPositiveAndBelow (index, names.size()))
+            return;
+
+        if (! engine.deleteMetronomeStyle (names[index]))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                    "Built-in style",
+                                                    "The built-in styles cannot be deleted.");
+
+        rebuildMetronomeStyles();
+    };
+
+    metroPatternToggle.setClickingTogglesState (true);
+    metroPatternToggle.setToggleState (engine.isPatternEnabled(), juce::dontSendNotification);
+    metroPatternToggle.onClick = [this]
+    {
+        engine.setPatternEnabled (metroPatternToggle.getToggleState());
+    };
+
+    metroSpacing.addItem ("Every beat", 1);
+    metroSpacing.addItem ("Every 2 beats", 2);
+    metroSpacing.addItem ("Every 4 beats", 3);
+    metroSpacing.setSelectedId (engine.getClickEveryNBeats() == 1 ? 1
+                                 : engine.getClickEveryNBeats() == 4 ? 3 : 2,
+                                juce::dontSendNotification);
+    metroSpacing.onChange = [this]
+    {
+        static const int beats[] { 1, 2, 4 };
+        engine.setClickEveryNBeats (beats[juce::jlimit (0, 2, metroSpacing.getSelectedId() - 1)]);
+    };
+
+    metroClickVolume.setSliderStyle (juce::Slider::LinearHorizontal);
+    metroClickVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 20);
+    metroClickVolume.setRange (0.0, 1.5, 0.01);
+    metroClickVolume.setValue ((double) engine.getClickVolume(), juce::dontSendNotification);
+    metroClickVolume.onValueChange = [this]
+    {
+        engine.setClickVolume ((float) metroClickVolume.getValue());
+    };
+
+    metroPatternVolume.setSliderStyle (juce::Slider::LinearHorizontal);
+    metroPatternVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 20);
+    metroPatternVolume.setRange (0.0, 1.5, 0.01);
+    metroPatternVolume.setValue ((double) engine.getPatternVolume(), juce::dontSendNotification);
+    metroPatternVolume.onValueChange = [this]
+    {
+        engine.setPatternVolume ((float) metroPatternVolume.getValue());
+    };
+
+    rebuildMetronomeStyles();
+
     fitPluginWindows.setClickingTogglesState (true);
     fitPluginWindows.setToggleState (AppConfig::get().fitPluginWindows, juce::dontSendNotification);
     fitPluginWindows.onClick = [this]
@@ -4060,6 +4344,86 @@ SettingsView::SettingsView (Engine& e)
     startTimerHz (2);
 }
 
+void SettingsView::rebuildMetronomeStyles()
+{
+    metroStyleBox.clear (juce::dontSendNotification);
+
+    const auto names = engine.getMetronomeStyles();
+
+    for (int i = 0; i < names.size(); ++i)
+        metroStyleBox.addItem (names[i], i + 1);
+
+    const int index = juce::jmax (0, names.indexOf (engine.getMetronomeStyle()));
+    metroStyleBox.setSelectedId (index + 1, juce::dontSendNotification);
+    metroDelete.setEnabled (index >= 2);
+}
+
+void SettingsView::promptForNewMetronomeStyle()
+{
+    auto* alert = new juce::AlertWindow ("New metronome style", "Name this style, then pick its WAVs.",
+                                         juce::MessageBoxIconType::NoIcon);
+    alert->addTextEditor ("name", {}, "Name");
+    alert->addButton ("Next", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<SettingsView> safe (this);
+
+    alert->enterModalState (true, juce::ModalCallbackFunction::create (
+                                [safe, alert] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+
+        const auto name = alert->getTextEditorContents ("name").trim();
+
+        if (name.isEmpty())
+            return;
+
+        safe->pendingStyleName = name;
+
+        safe->metroClickChooser = std::make_shared<juce::FileChooser> (
+            "Select the click WAV", juce::File(), "*.wav;*.aif;*.aiff");
+
+        safe->metroClickChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                                  | juce::FileBrowserComponent::canSelectFiles,
+                                              [safe] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+
+            const auto clickFile = fc.getResult();
+
+            if (! clickFile.existsAsFile())
+                return;
+
+            safe->pendingClickFile = clickFile;
+            safe->metroPatternChooser = std::make_shared<juce::FileChooser> (
+                "Select the pattern WAV (cancel for click only)", juce::File(), "*.wav;*.aif;*.aiff");
+
+            safe->metroPatternChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                                         | juce::FileBrowserComponent::canSelectFiles,
+                                                     [safe] (const juce::FileChooser& patternFc)
+            {
+                if (safe == nullptr)
+                    return;
+
+                juce::String error;
+
+                if (! safe->engine.addMetronomeStyle (safe->pendingStyleName,
+                                                       safe->pendingClickFile,
+                                                       patternFc.getResult(), error))
+                {
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                            "Could not add the style", error);
+                    return;
+                }
+
+                safe->rebuildMetronomeStyles();
+            });
+        });
+    }), true);
+}
+
 void SettingsView::rebuildMidiInputs()
 {
     midiInputButtons.clear();
@@ -4135,9 +4499,9 @@ void SettingsView::rebuildPluginPaths()
 
 void SettingsView::showSection (int index)
 {
-    section = juce::jlimit (0, 7, index);
+    section = juce::jlimit (0, 8, index);
 
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 9; ++i)
         nav[i].setToggleState (i == section, juce::dontSendNotification);
 
     audio.setVisible (section == audioSection);
@@ -4179,6 +4543,12 @@ void SettingsView::showSection (int index)
     versionInfo.setVisible (section == aboutSection);
     openDataFolder.setVisible (section == aboutSection);
     openLog.setVisible (section == aboutSection);
+
+    for (auto* component : { (juce::Component*) &metroStyleBox, (juce::Component*) &metroAdd,
+                             (juce::Component*) &metroDelete, (juce::Component*) &metroPatternToggle,
+                             (juce::Component*) &metroSpacing, (juce::Component*) &metroClickVolume,
+                             (juce::Component*) &metroPatternVolume })
+        component->setVisible (section == metroSection);
 
     if (routing != nullptr)
     {
@@ -4320,6 +4690,8 @@ void SettingsView::paint (juce::Graphics& g)
             break;
         case midiSection:
             title = "MIDI";
+            break;        case metroSection:
+            title = "Metronome";
             break;
         case routingSection:
             title = "Routing";
@@ -4419,15 +4791,26 @@ void SettingsView::paint (juce::Graphics& g)
 void SettingsView::resized()
 {
     auto navArea = juce::Rectangle<int> (18, 18, 120, getHeight() - 36);
-    const int navHeight = juce::jlimit (20, 32, (navArea.getHeight() - 28) / 8);
+    const int navHeight = juce::jlimit (18, 30, (navArea.getHeight() - 32) / 9);
 
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < 9; ++i)
     {
         nav[i].setBounds (navArea.getX(), navArea.getY() + i * (navHeight + 4),
                           navArea.getWidth(), navHeight);
     }
 
     const auto area = contentArea();
+
+    // metronome section
+    metroStyleBox.setBounds (area.getX(), area.getY() + 60, 240, 26);
+    metroAdd.setBounds (area.getX() + 250, area.getY() + 60, 118, 26);
+    metroDelete.setBounds (area.getX() + 376, area.getY() + 60, 110, 26);
+
+    metroPatternToggle.setBounds (area.getX(), area.getY() + 104, 240, 24);
+    metroSpacing.setBounds (area.getX(), area.getY() + 148, 160, 26);
+
+    metroClickVolume.setBounds (area.getX(), area.getY() + 200, 260, 24);
+    metroPatternVolume.setBounds (area.getX(), area.getY() + 244, 260, 24);
 
     if (routing != nullptr)
         routing->setBounds (area.getX(), area.getY() + 44, area.getWidth(),
@@ -4719,6 +5102,37 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
                 return true;
             }
         }
+
+        if (code >= '1' && code <= '4')
+        {
+            setTab (code - '1');
+            return true;
+        }
+
+        if (code == 'P' || code == 'p')
+        {
+            engine.panic();
+            return true;
+        }
+
+        if (code == 'E' || code == 'e')
+        {
+            setTab (visual);
+            visualView->setEditMode (! visualView->isEditing());
+            return true;
+        }
+    }
+
+    if (key.getTextCharacter() == ' ' && ! visualView->isEditing())
+    {
+        engine.setMetronomeOn (! engine.isMetronomeOn());
+        return true;
+    }
+
+    if (key == juce::KeyPress::escapeKey && deviceBrowser != nullptr)
+    {
+        deviceBrowser->setVisible (false);
+        return true;
     }
 
     if (currentTab == wiring)
@@ -4834,8 +5248,12 @@ void MainComponent::timerCallback()
     engine.pumpMidiEvents();
     engine.writeAutosaveIfDirty();
 
-    const auto status = engine.getAudioStatus() + "    "
-                            + juce::String (engine.getKnownPluginCount()) + " devices";
+    juce::String status = engine.getAudioStatus() + "    "
+                              + juce::String (engine.getKnownPluginCount()) + " devices";
+
+    if (engine.isMetronomeOn())
+        status += "    · Click " + engine.getMetronomeStyle() + "  "
+                      + juce::String (engine.getBpm(), 0) + " BPM";
 
     header.setStatus (status);
 }

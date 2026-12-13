@@ -211,9 +211,12 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void refresh();
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
     bool isMaster() const noexcept { return nodeId < 0; }
+    void showStripMenu();
 
     Engine& engine;
     int nodeId;
@@ -241,11 +244,16 @@ public:
 
 private:
     void timerCallback() override;
+    void rebuildMetronomeControls();
 
     Engine& engine;
     juce::OwnedArray<ChannelStrip> strips;
     juce::ToggleButton clickToggle { "Click" };
     juce::Slider bpmSlider;
+    juce::ComboBox metroStyle;
+    juce::ToggleButton patternToggle { "Hats+bell" };
+    juce::Slider clickVolume;
+    juce::Slider patternVolume;
 };
 
 class PadButton : public juce::Component
@@ -299,6 +307,8 @@ private:
         int channel = 1;
         bool showOnPhone = true;
         bool toggle = true;
+        int pairId = -1;        // a button mutes the fader it is paired with
+        float storedValue = -1.0f;
         juce::String label;
         juce::Rectangle<int> bounds;
         float value = 0.0f;
@@ -315,6 +325,8 @@ private:
     void addWidget (Widget::Type type);
     void removeSelectedWidget();
     void renameWidget (int id);
+    void applyPairMute (Widget& button);
+    int widgetIndex (int id) const;
     void updateInspector();
     void rebuildDeviceList();
     void rebuildParameterList();
@@ -401,6 +413,7 @@ public:
 
 private:
     void fitToWorkArea (bool centreIfUnplaced);
+    void clampInsideWorkArea();
     void savePlacement() const;
     juce::Rectangle<int> loadPlacement() const;
     static juce::File placementFile();
@@ -484,7 +497,7 @@ public:
     void resized() override;
 
 private:
-    enum Section { audioSection, midiSection, routingSection, pluginsSection,
+    enum Section { audioSection, midiSection, metroSection, routingSection, pluginsSection,
                    appearanceSection, sessionSection, shortcutsSection, aboutSection };
 
     void timerCallback() override;
@@ -492,10 +505,12 @@ private:
     void applyAppearance();
     void rebuildMidiInputs();
     void rebuildPluginPaths();
+    void rebuildMetronomeStyles();
+    void promptForNewMetronomeStyle();
     juce::Rectangle<int> contentArea() const;
 
     Engine& engine;
-    juce::TextButton nav[8];
+    juce::TextButton nav[9];
     int section = audioSection;
 
     std::unique_ptr<PartsView> routing;
@@ -517,6 +532,18 @@ private:
     juce::ComboBox midiVelocity;
     juce::ComboBox midiOutput;
     juce::StringArray midiOutputIds;
+
+    juce::ComboBox metroStyleBox;
+    juce::TextButton metroAdd { "Add style..." };
+    juce::TextButton metroDelete { "Delete style" };
+    juce::ToggleButton metroPatternToggle { "Hats and bell" };
+    juce::ComboBox metroSpacing;
+    juce::Slider metroClickVolume;
+    juce::Slider metroPatternVolume;
+    std::shared_ptr<juce::FileChooser> metroClickChooser;
+    std::shared_ptr<juce::FileChooser> metroPatternChooser;
+    juce::String pendingStyleName;
+    juce::File pendingClickFile;
     juce::TextButton midiRefresh { "Rescan" };
     juce::TextButton panicButton { "Panic" };
     juce::TextButton clearMidiMappings { "Clear mappings" };

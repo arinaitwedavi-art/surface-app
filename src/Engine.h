@@ -3,6 +3,8 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include "Metronome.h"
+
 #include <atomic>
 #include <functional>
 #include <map>
@@ -267,10 +269,29 @@ public:
     void sendMidiOut (const juce::MidiMessage&);
 
     // metronome
+    // metronome: several styles, one active at a time
     void setMetronomeOn (bool shouldClick) noexcept { metronomeOn.store (shouldClick); }
     bool isMetronomeOn() const noexcept { return metronomeOn.load(); }
     void setBpm (double newBpm) noexcept { bpm.store (juce::jlimit (30.0, 300.0, newBpm)); }
     double getBpm() const noexcept { return bpm.load(); }
+
+    void setClickVolume (float volume) noexcept { clickVolume.store (volume); }
+    float getClickVolume() const noexcept { return clickVolume.load(); }
+    void setPatternVolume (float volume) noexcept { patternVolume.store (volume); }
+    float getPatternVolume() const noexcept { return patternVolume.load(); }
+    void setPatternEnabled (bool enabled) noexcept { patternEnabled.store (enabled); }
+    bool isPatternEnabled() const noexcept { return patternEnabled.load(); }
+    void setClickEveryNBeats (int beats) noexcept { clickEveryN.store (juce::jlimit (1, 8, beats)); }
+    int getClickEveryNBeats() const noexcept { return clickEveryN.load(); }
+
+    juce::StringArray getMetronomeStyles() const;
+    juce::String getMetronomeStyle() const noexcept { return activeMetronomeStyle; }
+    void setMetronomeStyle (const juce::String& name);
+    bool addMetronomeStyle (const juce::String& name, const juce::File& clickWav,
+                            const juce::File& patternWav, juce::String& error);
+    bool deleteMetronomeStyle (const juce::String& name);
+    void loadMetronomeStyles();
+    void saveMetronomeStyles();
 
     // MIDI input shaping
     void setMidiChannelFilter (int channel) noexcept { midiChannelFilter.store (channel); }
@@ -429,10 +450,24 @@ private:
 
     std::atomic<bool> metronomeOn { false };
     std::atomic<double> bpm { 120.0 };
-    double clickPhase = 0.0;      // samples into the current beat
-    double clickSamplesLeft = 0.0;
-    double clickFrequency = 1000.0;
-    int clickBeat = 0;
+
+    std::atomic<float> clickVolume { 0.9f };
+    std::atomic<float> patternVolume { 0.7f };
+    std::atomic<bool> patternEnabled { true };
+    std::atomic<int> clickEveryN { 2 };
+
+    // one prepared engine per style swap; the audio thread only reads the pointer
+    struct MetronomeStyleData
+    {
+        juce::String name;
+        bool builtIn = true;
+        std::vector<float> click;   // stereo interleaved, 48 kHz
+        std::vector<float> bed;     // stereo interleaved, 48 kHz, one 4-beat bar
+    };
+
+    std::vector<MetronomeStyleData> metronomeStyles;
+    juce::String activeMetronomeStyle { "Simple" };
+    std::unique_ptr<MetronomeEngine> metronome;
 
     std::array<std::atomic<int>, numParts> partNode;
     std::array<std::atomic<int>, numParts> partChannel;

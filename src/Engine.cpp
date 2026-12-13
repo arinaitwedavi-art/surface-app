@@ -1,5 +1,8 @@
 #include "Engine.h"
 
+#include "../assets/metronome/click_sample.h"
+#include "../assets/metronome/pattern_bed.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -237,6 +240,8 @@ Engine::Engine()
     loadKnownPlugins();
     loadPluginSearchPaths();
     loadMidiMap();
+    loadMetronomeStyles();
+    setMetronomeStyle (activeMetronomeStyle);
 }
 
 Engine::~Engine()
@@ -311,13 +316,23 @@ void Engine::stopAudio()
 
 void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
-    sampleRate = device != nullptr ? device->getCurrentSampleRate() : 44100.0;
-    blockSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 512;
-    if (blockSize <= 0)
-        blockSize = 512;
+    const double newSampleRate = device != nullptr ? device->getCurrentSampleRate() : 44100.0;
+    int newBlockSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 512;
 
-    midiCollector.reset (sampleRate);
-    uiMidi.reset (sampleRate);
+    if (newBlockSize <= 0)
+        newBlockSize = 512;
+
+    {
+        const juce::SpinLock::ScopedLockType lock (graphLock);
+        sampleRate = newSampleRate;
+        blockSize = newBlockSize;
+    }
+
+    if (metronome != nullptr && ! activeMetronomeStyle.isEmpty())
+        setMetronomeStyle (activeMetronomeStyle);
+
+    midiCollector.reset (newSampleRate);
+    uiMidi.reset (newSampleRate);
     keyboard.reset();
 
     inputBuffer.setSize (2, blockSize, false, true, true);
@@ -630,7 +645,8 @@ bool Engine::beginParameterLearn (int nodeId)
     if (pluginNode == nullptr || pluginNode->getParameterCount() == 0)
         return false;
 
-    parameterLearnCount = juce::jmin (512, pluginNode->getParameterCount());
+    // every parameter is learnable; a plugin with 1000+ controls must expose all of them
+    parameterLearnCount = pluginNode->getParameterCount();
     parameterSnapshot.resize ((size_t) parameterLearnCount);
 
     for (int i = 0; i < parameterLearnCount; ++i)
@@ -772,35 +788,18 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
 
     outputBuffer.applyGain (masterGain.load (std::memory_order_relaxed));
 
-    if (metronomeOn.load (std::memory_order_relaxed) && outputBuffer.getNumChannels() >= 2)
+    if (metronomeOn.load (std::memory_order_relaxed) && outputBuffer.getNumChannels() >= 2
+        && metronome != nullptr)
     {
-        const double samplesPerBeat = juce::jmax (1.0, sampleRate * 60.0 / bpm.load (std::memory_order_relaxed));
+        metronome->params.clickEnabled = true;
+        metronome->params.patternEnabled = patternEnabled.load (std::memory_order_relaxed);
+        metronome->params.clickVolume = clickVolume.load (std::memory_order_relaxed);
+        metronome->params.patternVolume = patternVolume.load (std::memory_order_relaxed);
+        metronome->params.everyNBeats = clickEveryN.load (std::memory_order_relaxed);
 
-        for (int i = 0; i < numSamples; ++i)
-        {
-            if (clickPhase <= 0.0)
-            {
-                clickPhase = samplesPerBeat;
-                clickSamplesLeft = sampleRate * 0.035;   // 35 ms click
-                clickFrequency = (clickBeat % 4 == 0) ? 1320.0 : 880.0;
-                clickBeat = (clickBeat + 1) % 4;
-            }
-
-            if (clickSamplesLeft > 0.0)
-            {
-                const auto envelope = (float) (clickSamplesLeft / (sampleRate * 0.035));
-                const auto phase = (float) (2.0 * juce::MathConstants<double>::pi
-                                            * clickFrequency * (sampleRate * 0.035 - clickSamplesLeft)
-                                            / sampleRate);
-                const auto sample = (float) std::sin (phase) * envelope * envelope * 0.35f;
-
-                outputBuffer.addSample (0, i, sample);
-                outputBuffer.addSample (1, i, sample);
-                clickSamplesLeft -= 1.0;
-            }
-
-            clickPhase -= 1.0;
-        }
+        metronome->process (outputBuffer.getWritePointer (0),
+                            outputBuffer.getWritePointer (1),
+                            numSamples, true, bpm.load (std::memory_order_relaxed));
     }
 
     masterPeakL.store (outputBuffer.getMagnitude (0, 0, numSamples), std::memory_order_relaxed);
@@ -1398,6 +1397,12 @@ bool Engine::removeNode (int nodeId)
                            connections.end());
 
         positions.erase (nodeId);
+
+        // a part must not point at a device that no longer exists
+        for (int part = 0; part < numParts; ++part)
+            if (partNode[(size_t) part].load (std::memory_order_relaxed) == nodeId)
+                partNode[(size_t) part].store (-1, std::memory_order_relaxed);
+
         rebuildOrder();
     }
 
@@ -2096,6 +2101,245 @@ juce::String Engine::getAudioStatus() const
                + juce::String (device->getCurrentBufferSizeSamples()) + " smp";
 
     return audioError.isNotEmpty() ? "Audio error: " + audioError : juce::String ("No audio device");
+}
+
+//==============================================================================
+// metronome styles
+
+namespace
+{
+std::vector<float> makeSimpleClick()
+{
+    // small two-part tick so the built-in style is not silence:
+    // a sharp tick, then a softer hit ~51 ms later, like the reference shape
+    constexpr int frames = (int) (48000.0 * 0.14);
+    std::vector<float> click ((size_t) frames * 2, 0.0f);
+
+    auto addHit = [&click] (int startSample, float frequency, float level)
+    {
+        const int length = (int) (48000.0 * 0.05);
+
+        for (int i = 0; i < length && startSample + i < frames; ++i)
+        {
+            const float t = (float) i / 48000.0f;
+            const float envelope = std::exp (-t * 120.0f);
+            const float value = std::sin (juce::MathConstants<float>::twoPi * frequency * t)
+                                * envelope * level;
+
+            click[(size_t) (startSample + i) * 2] += value;
+            click[(size_t) (startSample + i) * 2 + 1] += value;
+        }
+    };
+
+    addHit (0, 2200.0f, 0.6f);
+    addHit ((int) (48000.0 * 0.051), 1700.0f, 0.35f);
+    return click;
+}
+
+bool readStereoAudioFile (const juce::File& file, std::vector<float>& out, juce::String& error)
+{
+    if (! file.existsAsFile())
+        return true;   // an optional pattern may be absent
+
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (file));
+
+    if (reader == nullptr)
+    {
+        error = "Could not read " + file.getFileName();
+        return false;
+    }
+
+    juce::AudioBuffer<float> buffer ((int) reader->numChannels, (int) reader->lengthInSamples);
+    reader->read (&buffer, 0, buffer.getNumSamples(), 0, true, true);
+
+    const int channels = juce::jmax (1, (int) reader->numChannels);
+    out.resize ((size_t) buffer.getNumSamples() * 2, 0.0f);
+
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
+    {
+        out[(size_t) i * 2] = buffer.getSample (0, i);
+        out[(size_t) i * 2 + 1] = buffer.getSample (juce::jmin (1, channels - 1), i);
+    }
+
+    return true;
+}
+
+juce::File metronomeFolderFor (const juce::File& appDir, const juce::String& name)
+{
+    const auto safe = name.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_");
+    return appDir.getChildFile ("metronomes").getChildFile (safe.isEmpty() ? "style" : safe);
+}
+} // namespace
+
+juce::StringArray Engine::getMetronomeStyles() const
+{
+    juce::StringArray names;
+
+    for (const auto& style : metronomeStyles)
+        names.add (style.name);
+
+    return names;
+}
+
+void Engine::loadMetronomeStyles()
+{
+    metronomeStyles.clear();
+
+    MetronomeStyleData simple;
+    simple.name = "Simple";
+    simple.builtIn = true;
+    simple.click = makeSimpleClick();
+    metronomeStyles.push_back (std::move (simple));
+
+    // the worship loop from the hand-off: real click, real hi-hat and bell bed
+    MetronomeStyleData worship;
+    worship.name = "Worship 50";
+    worship.builtIn = true;
+    worship.click.resize ((size_t) kClickFrames * 2);
+    worship.bed.resize ((size_t) kBedFrames * 2);
+
+    for (size_t i = 0; i < worship.click.size(); ++i)
+        worship.click[i] = (float) kClickData[i] / 32768.0f;
+
+    for (size_t i = 0; i < worship.bed.size(); ++i)
+        worship.bed[i] = (float) kBedData[i] / 32768.0f;
+
+    metronomeStyles.push_back (std::move (worship));
+
+    // user styles: names plus files recorded in metronomes.xml
+    const auto index = getAppDir().getChildFile ("metronomes.xml");
+
+    if (auto xml = juce::XmlDocument::parse (index))
+    {
+        for (auto* element : xml->getChildWithTagNameIterator ("Style"))
+        {
+            const auto name = element->getStringAttribute ("name");
+            const auto folder = metronomeFolderFor (getAppDir(), name);
+
+            MetronomeStyleData style;
+            style.name = name;
+            style.builtIn = false;
+
+            juce::String ignored;
+            readStereoAudioFile (folder.getChildFile ("click.wav"), style.click, ignored);
+            readStereoAudioFile (folder.getChildFile ("pattern.wav"), style.bed, ignored);
+
+            if (! style.click.empty())
+                metronomeStyles.push_back (std::move (style));
+        }
+    }
+}
+
+void Engine::saveMetronomeStyles()
+{
+    juce::XmlElement root ("MetronomeStyles");
+
+    for (const auto& style : metronomeStyles)
+    {
+        if (style.builtIn)
+            continue;
+
+        auto* element = root.createNewChildElement ("Style");
+        element->setAttribute ("name", style.name);
+    }
+
+    root.writeTo (getAppDir().getChildFile ("metronomes.xml"));
+}
+
+void Engine::setMetronomeStyle (const juce::String& name)
+{
+    const MetronomeStyleData* chosen = nullptr;
+
+    for (const auto& style : metronomeStyles)
+        if (style.name == name)
+            chosen = &style;
+
+    if (chosen == nullptr && ! metronomeStyles.empty())
+        chosen = &metronomeStyles.front();
+
+    if (chosen == nullptr)
+        return;
+
+    auto engine = std::make_unique<MetronomeEngine>();
+    engine->prepare (sampleRate, chosen->click, chosen->bed);
+
+    {
+        const juce::SpinLock::ScopedLockType lock (graphLock);
+        activeMetronomeStyle = chosen->name;
+        metronome = std::move (engine);
+    }
+}
+
+bool Engine::addMetronomeStyle (const juce::String& name, const juce::File& clickWav,
+                                const juce::File& patternWav, juce::String& error)
+{
+    const auto trimmed = name.trim();
+
+    if (trimmed.isEmpty())
+    {
+        error = "Give the style a name";
+        return false;
+    }
+
+    for (const auto& style : metronomeStyles)
+        if (style.name == trimmed)
+        {
+            error = "A style with that name already exists";
+            return false;
+        }
+
+    MetronomeStyleData style;
+    style.name = trimmed;
+    style.builtIn = false;
+
+    if (! readStereoAudioFile (clickWav, style.click, error) || style.click.empty())
+    {
+        if (style.click.empty())
+            error = "Could not read " + clickWav.getFileName();
+
+        return false;
+    }
+
+    if (! readStereoAudioFile (patternWav, style.bed, error))
+        return false;
+
+    const auto folder = metronomeFolderFor (getAppDir(), trimmed);
+    folder.createDirectory();
+    clickWav.copyFileTo (folder.getChildFile ("click.wav"));
+
+    if (patternWav.existsAsFile())
+        patternWav.copyFileTo (folder.getChildFile ("pattern.wav"));
+
+    metronomeStyles.push_back (std::move (style));
+    saveMetronomeStyles();
+    juce::Logger::writeToLog ("[surface] metronome style added: " + trimmed);
+    return true;
+}
+
+bool Engine::deleteMetronomeStyle (const juce::String& name)
+{
+    for (auto it = metronomeStyles.begin(); it != metronomeStyles.end(); ++it)
+    {
+        if (it->name != name)
+            continue;
+
+        if (it->builtIn)
+            return false;
+
+        metronomeFolderFor (getAppDir(), name).deleteRecursively();
+        metronomeStyles.erase (it);
+        saveMetronomeStyles();
+
+        if (activeMetronomeStyle == name)
+            setMetronomeStyle ("Simple");
+
+        return true;
+    }
+
+    return false;
 }
 
 } // namespace surface
