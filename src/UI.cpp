@@ -27,8 +27,8 @@ const AccentPreset accentPresets[numAccentPresets] =
 juce::PropertiesFile::Options settingsOptions()
 {
     juce::PropertiesFile::Options options;
-    options.applicationName = "Surface";
-    options.folderName = "Surface";
+    options.applicationName = "Ivory Host";
+    options.folderName = "Ivory Host";
     options.filenameSuffix = "settings";
     options.osxLibrarySubFolder = "Application Support";
     options.millisecondsBeforeSaving = 400;
@@ -555,12 +555,12 @@ void HeaderBar::paint (juce::Graphics& g)
 
     g.setColour (SCol::text);
     g.setFont (uiFont (13.0f, true));
-    g.drawText ("SURFACE", 26, 0, 78, getHeight(), juce::Justification::centredLeft);
+    g.drawText ("IVORY HOST", 26, 0, 100, getHeight(), juce::Justification::centredLeft);
 
     g.setColour (SCol::dim);
     g.setFont (uiFont (10.5f));
 
-    const int statusX = 440;
+    const int statusX = 480;
     const int statusW = juce::jmax (0, getWidth() - statusX - 146);
 
     if (statusW > 60)
@@ -575,7 +575,7 @@ void HeaderBar::resized()
 {
     const int tabHeight = 26;
     const int tabWidth = 76;
-    int x = 112;
+    int x = 136;
 
     for (auto& tab : tabs)
     {
@@ -3481,7 +3481,7 @@ SettingsView::SettingsView (Engine& e)
 
     versionInfo.setFont (uiFont (12.0f));
     versionInfo.setColour (juce::Label::textColourId, SCol::dim);
-    versionInfo.setText ("Surface 0.1.0  ·  JUCE 8  ·  AGPLv3", juce::dontSendNotification);
+    versionInfo.setText ("Ivory Host 0.1.0  ·  JUCE 8  ·  AGPLv3", juce::dontSendNotification);
     addChildComponent (versionInfo);
 
     for (auto* button : { &scan, &clearPlugins, &save, &saveAs, &load, &fresh,
@@ -4072,7 +4072,7 @@ void SettingsView::paint (juce::Graphics& g)
     {
         g.setColour (SCol::dim);
         g.setFont (uiFont (11.0f));
-        g.drawFittedText ("Surface 0.1.0  ·  JUCE 8  ·  AGPLv3\n"
+        g.drawFittedText ("Ivory Host 0.1.0  ·  JUCE 8  ·  AGPLv3\n"
                           "Pre-fader meters · fan-out graph · VST3 hosting · ASIO\n\n"
                           "Log: " + engine.getLogFile().getFullPathName(),
                           area.getX(), area.getY() + 52, area.getWidth(), 120,
@@ -4414,9 +4414,9 @@ void MainComponent::saveSession (bool saveAs)
 
     const auto startFile = sessionFile != juce::File()
                                ? sessionFile
-                               : engine.getAppDir().getChildFile ("Session.surface");
+                               : engine.getAppDir().getChildFile ("Session.ivory");
 
-    auto chooser = std::make_shared<juce::FileChooser> ("Save session", startFile, "*.surface");
+    auto chooser = std::make_shared<juce::FileChooser> ("Save session", startFile, "*.ivory");
 
     chooser->launchAsync (juce::FileBrowserComponent::saveMode
                               | juce::FileBrowserComponent::canSelectFiles
@@ -4428,8 +4428,8 @@ void MainComponent::saveSession (bool saveAs)
                               if (file == juce::File())
                                   return;
 
-                              if (! file.hasFileExtension ("surface"))
-                                  file = file.withFileExtension ("surface");
+                              if (! file.hasFileExtension ("ivory"))
+                                  file = file.withFileExtension ("ivory");
 
                               sessionFile = file;
                               engine.saveSession (file);
@@ -4440,7 +4440,7 @@ void MainComponent::saveSession (bool saveAs)
 void MainComponent::loadSession()
 {
     auto chooser = std::make_shared<juce::FileChooser> ("Load session", engine.getAppDir(),
-                                                        "*.surface");
+                                                        "*.ivory;*.surface");
 
     chooser->launchAsync (juce::FileBrowserComponent::openMode
                               | juce::FileBrowserComponent::canSelectFiles,

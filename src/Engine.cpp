@@ -877,6 +877,9 @@ void Engine::processGraph (int numSamples)
             }
         }
 
+        // a part's channel must shape the MIDI before the device sees it
+        filterMidiByChannel (node->midiBuffer, channelFor (nodeId));
+
         if (node->isOutput())
         {
             const int channels = juce::jmin (2, outputBuffer.getNumChannels());
@@ -892,8 +895,6 @@ void Engine::processGraph (int numSamples)
         if (node->isMidiOutput() && midiOut != nullptr)
             for (const auto metadata : node->midiBuffer)
                 midiOut->sendMessageNow (metadata.getMessage());
-
-        filterMidiByChannel (node->midiBuffer, channelFor (nodeId));
 
         node->updatePeak (node->buffer, numSamples);
 
@@ -1011,9 +1012,9 @@ int Engine::addMidiInputNode (const juce::String& deviceId, const juce::String& 
         positions[id] = defaultPositionForNewNode();
         entries.push_back ({ id, std::move (node) });
         ++nextId;
+        rebuildOrder();
     }
 
-    rebuildOrder();
     juce::Logger::writeToLog ("[surface] added MIDI in node " + juce::String (id) + " for " + deviceName);
     notifyGraphChanged();
     return id;
@@ -1031,9 +1032,9 @@ int Engine::addMidiOutputNode()
         positions[id] = defaultPositionForNewNode();
         entries.push_back ({ id, std::move (node) });
         ++nextId;
+        rebuildOrder();
     }
 
-    rebuildOrder();
     juce::Logger::writeToLog ("[surface] added MIDI out node " + juce::String (id));
     notifyGraphChanged();
     return id;
@@ -1527,6 +1528,13 @@ void Engine::writeAutosaveIfDirty()
 
 void Engine::markCleanExit()
 {
+    // flush anything still pending, or the last few edits vanish
+    if (dirty.load (std::memory_order_relaxed))
+    {
+        lastAutosaveMs = 0.0;
+        writeAutosaveIfDirty();
+    }
+
     dirty.store (false, std::memory_order_relaxed);
     getAppDir().getChildFile ("clean-exit.txt").replaceWithText ("ok");
 }
@@ -1664,7 +1672,15 @@ void Engine::saveSession (const juce::File& file)
     }
 
     if (auto xml = tree.createXml())
-        xml->writeTo (file);
+    {
+        // write beside the target and swap, so a crash mid-write cannot corrupt it
+        const auto temp = file.getSiblingFile (file.getFileName() + ".tmp");
+
+        if (xml->writeTo (temp))
+            temp.moveFileTo (file);
+        else
+            xml->writeTo (file);
+    }
 
     juce::Logger::writeToLog ("[surface] saved session to " + file.getFullPathName());
 }
@@ -1860,14 +1876,29 @@ void Engine::scanPlugins (std::function<void()> onFinished)
 juce::File Engine::getAppDir() const
 {
     auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                   .getChildFile ("Surface");
-    dir.createDirectory();
+                   .getChildFile ("Ivory Host");
+
+    if (! dir.isDirectory())
+    {
+        // one-time move of the old Surface settings and autosave
+        const auto legacy = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                                .getChildFile ("Surface");
+
+        if (legacy.isDirectory())
+        {
+            legacy.copyDirectoryTo (dir);
+            juce::Logger::writeToLog ("[ivory] migrated settings from Surface");
+        }
+
+        dir.createDirectory();
+    }
+
     return dir;
 }
 
 juce::File Engine::getLogFile() const
 {
-    return getAppDir().getChildFile ("surface.log");
+    return getAppDir().getChildFile ("ivory-host.log");
 }
 
 juce::File Engine::getDeadMansPedalFile() const
