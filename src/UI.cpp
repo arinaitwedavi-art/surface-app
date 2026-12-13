@@ -285,7 +285,10 @@ void HeaderBar::paint (juce::Graphics& g)
 
     g.setColour (SCol::dim);
     g.setFont (uiFont (11.0f));
-    g.drawText (statusText, getWidth() - 340, 0, 324, getHeight(),
+
+    const int statusX = 480;
+    const int statusW = juce::jmax (0, getWidth() - statusX - 16);
+    g.drawText (statusText, statusX, 0, statusW, getHeight(),
                 juce::Justification::centredRight, true);
 
     g.setColour (SCol::line);
@@ -313,6 +316,103 @@ GraphView::GraphView (Engine& e)
 {
     setOpaque (true);
     setWantsKeyboardFocus (true);
+
+    addDevice.setColour (juce::TextButton::buttonColourId, SCol::accentDim);
+    addDevice.setColour (juce::TextButton::textColourOffId, SCol::text);
+    addDevice.onClick = [this] { showAddMenu(); };
+    addAndMakeVisible (addDevice);
+}
+
+void GraphView::resized()
+{
+    addDevice.setBounds (getWidth() - 136, 12, 124, 26);
+}
+
+void GraphView::showAddMenu()
+{
+    const auto types = engine.knownPlugins().getTypes();
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Add a device");
+
+    for (int i = 0; i < types.size(); ++i)
+        menu.addItem (i + 1, types[i].name + "   (" + types[i].pluginFormatName + ")");
+
+    if (types.isEmpty())
+        menu.addItem (9000, "No devices yet - scan first", false);
+
+    menu.addSeparator();
+    menu.addItem (9001, "Scan for plugins...");
+
+    juce::Component::SafePointer<GraphView> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&addDevice),
+                        [safe] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        if (result == 9001)
+        {
+            safe->engine.scanPlugins ([safe]
+            {
+                if (safe != nullptr)
+                    safe->repaint();
+            });
+            return;
+        }
+
+        const auto list = safe->engine.knownPlugins().getTypes();
+        const int index = result - 1;
+
+        if (! juce::isPositiveAndBelow (index, list.size()))
+            return;
+
+        juce::String error;
+
+        if (safe->engine.addPlugin (list[index], error) < 0)
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    "Could not load device",
+                                                    error.isNotEmpty() ? error
+                                                                       : juce::String ("Unknown error"));
+    });
+}
+
+void GraphView::showNodeMenu (int nodeId)
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Device");
+    menu.addItem (1, "Open editor");
+    menu.addItem (2, "Disconnect all cables");
+    menu.addItem (3, "Remove device");
+
+    juce::Component::SafePointer<GraphView> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
+                        [safe, nodeId] (int result)
+    {
+        if (safe == nullptr || result == 0)
+            return;
+
+        if (result == 1)
+        {
+            if (safe->onOpenEditor)
+                safe->onOpenEditor (nodeId);
+        }
+        else if (result == 2)
+        {
+            const auto connections = safe->engine.getConnections();
+
+            for (const auto& connection : connections)
+                if (connection.first == nodeId || connection.second == nodeId)
+                    safe->engine.disconnectNodes (connection.first, connection.second);
+
+            safe->repaint();
+        }
+        else if (result == 3)
+        {
+            if (safe->onRemoveNode)
+                safe->onRemoveNode (nodeId);
+        }
+    });
 }
 
 juce::Rectangle<int> GraphView::nodeBounds (int nodeId) const
@@ -408,7 +508,8 @@ void GraphView::paint (juce::Graphics& g)
     {
         g.setColour (SCol::dim);
         g.setFont (uiFont (13.0f));
-        g.drawText ("Drag the output dot into a device's input dot. Double-click a node to open it.",
+        g.drawText ("Drag an output dot into another node's input dot. Right-click a node for options. "
+                    "Use + Device to add a plugin.",
                     getLocalBounds().removeFromBottom (36).reduced (16, 0),
                     juce::Justification::centredLeft, true);
     }
@@ -485,6 +586,19 @@ void GraphView::mouseDown (const juce::MouseEvent& e)
 
     const auto hit = hitTest (e.getPosition());
 
+    if (e.mods.isPopupMenu())
+    {
+        if (hit.port == 0 && hit.node >= 0)
+        {
+            selectedNodeId = hit.node;
+            engine.setSelectedNode (hit.node);
+            repaint();
+            showNodeMenu (hit.node);
+        }
+
+        return;
+    }
+
     if (hit.port == 2)
     {
         cableFrom = hit.node;
@@ -545,7 +659,7 @@ void GraphView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const auto hit = hitTest (e.getPosition());
 
-    if (hit.port == 0 && hit.node >= 0 && onOpenEditor)
+    if (hit.port == 0 && hit.node >= 2 && onOpenEditor)
         onOpenEditor (hit.node);
 }
 
@@ -930,44 +1044,38 @@ void VisualView::resized()
     auto right = juce::Rectangle<int> (left.getRight() + 12, 10,
                                        getWidth() - left.getRight() - 24, keyboardTop - 20);
 
-    hint.setBounds (left.getX() + 16, left.getY() + 28, left.getWidth() - 32, 18);
+    hint.setBounds (left.getX() + 16, left.getY() + 26, left.getWidth() - 32, 16);
 
-    auto faderArea = left.withTrimmedTop (54).withHeight (150);
-    const int faderStep = juce::jmax (54, (left.getWidth() - 32) / 4);
+    const int step = juce::jmax (46, (left.getWidth() - 24) / 8);
+    const int faderHeight = juce::jlimit (56, 150, left.getHeight() - 120);
 
     for (int i = 0; i < faders.size(); ++i)
     {
-        const int x = left.getX() + 20 + i * faderStep;
-        faders[i]->setBounds (x, faderArea.getY(), 36, 118);
-        faderLabels[i]->setBounds (x - 10, faderArea.getY() + 120, 56, 16);
+        const int centre = left.getX() + 12 + i * step + step / 2;
+        faders[i]->setBounds (centre - 18, left.getY() + 56, 36, faderHeight);
+        faderLabels[i]->setBounds (centre - 26, left.getY() + 58 + faderHeight, 52, 14);
     }
-
-    auto knobArea = faderArea.translated (0, 160);
-    const int knobStep = juce::jmax (60, (left.getWidth() - 32) / 4);
 
     for (int i = 0; i < knobs.size(); ++i)
     {
-        const int x = left.getX() + 20 + i * knobStep;
-        knobs[i]->setBounds (x, knobArea.getY(), 64, 64);
-        knobLabels[i]->setBounds (x - 8, knobArea.getY() + 66, 80, 16);
+        const int centre = left.getX() + 12 + (i + 4) * step + step / 2;
+        const int knobSize = juce::jlimit (40, 56, step - 6);
+        knobs[i]->setBounds (centre - knobSize / 2, left.getY() + 66, knobSize, knobSize);
+        knobLabels[i]->setBounds (centre - 30, left.getY() + 70 + knobSize, 60, 14);
     }
 
-    const int padSize = juce::jmin (100, (right.getWidth() - 56) / 2);
-    const int padGap = 8;
+    const int padWidth = juce::jlimit (40, 92, (right.getWidth() - 40) / 4);
+    const int padHeight = juce::jlimit (30, 56, padWidth * 3 / 5);
 
     for (int i = 0; i < pads.size(); ++i)
-    {
-        const int px = right.getX() + 16 + (i % 2) * (padSize + padGap);
-        const int py = right.getY() + 34 + (i / 2) * (padSize * 3 / 5 + padGap);
-        pads[i]->setBounds (px, py, padSize, juce::jmax (44, padSize * 3 / 5));
-    }
+        pads[i]->setBounds (right.getX() + 16 + i * (padWidth + 8), right.getY() + 34,
+                            padWidth, padHeight);
 
-    const int performY = right.getY() + 34 + 2 * (juce::jmax (44, padSize * 3 / 5) + padGap) + 24;
+    const int performY = right.getY() + 34 + padHeight + 22;
     pitchLabel.setBounds (right.getX() + 16, performY, 120, 14);
-    pitch.setBounds (right.getX() + 16, performY + 16, right.getWidth() - 32, 22);
-
-    modLabel.setBounds (right.getX() + 16, performY + 48, 120, 14);
-    mod.setBounds (right.getX() + 16, performY + 64, right.getWidth() - 32, 22);
+    pitch.setBounds (right.getX() + 16, performY + 16, right.getWidth() - 32, 20);
+    modLabel.setBounds (right.getX() + 16, performY + 44, 120, 14);
+    mod.setBounds (right.getX() + 16, performY + 60, right.getWidth() - 32, 20);
 
     if (keyboard != nullptr)
         keyboard->setBounds (12, keyboardTop, getWidth() - 24, 112);
@@ -1110,6 +1218,14 @@ void SettingsView::refresh()
                         juce::dontSendNotification);
 }
 
+namespace
+{
+int settingsAudioHeight (int viewHeight)
+{
+    return juce::jlimit (110, 190, viewHeight - 230);
+}
+} // namespace
+
 void SettingsView::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::bg);
@@ -1117,36 +1233,48 @@ void SettingsView::paint (juce::Graphics& g)
     const int width = juce::jmin (620, getWidth() - 32);
 
     g.setColour (SCol::panel);
-    g.fillRoundedRectangle (16.0f, 10.0f, (float) width, (float) getHeight() - 20.0f, 8.0f);
+    g.fillRoundedRectangle (16.0f, 10.0f, (float) width,
+                            (float) juce::jmax (0, getHeight() - 20), 8.0f);
     g.setColour (SCol::line);
-    g.drawRoundedRectangle (16.5f, 10.5f, (float) width - 1.0f, (float) getHeight() - 21.0f,
-                            8.0f, 1.0f);
+    g.drawRoundedRectangle (16.5f, 10.5f, (float) juce::jmax (0, width - 1),
+                            (float) juce::jmax (0, getHeight() - 21), 8.0f, 1.0f);
 
+    const int separatorY = 44 + settingsAudioHeight (getHeight()) + 6;
     g.setColour (SCol::line);
-    g.fillRect (32, 258, width - 32, 1);
-    g.fillRect (32, 342, width - 32, 1);
+    g.fillRect (32, separatorY, juce::jmax (0, width - 32), 1);
 }
 
 void SettingsView::resized()
 {
     const int width = juce::jmin (620, getWidth() - 32);
+    int y = 24;
 
-    audioTitle.setBounds (32, 24, width - 32, 16);
-    audio.setBounds (32, 44, width - 64, 200);
+    audioTitle.setBounds (32, y, width - 32, 16);
+    y += 20;
 
-    pluginTitle.setBounds (32, 272, width - 32, 16);
-    pluginInfo.setBounds (32, 292, width - 64, 18);
+    const int audioHeight = settingsAudioHeight (getHeight());
+    audio.setBounds (32, y, width - 64, audioHeight);
+    y += audioHeight + 14;
 
-    scan.setBounds (32, 314, 96, 24);
-    save.setBounds (136, 314, 96, 24);
-    load.setBounds (240, 314, 96, 24);
-    fresh.setBounds (344, 314, 96, 24);
+    pluginTitle.setBounds (32, y, width - 32, 16);
+    y += 20;
+    pluginInfo.setBounds (32, y, width - 64, 18);
+    y += 24;
 
-    sessionTitle.setBounds (32, 356, width - 32, 16);
-    openLog.setBounds (32, 378, 120, 24);
+    scan.setBounds (32, y, 96, 24);
+    save.setBounds (136, y, 96, 24);
+    load.setBounds (240, y, 96, 24);
+    fresh.setBounds (344, y, 96, 24);
+    y += 32;
 
-    about.setBounds (32, 420, width - 64, 18);
-    logPath.setBounds (32, 442, width - 64, 16);
+    sessionTitle.setBounds (32, y, width - 32, 16);
+    y += 20;
+    openLog.setBounds (32, y, 120, 24);
+    y += 32;
+
+    about.setBounds (32, y, width - 64, 18);
+    y += 20;
+    logPath.setBounds (32, y, width - 64, 16);
 }
 
 void SettingsView::timerCallback()
@@ -1185,6 +1313,7 @@ MainComponent::MainComponent (Engine& e)
     setTab (0);
     setWantsKeyboardFocus (true);
     startTimerHz (4);
+    timerCallback();
 }
 
 MainComponent::~MainComponent()
@@ -1294,8 +1423,17 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
 void MainComponent::timerCallback()
 {
-    header.setStatus (engine.getAudioStatus() + "    " + juce::String (engine.getKnownPluginCount())
-                      + " devices");
+    const auto status = engine.getAudioStatus() + "    "
+                            + juce::String (engine.getKnownPluginCount()) + " devices";
+
+    static bool loggedOnce = false;
+    if (! loggedOnce)
+    {
+        loggedOnce = true;
+        juce::Logger::writeToLog ("[surface] header status: " + status);
+    }
+
+    header.setStatus (status);
 }
 
 } // namespace surface

@@ -20,12 +20,25 @@ public:
         if (auto* display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay())
             area = display->userArea;
 
-        const int width = juce::jlimit (720, juce::jmax (720, area.getWidth() - 24), 1180);
-        const int height = juce::jlimit (480, juce::jmax (480, area.getHeight() - 24), 700);
+        const int width = juce::jlimit (640, juce::jmax (640, area.getWidth() - 24), 1180);
+        const int height = juce::jlimit (400, juce::jmax (400, area.getHeight() - 72), 680);
 
-        setResizeLimits (720, 480, 8000, 6000);
+        setResizeLimits (640, 400, 8000, 6000);
         centreWithSize (width, height);
         setVisible (true);
+
+        // native title bars are outside JUCE's content size, so clamp the whole frame
+        auto bounds = getBounds();
+
+        if (bounds.getWidth() > area.getWidth())
+            bounds.setWidth (area.getWidth());
+
+        if (bounds.getHeight() > area.getHeight())
+            bounds.setHeight (area.getHeight());
+
+        bounds.setPosition (area.getX() + (area.getWidth() - bounds.getWidth()) / 2,
+                            area.getY() + (area.getHeight() - bounds.getHeight()) / 2);
+        setBounds (bounds);
     }
 
     void closeButtonPressed() override

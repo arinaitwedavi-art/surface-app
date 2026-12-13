@@ -82,6 +82,7 @@ public:
     std::function<void()> onRequestSettings;
 
     void paint (juce::Graphics&) override;
+    void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -100,8 +101,11 @@ private:
     juce::Point<int> inputPort (int nodeId) const;
     juce::Point<int> outputPort (int nodeId) const;
     void paintNode (juce::Graphics&, Node&, bool selected);
+    void showAddMenu();
+    void showNodeMenu (int nodeId);
 
     Engine& engine;
+    juce::TextButton addDevice { "+ Device" };
     int draggingNode = -1;
     juce::Point<int> dragOffset;
     int cableFrom = -1;

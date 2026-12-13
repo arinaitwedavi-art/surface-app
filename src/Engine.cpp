@@ -68,7 +68,7 @@ void Node::updatePeak (const juce::AudioBuffer<float>& audio, int numSamples) no
 
     const auto decay = [] (std::atomic<float>& value, float incoming)
     {
-        value.store (juce::jmax (incoming, value.load (std::memory_order_relaxed) * 0.999f),
+        value.store (juce::jmax (incoming, value.load (std::memory_order_relaxed) * 0.97f),
                      std::memory_order_relaxed);
     };
 
@@ -189,12 +189,11 @@ void PluginNode::setParameterValue (int index, float value)
 //==============================================================================
 Engine::Engine()
 {
-    positions[0] = { 40, 150 };
-    positions[1] = { 780, 150 };
+    positions[0] = { 40, 140 };
+    positions[1] = { 548, 140 };
 
     entries.push_back ({ 0, std::make_unique<InputNode> (0) });
     entries.push_back ({ 1, std::make_unique<OutputNode> (1) });
-    connections.push_back ({ 0, 1 });
     rebuildOrder();
 
     juce::addDefaultFormatsToManager (formatManager);
@@ -213,7 +212,7 @@ void Engine::startAudio()
         return;
 
     juce::Logger::writeToLog ("[surface] opening audio device");
-    const auto error = devices.initialiseWithDefaultDevices (2, 2);
+    const auto error = devices.initialiseWithDefaultDevices (0, 2);
     if (error.isNotEmpty())
         juce::Logger::writeToLog ("[surface] audio init error: " + error);
 
@@ -501,6 +500,20 @@ int Engine::addPlugin (const juce::PluginDescription& description, juce::String&
     }
 
     juce::Logger::writeToLog ("[surface] added plugin node " + juce::String (id));
+
+    // the first instrument is wired up so the keyboard makes sound straight away
+    if (entries.size() == 3)
+    {
+        if (auto* added = dynamic_cast<PluginNode*> (findNode (id)))
+        {
+            if (added->isInstrument())
+            {
+                connectNodes (0, id);
+                connectNodes (id, 1);
+            }
+        }
+    }
+
     notifyGraphChanged();
     return id;
 }
@@ -797,8 +810,8 @@ void Engine::newSession()
 
         connections.clear();
         positions.clear();
-        positions[0] = { 40, 150 };
-        positions[1] = { 780, 150 };
+        positions[0] = { 40, 140 };
+        positions[1] = { 548, 140 };
         nextId = 2;
         rebuildOrder();
     }
