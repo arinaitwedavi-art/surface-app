@@ -157,6 +157,7 @@ public:
 
     std::function<void (int)> onOpenEditor;
     std::function<void (int)> onRemoveNode;
+    std::function<void (int)> onShowControls;
     std::function<void()> onRequestSettings;
     std::function<void()> onAddDevice;
 
@@ -332,6 +333,9 @@ private:
     bool resizingWidget = false;
     int pressedWidget = -1;
     float pressGlow = 0.0f;
+    int learnTarget = -1;
+    int learnNodeId = -1;
+    bool quickLearning = false;
     float inspectorSlide = 0.0f;
     bool animating = false;
     float dragStartValue = 0.0f;

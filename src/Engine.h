@@ -278,9 +278,10 @@ public:
     int getVelocityCurve() const noexcept { return velocityCurve.load(); }
 
     // MIDI learn: a hardware CC drives a plugin parameter
-    void beginCcLearn (int nodeId, int paramIndex);
+    bool beginCcLearn (int nodeId, int paramIndex);
     void cancelCcLearn();
     bool isCcLearning() const noexcept { return ccLearning.load(); }
+    int getParameterLearnNode() const noexcept { return parameterLearnNode.load(); }
     int getLearnedCc() const noexcept { return learnedCc.load(); }
     int getLearnedChannel() const noexcept { return learnedChannel.load(); }
     int findCcForParameter (int nodeId, int paramIndex, int& channel) const;
@@ -403,6 +404,7 @@ private:
 
     std::unique_ptr<juce::MidiOutput> midiOut;
     juce::String midiOutIdentifier;
+    juce::String audioError;
 
     // per-device MIDI, filled on the MIDI thread and drained by the audio thread
     juce::CriticalSection midiInLock;

@@ -247,8 +247,16 @@ void Engine::startAudio()
 
     juce::Logger::writeToLog ("[surface] opening audio device");
     const auto error = devices.initialiseWithDefaultDevices (0, 2);
+
     if (error.isNotEmpty())
+    {
+        audioError = error;
         juce::Logger::writeToLog ("[surface] audio init error: " + error);
+    }
+    else
+    {
+        audioError.clear();
+    }
 
     const auto midiDevices = juce::MidiInput::getAvailableDevices();
 
@@ -444,9 +452,8 @@ void Engine::pumpMidiEvents()
                     setCcMapping (event.data1, event.channel, nodeId, paramIndex);
                     learnedCc.store (event.data1);
                     learnedChannel.store (event.channel);
+                    ccLearning.store (false);
                 }
-
-                ccLearning.store (false);
             }
             else
             {
@@ -487,13 +494,19 @@ void Engine::pumpMidiEvents()
     }
 }
 
-void Engine::beginCcLearn (int nodeId, int paramIndex)
+bool Engine::beginCcLearn (int nodeId, int paramIndex)
 {
+    // without a parameter there is nothing to map, so arming would just eat the
+    // next CC and confuse the user
+    if (nodeId < 0 || paramIndex < 0)
+        return false;
+
     ccLearnNode.store (nodeId);
     ccLearnParam.store (paramIndex);
     learnedCc.store (-1);
     learnedChannel.store (0);
     ccLearning.store (true);
+    return true;
 }
 
 void Engine::cancelCcLearn()
@@ -716,7 +729,6 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
 
     uiMidiBuffer.clear();
     uiMidi.removeNextBlockOfMessages (uiMidiBuffer, numSamples);
-    incomingMidi.addEvents (uiMidiBuffer, 0, -1, 0);
 
     for (const auto metadata : uiMidiBuffer)
         pushMidiEvent (metadata.getMessage());
@@ -798,6 +810,13 @@ void Engine::processGraph (int numSamples)
 {
     const bool soloActive = anyNodeSoloed();
 
+    // with dedicated MIDI-in nodes, the global input stops duplicating their events
+    bool hasMidiInputNodes = false;
+
+    for (const auto& entry : entries)
+        if (entry.node->isMidiInput())
+            hasMidiInputNodes = true;
+
     // drain per-device MIDI once per block
     std::map<juce::String, juce::MidiBuffer> deviceMidi;
 
@@ -843,9 +862,12 @@ void Engine::processGraph (int numSamples)
             for (int ch = 0; ch < channels; ++ch)
                 node->buffer.copyFrom (ch, 0, inputBuffer, ch, 0, numSamples);
 
-            node->midiBuffer.addEvents (incomingMidi, 0, -1, 0);
-            keyboard.processNextMidiBuffer (node->midiBuffer, 0, numSamples, true);
-        }
+            node->midiBuffer.addEvents (uiMidiBuffer, 0, -1, 0);
+
+            if (! hasMidiInputNodes)
+                node->midiBuffer.addEvents (incomingMidi, 0, -1, 0);
+
+            keyboard.processNextMidiBuffer (node->midiBuffer, 0, numSamples, true);        }
         else
         {
             for (const auto& connection : connections)
@@ -1016,6 +1038,17 @@ int Engine::addMidiInputNode (const juce::String& deviceId, const juce::String& 
     }
 
     juce::Logger::writeToLog ("[surface] added MIDI in node " + juce::String (id) + " for " + deviceName);
+
+    // wire it to the first instrument so it is useful straight away
+    for (const auto& entry : entries)
+    {
+        if (dynamic_cast<PluginNode*> (entry.node.get()) != nullptr)
+        {
+            connectNodes (id, entry.id);
+            break;
+        }
+    }
+
     notifyGraphChanged();
     return id;
 }
@@ -1171,10 +1204,7 @@ void Engine::setNodeMuted (int nodeId, bool shouldMute)
     // no graph notification: mixes poll this state, and rebuilding strips
     // from inside a strip's own click handler would delete it mid-callback
     if (auto* node = findNode (nodeId))
-    {
         node->muted.store (shouldMute, std::memory_order_relaxed);
-        dirty.store (true, std::memory_order_relaxed);
-    }
 }
 
 bool Engine::isNodeMuted (int nodeId) const
@@ -1188,10 +1218,7 @@ bool Engine::isNodeMuted (int nodeId) const
 void Engine::setNodeSoloed (int nodeId, bool shouldSolo)
 {
     if (auto* node = findNode (nodeId))
-    {
         node->soloed.store (shouldSolo, std::memory_order_relaxed);
-        dirty.store (true, std::memory_order_relaxed);
-    }
 }
 
 bool Engine::isNodeSoloed (int nodeId) const
@@ -1219,11 +1246,10 @@ void Engine::clearSolo()
 
 void Engine::setNodeGain (int nodeId, float newGain)
 {
+    // fader moves are cheap to lose, and marking the session dirty on every
+    // pixel of a drag would trigger an autosave (and an audio dropout) constantly
     if (auto* node = findNode (nodeId))
-    {
         node->gain.store (newGain, std::memory_order_relaxed);
-        dirty.store (true, std::memory_order_relaxed);
-    }
 }
 
 float Engine::getNodeGain (int nodeId) const
@@ -1976,7 +2002,7 @@ juce::String Engine::getAudioStatus() const
                + juce::String (device->getCurrentSampleRate() / 1000.0, 1) + " kHz   "
                + juce::String (device->getCurrentBufferSizeSamples()) + " smp";
 
-    return "No audio device";
+    return audioError.isNotEmpty() ? "Audio error: " + audioError : juce::String ("No audio device");
 }
 
 } // namespace surface
