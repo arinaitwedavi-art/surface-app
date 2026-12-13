@@ -47,7 +47,7 @@ void applyAccent (int index)
     SCol::accent = juce::Colour (preset.accent);
     SCol::accentDim = juce::Colour (preset.dim);
 
-    if (auto* look = dynamic_cast<SurfaceLookAndFeel*> (juce::LookAndFeel::getDefaultLookAndFeel()))
+    if (auto* look = dynamic_cast<SurfaceLookAndFeel*> (&juce::LookAndFeel::getDefaultLookAndFeel()))
     {
         look->refreshColours();
         look->sendLookAndFeelChange();
@@ -2842,15 +2842,18 @@ void SettingsView::showSection (int index)
     audio.setVisible (section == audioSection);
     audioHint.setVisible (section == audioSection);
 
-    for (auto* component : { (juce::Component*) &midiHint, &midiMonitor, &midiMapInfo,
-                             &midiChannel, &midiTranspose, &midiVelocity,
-                             &midiRefresh, &panicButton, &clearMidiMappings })
+    for (auto* component : { (juce::Component*) &midiHint, (juce::Component*) &midiMonitor,
+                             (juce::Component*) &midiMapInfo, (juce::Component*) &midiChannel,
+                             (juce::Component*) &midiTranspose, (juce::Component*) &midiVelocity,
+                             (juce::Component*) &midiRefresh, (juce::Component*) &panicButton,
+                             (juce::Component*) &clearMidiMappings })
         component->setVisible (section == midiSection);
 
     for (auto* button : midiInputButtons)
         button->setVisible (section == midiSection);
 
-    for (auto* component : { (juce::Component*) &pluginInfo, &scan, &clearPlugins, &scanAtLaunch })
+    for (auto* component : { (juce::Component*) &pluginInfo, (juce::Component*) &scan,
+                             (juce::Component*) &clearPlugins, (juce::Component*) &scanAtLaunch })
         component->setVisible (section == pluginsSection);
 
     for (int i = 0; i < numAccentPresets; ++i)
@@ -2862,7 +2865,8 @@ void SettingsView::showSection (int index)
 
     sessionInfo.setVisible (section == sessionSection);
 
-    for (auto* component : { (juce::Component*) &save, &saveAs, &load, &fresh })
+    for (auto* component : { (juce::Component*) &save, (juce::Component*) &saveAs,
+                             (juce::Component*) &load, (juce::Component*) &fresh })
         component->setVisible (section == sessionSection);
 
     versionInfo.setVisible (section == aboutSection);
