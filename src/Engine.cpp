@@ -11,9 +11,11 @@ namespace
 class PluginScanThread : public juce::ThreadWithProgressWindow
 {
 public:
-    PluginScanThread (Engine& engineToScan, std::function<void()> finishedCallback)
+    PluginScanThread (Engine& engineToScan, juce::Array<juce::File> extraPaths,
+                      std::function<void()> finishedCallback)
         : juce::ThreadWithProgressWindow ("Scanning plugins", true, true),
           engine (engineToScan),
+          extraPluginPaths (std::move (extraPaths)),
           finished (std::move (finishedCallback))
     {
     }
@@ -32,8 +34,12 @@ public:
             if (format == nullptr || ! format->canScanForPlugins())
                 continue;
 
-            juce::PluginDirectoryScanner scanner (known, *format,
-                                                 format->getDefaultLocationsToSearch(),
+            auto searchPaths = format->getDefaultLocationsToSearch();
+
+            for (const auto& folder : extraPluginPaths)
+                searchPaths.addIfNotAlreadyThere (folder);
+
+            juce::PluginDirectoryScanner scanner (known, *format, searchPaths,
                                                  true, engine.getDeadMansPedalFile());
             juce::String name;
             while (! threadShouldExit() && scanner.scanNextFile (true, name))
@@ -61,6 +67,7 @@ public:
 
 private:
     Engine& engine;
+    juce::Array<juce::File> extraPluginPaths;
     std::function<void()> finished;
 };
 } // namespace
@@ -218,6 +225,7 @@ Engine::Engine()
     cleanExitMarker.deleteFile();
 
     loadKnownPlugins();
+    loadPluginSearchPaths();
     loadMidiMap();
 }
 
@@ -1548,7 +1556,8 @@ void Engine::newSession()
 //==============================================================================
 void Engine::scanPlugins (std::function<void()> onFinished)
 {
-    auto thread = new PluginScanThread (*this, [this, finished = std::move (onFinished)]() mutable
+    auto thread = new PluginScanThread (*this, extraPluginPaths,
+                                        [this, finished = std::move (onFinished)]() mutable
     {
         saveKnownPlugins();
         if (finished)
@@ -1579,6 +1588,56 @@ void Engine::saveKnownPlugins()
 {
     if (auto xml = known.createXml())
         xml->writeTo (getAppDir().getChildFile ("plugins.xml"));
+}
+
+void Engine::loadPluginSearchPaths()
+{
+    extraPluginPaths.clear();
+
+    const auto file = getAppDir().getChildFile ("plugin-paths.txt");
+
+    if (! file.existsAsFile())
+        return;
+
+    juce::StringArray lines;
+    lines.addLines (file.loadFileAsString());
+    lines.removeEmptyStrings();
+
+    for (const auto& line : lines)
+    {
+        const juce::File folder (line.trim());
+        if (folder.isDirectory())
+            extraPluginPaths.addIfNotAlreadyThere (folder);
+    }
+}
+
+void Engine::savePluginSearchPaths()
+{
+    juce::StringArray lines;
+
+    for (const auto& folder : extraPluginPaths)
+        lines.add (folder.getFullPathName());
+
+    getAppDir().getChildFile ("plugin-paths.txt").replaceWithText (lines.joinIntoString ("\n"));
+}
+
+void Engine::addPluginSearchPath (const juce::File& folder)
+{
+    if (! folder.isDirectory())
+        return;
+
+    extraPluginPaths.addIfNotAlreadyThere (folder);
+    savePluginSearchPaths();
+    juce::Logger::writeToLog ("[surface] plugin path added: " + folder.getFullPathName());
+}
+
+void Engine::removePluginSearchPath (int index)
+{
+    if (! juce::isPositiveAndBelow (index, extraPluginPaths.size()))
+        return;
+
+    extraPluginPaths.remove (index);
+    savePluginSearchPaths();
 }
 
 void Engine::loadKnownPlugins()

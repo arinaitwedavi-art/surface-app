@@ -2846,7 +2846,8 @@ bool DeviceBrowser::keyPressed (const juce::KeyPress& key)
 PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor)
     : DocumentWindow (name, SCol::panel, DocumentWindow::closeButton
                                                | DocumentWindow::minimiseButton
-                                               | DocumentWindow::maximiseButton)
+                                               | DocumentWindow::maximiseButton),
+      placementKey (name.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_()"))
 {
     setUsingNativeTitleBar (true);
     setContentOwned (editor, true);
@@ -2854,11 +2855,88 @@ PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor
     // always resizable, so the user can drag the window smaller if a plugin is huge
     setResizable (true, false);
 
-    fitToWorkArea();
+    const auto remembered = loadPlacement();
+
+    if (remembered.getWidth() > 100 && remembered.getHeight() > 80)
+    {
+        setBounds (remembered);
+        fitToWorkArea (false);
+    }
+    else
+    {
+        fitToWorkArea (true);
+    }
+
+    placementReady = true;
     setVisible (true);
 }
 
-void PluginWindow::fitToWorkArea()
+PluginWindow::~PluginWindow()
+{
+    savePlacement();
+}
+
+juce::File PluginWindow::placementFile()
+{
+    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+               .getChildFile ("Surface")
+               .getChildFile ("plugin-windows.txt");
+}
+
+juce::Rectangle<int> PluginWindow::loadPlacement() const
+{
+    juce::StringArray lines;
+    lines.addLines (placementFile().loadFileAsString());
+
+    for (const auto& line : lines)
+    {
+        if (! line.startsWith (placementKey + "|"))
+            continue;
+
+        auto parts = juce::StringArray::fromTokens (line.fromFirstOccurrenceOf ("|", false, false), "|", "");
+        parts.removeEmptyStrings();
+
+        if (parts.size() >= 4)
+            return { parts[0].getIntValue(), parts[1].getIntValue(),
+                     parts[2].getIntValue(), parts[3].getIntValue() };
+    }
+
+    return {};
+}
+
+void PluginWindow::savePlacement() const
+{
+    if (placementKey.isEmpty())
+        return;
+
+    const auto file = placementFile();
+    file.getParentDirectory().createDirectory();
+
+    juce::StringArray lines;
+    lines.addLines (file.loadFileAsString());
+
+    const auto entry = placementKey + "|" + juce::String (getX()) + "|" + juce::String (getY())
+                           + "|" + juce::String (getWidth()) + "|" + juce::String (getHeight());
+
+    bool replaced = false;
+
+    for (auto& line : lines)
+    {
+        if (line.startsWith (placementKey + "|"))
+        {
+            line = entry;
+            replaced = true;
+            break;
+        }
+    }
+
+    if (! replaced)
+        lines.add (entry);
+
+    file.replaceWithText (lines.joinIntoString ("\n"));
+}
+
+void PluginWindow::fitToWorkArea (bool centreIfUnplaced)
 {
     auto& displays = juce::Desktop::getInstance().getDisplays();
     auto* display = displays.getDisplayForPoint (juce::Desktop::getInstance().getMousePosition());
@@ -2894,9 +2972,20 @@ void PluginWindow::fitToWorkArea()
     const int windowWidth = juce::jmin (width, maxWidth);
     const int windowHeight = juce::jmin (height, maxHeight);
 
-    // title bar sits near the top edge, so minimise / maximise / close are always reachable
-    setBoundsConstrained ({ area.getCentreX() - windowWidth / 2, area.getY() + 20,
-                            windowWidth, windowHeight });
+    const int defaultX = area.getCentreX() - windowWidth / 2;
+    const int defaultY = area.getY() + 20;
+
+    juce::Rectangle<int> target (centreIfUnplaced ? defaultX : getX(),
+                                 centreIfUnplaced ? defaultY : getY(),
+                                 windowWidth, windowHeight);
+
+    // always keep the title bar inside the work area
+    target.setX (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - windowWidth),
+                               target.getX()));
+    target.setY (juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - windowHeight),
+                               target.getY()));
+
+    setBoundsConstrained (target);
 }
 
 //==============================================================================
@@ -3022,8 +3111,7 @@ SettingsView::SettingsView (Engine& e)
     };
 
     addChildComponent (scanAtLaunch);
-    addChildComponent (canvasTips);
-    addChildComponent (rememberWindow);
+    addChildComponent (canvasTips);    addChildComponent (rememberWindow);
     addChildComponent (zoomBox);
     addChildComponent (lightModeToggle);
     addChildComponent (densityBox);
@@ -3086,6 +3174,38 @@ SettingsView::SettingsView (Engine& e)
         AppConfig::get().scanAtStartup = scanAtLaunch.getToggleState();
         AppConfig::get().save();
     };
+
+    addChildComponent (pluginPathBox);
+    addChildComponent (addPluginPath);
+    addChildComponent (removePluginPath);
+
+    addPluginPath.onClick = [this]
+    {
+        pathChooser = std::make_unique<juce::FileChooser> ("Add a folder VST3 devices live in");
+
+        pathChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                      | juce::FileBrowserComponent::canSelectDirectories,
+                                  [this] (const juce::FileChooser& chooser)
+        {
+            const auto folder = chooser.getResult();
+
+            if (folder.isDirectory())
+            {
+                engine.addPluginSearchPath (folder);
+                rebuildPluginPaths();
+                refresh();
+            }
+        });
+    };
+
+    removePluginPath.onClick = [this]
+    {
+        engine.removePluginSearchPath (pluginPathBox.getSelectedId() - 1);
+        rebuildPluginPaths();
+        refresh();
+    };
+
+    rebuildPluginPaths();
 
     canvasTips.setClickingTogglesState (true);
     canvasTips.setToggleState (AppConfig::get().showCanvasTips, juce::dontSendNotification);
@@ -3200,6 +3320,21 @@ void SettingsView::rebuildMidiInputs()
     repaint();
 }
 
+void SettingsView::rebuildPluginPaths()
+{
+    pluginPathBox.clear (juce::dontSendNotification);
+
+    const auto& paths = engine.getExtraPluginPaths();
+
+    for (int i = 0; i < paths.size(); ++i)
+        pluginPathBox.addItem (paths[i].getFullPathName(), i + 1);
+
+    if (paths.isEmpty())
+        pluginPathBox.addItem ("Standard VST3 folders only", 1);
+    else
+        pluginPathBox.setSelectedId (1, juce::dontSendNotification);
+}
+
 void SettingsView::showSection (int index)
 {
     section = juce::jlimit (0, 5, index);
@@ -3222,7 +3357,9 @@ void SettingsView::showSection (int index)
         button->setVisible (section == midiSection);
 
     for (auto* component : { (juce::Component*) &pluginInfo, (juce::Component*) &scan,
-                             (juce::Component*) &clearPlugins, (juce::Component*) &scanAtLaunch })
+                             (juce::Component*) &clearPlugins, (juce::Component*) &scanAtLaunch,
+                             (juce::Component*) &pluginPathBox, (juce::Component*) &addPluginPath,
+                             (juce::Component*) &removePluginPath })
         component->setVisible (section == pluginsSection);
 
     for (int i = 0; i < numAccentPresets; ++i)
@@ -3434,6 +3571,12 @@ void SettingsView::paint (juce::Graphics& g)
         g.drawText ("RECENT MIDI", rightX, area.getY() + 288, 180, 14,
                     juce::Justification::centredLeft);
     }
+    else if (section == pluginsSection)
+    {
+        g.setFont (uiFont (10.0f, true));
+        g.drawText ("EXTRA FOLDERS", area.getX(), area.getY() + 188, 220, 14,
+                    juce::Justification::centredLeft);
+    }
     else if (section == sessionSection)
     {
         g.setFont (uiFont (10.0f, true));
@@ -3499,6 +3642,9 @@ void SettingsView::resized()
     scan.setBounds (area.getX(), area.getY() + 102, 118, 28);
     clearPlugins.setBounds (area.getX() + 128, area.getY() + 102, 96, 28);
     scanAtLaunch.setBounds (area.getX(), area.getY() + 146, 320, 24);
+    pluginPathBox.setBounds (area.getX(), area.getY() + 204, 260, 26);
+    addPluginPath.setBounds (area.getX() + 270, area.getY() + 204, 110, 26);
+    removePluginPath.setBounds (area.getX() + 388, area.getY() + 204, 84, 26);
 
     const int swatchWidth = juce::jlimit (58, 84, (area.getWidth() - 32) / numAccentPresets);
 

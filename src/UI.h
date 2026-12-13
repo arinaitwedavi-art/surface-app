@@ -367,10 +367,18 @@ class PluginWindow : public juce::DocumentWindow
 {
 public:
     PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor);
+    ~PluginWindow() override;
+
     void closeButtonPressed() override { setVisible (false); }
 
 private:
-    void fitToWorkArea();
+    void fitToWorkArea (bool centreIfUnplaced);
+    void savePlacement() const;
+    juce::Rectangle<int> loadPlacement() const;
+    static juce::File placementFile();
+
+    juce::String placementKey;
+    bool placementReady = false;
 };
 
 class DeviceBrowser : public juce::Component,
@@ -430,6 +438,7 @@ private:
     void showSection (int index);
     void applyAppearance();
     void rebuildMidiInputs();
+    void rebuildPluginPaths();
     juce::Rectangle<int> contentArea() const;
 
     Engine& engine;
@@ -459,6 +468,10 @@ private:
     juce::TextButton scan { "Scan plugins" };
     juce::TextButton clearPlugins { "Clear list" };
     juce::ToggleButton scanAtLaunch { "Scan for plugins at launch" };
+    juce::ComboBox pluginPathBox;
+    juce::TextButton addPluginPath { "Add folder..." };
+    juce::TextButton removePluginPath { "Remove" };
+    std::unique_ptr<juce::FileChooser> pathChooser;
 
     juce::TextButton accentButtons[numAccentPresets];
     juce::ComboBox zoomBox;

@@ -213,6 +213,13 @@ public:
 
     void scanPlugins (std::function<void()> onFinished);
     void sendMidiMessage (const juce::MidiMessage&);
+
+    // extra folders the user has added to the plugin scan
+    const juce::Array<juce::File>& getExtraPluginPaths() const noexcept { return extraPluginPaths; }
+    void addPluginSearchPath (const juce::File&);
+    void removePluginSearchPath (int index);
+    void savePluginSearchPaths();
+    void loadPluginSearchPaths();
     void panic();
 
     // MIDI hardware output, used by MIDI Out nodes and CC feedback
@@ -361,6 +368,8 @@ private:
 
     std::unique_ptr<juce::MidiOutput> midiOut;
     juce::String midiOutIdentifier;
+
+    juce::Array<juce::File> extraPluginPaths;
 
     std::atomic<bool> metronomeOn { false };
     std::atomic<double> bpm { 120.0 };
