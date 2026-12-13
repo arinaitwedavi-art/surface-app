@@ -3812,8 +3812,9 @@ PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor
 
 void PluginWindow::clampInsideWorkArea()
 {
-    auto* display = juce::Desktop::getInstance().getDisplays()
-                        .getDisplayForPoint ({ getScreenX() + getWidth() / 2, getScreenY() + getHeight() / 2 });
+    const juce::Point<int> centre (getScreenX() + getWidth() / 2, getScreenY() + getHeight() / 2);
+
+    auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForPoint (centre);
 
     if (display == nullptr)
         display = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();

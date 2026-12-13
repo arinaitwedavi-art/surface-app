@@ -2115,7 +2115,7 @@ std::vector<float> makeSimpleClick()
     constexpr int frames = (int) (48000.0 * 0.14);
     std::vector<float> click ((size_t) frames * 2, 0.0f);
 
-    auto addHit = [&click] (int startSample, float frequency, float level)
+    auto addHit = [&click, frames] (int startSample, float frequency, float level)
     {
         const int length = (int) (48000.0 * 0.05);
 
@@ -2198,14 +2198,14 @@ void Engine::loadMetronomeStyles()
     MetronomeStyleData worship;
     worship.name = "Worship 50";
     worship.builtIn = true;
-    worship.click.resize ((size_t) kClickFrames * 2);
-    worship.bed.resize ((size_t) kBedFrames * 2);
+    worship.click.resize ((size_t) wl::kClickFrames * 2);
+    worship.bed.resize ((size_t) wl::kBedFrames * 2);
 
     for (size_t i = 0; i < worship.click.size(); ++i)
-        worship.click[i] = (float) kClickData[i] / 32768.0f;
+        worship.click[i] = (float) wl::kClickData[i] / 32768.0f;
 
     for (size_t i = 0; i < worship.bed.size(); ++i)
-        worship.bed[i] = (float) kBedData[i] / 32768.0f;
+        worship.bed[i] = (float) wl::kBedData[i] / 32768.0f;
 
     metronomeStyles.push_back (std::move (worship));
 
