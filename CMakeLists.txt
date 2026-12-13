@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(IvoryHost VERSION 0.1.0 LANGUAGES C CXX)
+project(Surface VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,23 +24,23 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-juce_add_gui_app(IvoryHost
-    PRODUCT_NAME "Ivory Host"
-    COMPANY_NAME "Ivory Host"
+juce_add_gui_app(Surface
+    PRODUCT_NAME "Surface"
+    COMPANY_NAME "Surface"
     VERSION "0.1.0"
-    BUNDLE_ID "app.ivoryhost.host"
+    BUNDLE_ID "app.surface.host"
     ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host.ico"
 )
 
-target_sources(IvoryHost PRIVATE
+target_sources(Surface PRIVATE
     src/Main.cpp
     src/Engine.cpp
     src/UI.cpp
 )
 
-target_include_directories(IvoryHost PRIVATE src)
+target_include_directories(Surface PRIVATE src)
 
-target_compile_definitions(IvoryHost PRIVATE
+target_compile_definitions(Surface PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_ASIO=1
@@ -49,11 +49,11 @@ target_compile_definitions(IvoryHost PRIVATE
     JUCE_PLUGINHOST_LADSPA=0
     JUCE_PLUGINHOST_LV2=0
     JUCE_DISPLAY_SPLASH_SCREEN=0
-    JUCE_APPLICATION_NAME_STRING="Ivory Host"
+    JUCE_APPLICATION_NAME_STRING="Surface"
     JUCE_APPLICATION_VERSION_STRING="0.1.0"
 )
 
-target_link_libraries(IvoryHost PRIVATE
+target_link_libraries(Surface PRIVATE
     juce::juce_audio_utils
     juce::juce_audio_devices
     juce::juce_audio_processors

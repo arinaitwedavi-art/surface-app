@@ -13,12 +13,12 @@ namespace surface
 
 namespace SCol
 {
-inline juce::Colour bg { 0xff0e1113 };
-inline juce::Colour panel { 0xff151a1d };
-inline juce::Colour panelAlt { 0xff1a2024 };
-inline juce::Colour line { 0xff252d31 };
-inline juce::Colour text { 0xffd7dee1 };
-inline juce::Colour dim { 0xff7c8a90 };
+inline juce::Colour bg { 0xff080b0d };
+inline juce::Colour panel { 0xff101518 };
+inline juce::Colour panelAlt { 0xff161c20 };
+inline juce::Colour line { 0xff1e262b };
+inline juce::Colour text { 0xffe3e9ec };
+inline juce::Colour dim { 0xff7d8a91 };
 inline juce::Colour accent { 0xff2dd4bf };
 inline juce::Colour accentDim { 0xff1d6e66 };
 inline juce::Colour warn { 0xffef6b6b };
@@ -58,6 +58,8 @@ struct AppConfig
     bool lightMode = false;
     int density = 1;   // 0 compact, 1 normal, 2 roomy
     bool pluginWindowsOnTop = false;
+    bool fitPluginWindows = true;
+    int sensitivity = 1;   // 0 fine, 1 normal, 2 coarse
 };
 
 class WindowHost
@@ -117,7 +119,8 @@ private:
     Kind kind;
 };
 
-class HeaderBar : public juce::Component
+class HeaderBar : public juce::Component,
+                  private juce::Timer
 {
 public:
     HeaderBar();
@@ -134,6 +137,8 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
+    void timerCallback() override;
+
     juce::TextButton tabs[4];
     WindowButton minimiseButton { WindowButton::Kind::minimise };
     WindowButton maximiseButton { WindowButton::Kind::maximise };
@@ -141,6 +146,8 @@ private:
     juce::String statusText;
     juce::ComponentDragger dragger;
     int activeTab = 0;
+    float indicatorX = 0.0f;
+    float indicatorTarget = 0.0f;
 };
 
 class GraphView : public juce::Component
@@ -371,7 +378,8 @@ private:
 class PluginWindow : public juce::DocumentWindow
 {
 public:
-    PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor);
+    PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor,
+                  bool fitToScreen);
     ~PluginWindow() override;
 
     void closeButtonPressed() override { setVisible (false); }
@@ -502,6 +510,8 @@ private:
     juce::TextButton clearPlugins { "Clear list" };
     juce::ToggleButton scanAtLaunch { "Scan for plugins at launch" };
     juce::ToggleButton pluginOnTop { "Keep plugin windows on top" };
+    juce::ToggleButton fitPluginWindows { "Scale plugin windows to fit the screen" };
+    juce::ComboBox sensitivityBox;
     juce::ComboBox pluginPathBox;
     juce::TextButton addPluginPath { "Add folder..." };
     juce::TextButton removePluginPath { "Remove" };

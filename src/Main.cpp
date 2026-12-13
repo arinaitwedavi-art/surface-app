@@ -18,7 +18,7 @@ class MainWindow : public juce::DocumentWindow,
 {
 public:
     explicit MainWindow (Engine& e)
-        : DocumentWindow ("Ivory Host", SCol::bg, DocumentWindow::allButtons),
+        : DocumentWindow ("Surface", SCol::bg, DocumentWindow::allButtons),
           engine (e)
     {
         setUsingNativeTitleBar (false);
@@ -26,6 +26,7 @@ public:
         setContentOwned (new MainComponent (engine), true);
         setResizable (true, false);
         setResizeLimits (560, 360, 8000, 6000);
+        setDropShadowEnabled (true);
 
         auto area = workingArea();
 
@@ -235,14 +236,14 @@ class SurfaceApplication : public juce::JUCEApplication
 public:
     SurfaceApplication() = default;
 
-    const juce::String getApplicationName() override { return "Ivory Host"; }
+    const juce::String getApplicationName() override { return "Surface"; }
     const juce::String getApplicationVersion() override { return "0.1.0"; }
     bool moreThanOneInstanceAllowed() override { return false; }
 
     void initialise (const juce::String&) override
     {
-        logger.reset (juce::FileLogger::createDefaultAppLogger ("Ivory Host", "ivory-host.log",
-                                                               "Ivory Host 0.1 started", 512 * 1024));
+        logger.reset (juce::FileLogger::createDefaultAppLogger ("Surface", "surface.log",
+                                                               "Surface 0.1 started", 512 * 1024));
 
         if (logger != nullptr)
             juce::Logger::setCurrentLogger (logger.get());

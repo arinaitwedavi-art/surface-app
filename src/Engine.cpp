@@ -1876,19 +1876,16 @@ void Engine::scanPlugins (std::function<void()> onFinished)
 juce::File Engine::getAppDir() const
 {
     auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                   .getChildFile ("Ivory Host");
+                   .getChildFile ("Surface");
 
     if (! dir.isDirectory())
     {
-        // one-time move of the old Surface settings and autosave
+        // one-time move back if this machine ran the renamed build
         const auto legacy = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-                                .getChildFile ("Surface");
+                                .getChildFile ("Ivory Host");
 
         if (legacy.isDirectory())
-        {
             legacy.copyDirectoryTo (dir);
-            juce::Logger::writeToLog ("[ivory] migrated settings from Surface");
-        }
 
         dir.createDirectory();
     }
@@ -1898,7 +1895,7 @@ juce::File Engine::getAppDir() const
 
 juce::File Engine::getLogFile() const
 {
-    return getAppDir().getChildFile ("ivory-host.log");
+    return getAppDir().getChildFile ("surface.log");
 }
 
 juce::File Engine::getDeadMansPedalFile() const

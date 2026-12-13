@@ -37,18 +37,18 @@ jobs:
         shell: pwsh
         run: cmake --build build --parallel
 
-      - name: Stage IvoryHost.exe
+      - name: Stage Surface.exe
         shell: pwsh
         run: |
-          $exe = Get-ChildItem build -Recurse -Filter IvoryHost.exe | Select-Object -First 1
-          if (-not $exe) { throw "no IvoryHost.exe produced" }
+          $exe = Get-ChildItem build -Recurse -Filter Surface.exe | Select-Object -First 1
+          if (-not $exe) { throw "no Surface.exe produced" }
           New-Item -ItemType Directory -Force out | Out-Null
-          Copy-Item $exe.FullName out/IvoryHost.exe
+          Copy-Item $exe.FullName out/Surface.exe
           "staged $($exe.FullName) ($($exe.Length) bytes)"
 
       - name: Upload
         uses: actions/upload-artifact@v4
         with:
-          name: IvoryHost-Windows
-          path: out/IvoryHost.exe
+          name: Surface-Windows
+          path: out/Surface.exe
           if-no-files-found: error

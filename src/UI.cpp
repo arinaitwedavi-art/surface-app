@@ -27,8 +27,8 @@ const AccentPreset accentPresets[numAccentPresets] =
 juce::PropertiesFile::Options settingsOptions()
 {
     juce::PropertiesFile::Options options;
-    options.applicationName = "Ivory Host";
-    options.folderName = "Ivory Host";
+    options.applicationName = "Surface";
+    options.folderName = "Surface";
     options.filenameSuffix = "settings";
     options.osxLibrarySubFolder = "Application Support";
     options.millisecondsBeforeSaving = 400;
@@ -55,12 +55,12 @@ void applyTheme (bool lightMode)
     }
     else
     {
-        SCol::bg = juce::Colour (0xff0e1113);
-        SCol::panel = juce::Colour (0xff151a1d);
-        SCol::panelAlt = juce::Colour (0xff1a2024);
-        SCol::line = juce::Colour (0xff252d31);
-        SCol::text = juce::Colour (0xffd7dee1);
-        SCol::dim = juce::Colour (0xff7c8a90);
+        SCol::bg = juce::Colour (0xff080b0d);
+        SCol::panel = juce::Colour (0xff101518);
+        SCol::panelAlt = juce::Colour (0xff161c20);
+        SCol::line = juce::Colour (0xff1e262b);
+        SCol::text = juce::Colour (0xffe3e9ec);
+        SCol::dim = juce::Colour (0xff7d8a91);
         SCol::warn = juce::Colour (0xffef6b6b);
     }
 }
@@ -178,6 +178,8 @@ void AppConfig::load()
     lightMode = file.getBoolValue ("lightMode", false);
     density = file.getIntValue ("density", 1);
     pluginWindowsOnTop = file.getBoolValue ("pluginOnTop", false);
+    fitPluginWindows = file.getBoolValue ("fitPluginWindows", true);
+    sensitivity = file.getIntValue ("sensitivity", 1);
 }
 
 void AppConfig::save()
@@ -194,6 +196,8 @@ void AppConfig::save()
     file.setValue ("lightMode", lightMode);
     file.setValue ("density", density);
     file.setValue ("pluginOnTop", pluginWindowsOnTop);
+    file.setValue ("fitPluginWindows", fitPluginWindows);
+    file.setValue ("sensitivity", sensitivity);
     file.saveIfNeeded();
 }
 
@@ -362,7 +366,7 @@ void SurfaceLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
     if (vertical)
     {
         // liquid tank: one solid block of colour rising to the value
-        const float trackWidth = juce::jlimit (22.0f, 48.0f, (float) width * 0.5f);
+        const float trackWidth = 20.0f;
         const auto track = juce::Rectangle<float> ((float) x + ((float) width - trackWidth) * 0.5f,
                                                    (float) y + 4.0f,
                                                    trackWidth, (float) height - 8.0f);
@@ -534,6 +538,22 @@ void HeaderBar::setActiveTab (int index)
     for (int i = 0; i < 4; ++i)
         tabs[i].setToggleState (i == index, juce::dontSendNotification);
 
+    indicatorTarget = (float) (tabs[0].getX() + index * (tabs[0].getWidth() + 2));
+    startTimerHz (60);
+    repaint();
+}
+
+void HeaderBar::timerCallback()
+{
+    // slide the underline towards the active tab
+    indicatorX += (indicatorTarget - indicatorX) * 0.45f;
+
+    if (std::abs (indicatorTarget - indicatorX) < 0.5f)
+    {
+        indicatorX = indicatorTarget;
+        stopTimer();
+    }
+
     repaint();
 }
 
@@ -555,33 +575,43 @@ void HeaderBar::paint (juce::Graphics& g)
 
     g.setColour (SCol::text);
     g.setFont (uiFont (13.0f, true));
-    g.drawText ("IVORY HOST", 26, 0, 100, getHeight(), juce::Justification::centredLeft);
+    g.drawText ("SURFACE", 26, 0, 84, getHeight(), juce::Justification::centredLeft);
+
+    // the moving underline is the only decoration on the tab row
+    g.setColour (SCol::accent);
+    g.fillRoundedRectangle (indicatorX, (float) getHeight() - 5.0f,
+                            (float) tabs[0].getWidth(), 2.5f, 1.2f);
 
     g.setColour (SCol::dim);
     g.setFont (uiFont (10.5f));
 
-    const int statusX = 480;
+    const int statusX = juce::jmax (480, tabs[3].getRight() + 24);
     const int statusW = juce::jmax (0, getWidth() - statusX - 146);
 
     if (statusW > 60)
         g.drawFittedText (statusText, statusX, 0, statusW, getHeight(),
                           juce::Justification::centredRight, 1);
-
-    g.setColour (SCol::line);
-    g.fillRect (0, getHeight() - 1, getWidth(), 1);
 }
 
 void HeaderBar::resized()
 {
-    const int tabHeight = 26;
-    const int tabWidth = 76;
-    int x = 136;
+    const int tabHeight = 28;
+    const int tabWidth = 84;
+    const int total = 4 * tabWidth + 3 * 2;
+
+    // centred group, never under the logo
+    int x = juce::jmax (128, (getWidth() - total) / 2);
 
     for (auto& tab : tabs)
     {
         tab.setBounds (x, (getHeight() - tabHeight) / 2, tabWidth, tabHeight);
         x += tabWidth + 2;
     }
+
+    indicatorTarget = (float) (tabs[0].getX() + activeTab * (tabWidth + 2));
+
+    if (indicatorX <= 0.0f)
+        indicatorX = indicatorTarget;
 
     int buttonX = getWidth() - 3 * 42 - 6;
 
@@ -974,11 +1004,6 @@ GraphView::Hit GraphView::hitTest (juce::Point<int> position) const
 void GraphView::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::bg);
-
-    g.setColour (SCol::line.withAlpha (0.55f));
-    for (int y = 12; y < getHeight(); y += 28)
-        for (int x = 12; x < getWidth(); x += 28)
-            g.fillRect (x, y, 1, 1);
 
     // cables
     for (const auto& connection : engine.getConnections())
@@ -2553,17 +2578,6 @@ void VisualView::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::bg);
 
-    // toolbar
-    g.setColour (SCol::panel);
-    g.fillRect (toolbarArea);
-    g.setColour (SCol::line);
-    g.fillRect (toolbarArea.getX(), toolbarArea.getBottom() - 1, toolbarArea.getWidth(), 1);
-
-    g.setColour (SCol::dim);
-    g.setFont (uiFont (10.0f, true));
-    g.drawText ("VISUAL", toolbarArea.getX() + 14, toolbarArea.getY(), 60, toolbarArea.getHeight(),
-                juce::Justification::centredLeft);
-
     // canvas
     auto canvas = canvasArea.toFloat().reduced (0.5f);
     g.setColour (SCol::panel);
@@ -2633,15 +2647,15 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
 
     if (widget.type == Widget::Type::fader)
     {
-        // liquid tank: a solid column of colour rising to the value
-        const int trackWidth = juce::jlimit (24, 54, (int) ((float) area.getWidth() * 0.62f));
-        const int trackTop = area.getY() + 20;
-        const int trackBottom = area.getBottom() - 18;
+        // liquid tank: ~1 cm wide, solid colour rising to the value
+        const int trackWidth = 20;
+        const int trackTop = area.getY() + 18;
+        const int trackBottom = area.getBottom() - 20;
         const auto track = juce::Rectangle<int> (area.getCentreX() - trackWidth / 2, trackTop,
                                                  trackWidth, juce::jmax (10, trackBottom - trackTop));
 
         g.setColour (SCol::panelAlt);
-        g.fillRoundedRectangle (track.toFloat(), 7.0f);
+        g.fillRoundedRectangle (track.toFloat(), 6.0f);
 
         const float fill = juce::jlimit (0.0f, 1.0f, widget.value);
         const int handleY = track.getBottom() - (int) (fill * (float) track.getHeight());
@@ -2650,18 +2664,18 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
         if (filled.getHeight() > 1)
         {
             g.setColour (colour);
-            g.fillRoundedRectangle (filled.toFloat(), 7.0f);
+            g.fillRoundedRectangle (filled.toFloat(), 6.0f);
         }
 
-        g.setColour (SCol::text.withAlpha (0.85f));
-        g.setFont (uiFont (10.0f, true));
-        g.drawText (widget.label, area.getX(), area.getY(), area.getWidth(), 14,
+        g.setColour (colour.brighter (0.35f));
+        g.setFont (uiFont (10.5f, true));
+        g.drawText (juce::String ((int) std::round (fill * 100.0f)) + "%",
+                    area.getX(), area.getY(), area.getWidth(), 14,
                     juce::Justification::centred);
 
-        g.setColour (colour.brighter (0.35f));
+        g.setColour (SCol::text);
         g.setFont (uiFont (10.0f, true));
-        g.drawText (juce::String ((int) std::round (fill * 100.0f)) + "%",
-                    area.getX(), area.getBottom() - 16, area.getWidth(), 14,
+        g.drawText (widget.label, area.getX(), area.getBottom() - 16, area.getWidth(), 14,
                     juce::Justification::centred);
     }
     else if (widget.type == Widget::Type::knob)
@@ -2732,10 +2746,7 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
 void VisualView::resized()
 {
     auto area = getLocalBounds();
-    toolbarArea = area.removeFromTop (40);
-    editButton.setBounds (toolbarArea.getRight() - 78, toolbarArea.getY() + 7, 64, 26);
-    hint.setBounds (toolbarArea.getX() + 78, toolbarArea.getY(), toolbarArea.getWidth() - 168,
-                    toolbarArea.getHeight());
+    toolbarArea = {};
 
     keyboardArea = area.removeFromBottom (92);
     performArea = area.removeFromBottom (54);
@@ -2753,6 +2764,8 @@ void VisualView::resized()
     }
 
     canvasArea = area.reduced (10, 4);
+
+    editButton.setBounds (canvasArea.getRight() - 92, canvasArea.getY() + 8, 84, 28);
 
     if (! layoutLoaded && canvasArea.getWidth() > 100)
     {
@@ -2960,7 +2973,9 @@ void VisualView::mouseDrag (const juce::MouseEvent& e)
     }
     else if (widget->type == Widget::Type::knob)
     {
-        const float delta = (float) (dragStart.y - local.y) / 120.0f;
+        static const float scales[] { 0.5f, 1.0f, 2.0f };
+        const float scale = scales[juce::jlimit (0, 2, AppConfig::get().sensitivity)];
+        const float delta = (float) (dragStart.y - local.y) / (120.0f / scale);
         setWidgetValue (index, dragStartValue + delta);
     }
 }
@@ -3298,7 +3313,8 @@ bool DeviceBrowser::keyPressed (const juce::KeyPress& key)
 }
 
 //==============================================================================
-PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor)
+PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor,
+                            bool fitToScreen)
     : DocumentWindow (name, SCol::panel, DocumentWindow::closeButton
                                                | DocumentWindow::minimiseButton
                                                | DocumentWindow::maximiseButton),
@@ -3317,9 +3333,13 @@ PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor
         setBounds (remembered);
         fitToWorkArea (false);
     }
-    else
+    else if (fitToScreen)
     {
         fitToWorkArea (true);
+    }
+    else
+    {
+        centreWithSize (getWidth(), getHeight());
     }
 
     placementReady = true;
@@ -3481,7 +3501,7 @@ SettingsView::SettingsView (Engine& e)
 
     versionInfo.setFont (uiFont (12.0f));
     versionInfo.setColour (juce::Label::textColourId, SCol::dim);
-    versionInfo.setText ("Ivory Host 0.1.0  ·  JUCE 8  ·  AGPLv3", juce::dontSendNotification);
+    versionInfo.setText ("Surface 0.1.0  ·  JUCE 8  ·  AGPLv3", juce::dontSendNotification);
     addChildComponent (versionInfo);
 
     for (auto* button : { &scan, &clearPlugins, &save, &saveAs, &load, &fresh,
@@ -3644,6 +3664,26 @@ SettingsView::SettingsView (Engine& e)
             onPluginOnTopChanged();
     };
     addChildComponent (pluginOnTop);
+
+    fitPluginWindows.setClickingTogglesState (true);
+    fitPluginWindows.setToggleState (AppConfig::get().fitPluginWindows, juce::dontSendNotification);
+    fitPluginWindows.onClick = [this]
+    {
+        AppConfig::get().fitPluginWindows = fitPluginWindows.getToggleState();
+        AppConfig::get().save();
+    };
+    addChildComponent (fitPluginWindows);
+
+    sensitivityBox.addItem ("Fine", 1);
+    sensitivityBox.addItem ("Normal", 2);
+    sensitivityBox.addItem ("Coarse", 3);
+    sensitivityBox.setSelectedId (AppConfig::get().sensitivity + 1, juce::dontSendNotification);
+    sensitivityBox.onChange = [this]
+    {
+        AppConfig::get().sensitivity = sensitivityBox.getSelectedId() - 1;
+        AppConfig::get().save();
+    };
+    addChildComponent (sensitivityBox);
 
     addPluginPath.onClick = [this]
     {
@@ -3841,7 +3881,8 @@ void SettingsView::showSection (int index)
     for (auto* component : { (juce::Component*) &pluginInfo, (juce::Component*) &scan,
                              (juce::Component*) &clearPlugins, (juce::Component*) &scanAtLaunch,
                              (juce::Component*) &pluginPathBox, (juce::Component*) &addPluginPath,
-                             (juce::Component*) &removePluginPath, (juce::Component*) &pluginOnTop })
+                             (juce::Component*) &removePluginPath, (juce::Component*) &pluginOnTop,
+                             (juce::Component*) &fitPluginWindows })
         component->setVisible (section == pluginsSection);
 
     for (int i = 0; i < numAccentPresets; ++i)
@@ -3851,6 +3892,7 @@ void SettingsView::showSection (int index)
     rememberWindow.setVisible (section == appearanceSection);
     lightModeToggle.setVisible (section == appearanceSection);
     densityBox.setVisible (section == appearanceSection);
+    sensitivityBox.setVisible (section == appearanceSection);
 
     sessionInfo.setVisible (section == sessionSection);
 
@@ -3937,6 +3979,10 @@ void SettingsView::refresh()
 
     scanAtLaunch.setToggleState (AppConfig::get().scanAtStartup, juce::dontSendNotification);
     pluginOnTop.setToggleState (AppConfig::get().pluginWindowsOnTop, juce::dontSendNotification);
+    fitPluginWindows.setToggleState (AppConfig::get().fitPluginWindows, juce::dontSendNotification);
+
+    if (sensitivityBox.getSelectedId() != AppConfig::get().sensitivity + 1)
+        sensitivityBox.setSelectedId (AppConfig::get().sensitivity + 1, juce::dontSendNotification);
 
     // recent MIDI, newest last
     juce::StringArray recent;
@@ -4033,6 +4079,8 @@ void SettingsView::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
         g.drawText ("DENSITY", area.getX(), area.getY() + 260, 160, 14,
                     juce::Justification::centredLeft);
+        g.drawText ("SENSITIVITY", area.getX() + 160, area.getY() + 260, 160, 14,
+                    juce::Justification::centredLeft);
     }
     else if (section == midiSection)
     {
@@ -4071,12 +4119,24 @@ void SettingsView::paint (juce::Graphics& g)
     else if (section == aboutSection)
     {
         g.setColour (SCol::dim);
-        g.setFont (uiFont (11.0f));
-        g.drawFittedText ("Ivory Host 0.1.0  ·  JUCE 8  ·  AGPLv3\n"
-                          "Pre-fader meters · fan-out graph · VST3 hosting · ASIO\n\n"
-                          "Log: " + engine.getLogFile().getFullPathName(),
-                          area.getX(), area.getY() + 52, area.getWidth(), 120,
-                          juce::Justification::topLeft, 12);
+        g.setFont (uiFont (11.5f));
+
+        const int left = area.getX();
+        const int top = area.getY() + 56;
+        const int lineHeight = 20;
+
+        g.drawText ("Surface 0.1.0  ·  JUCE 8  ·  AGPLv3", left, top, area.getWidth(), lineHeight,
+                    juce::Justification::centredLeft);
+        g.drawText ("Pre-fader meters · fan-out graph · VST3 hosting · ASIO",
+                    left, top + lineHeight, area.getWidth(), lineHeight,
+                    juce::Justification::centredLeft);
+        g.drawText ("Log", left, top + lineHeight * 3, 60, lineHeight,
+                    juce::Justification::centredLeft);
+
+        g.setColour (SCol::text);
+        g.drawFittedText (engine.getLogFile().getFullPathName(),
+                          left + 46, top + lineHeight * 3, area.getWidth() - 46, lineHeight,
+                          juce::Justification::centredLeft, 1);
     }
 }
 
@@ -4144,6 +4204,8 @@ void SettingsView::resized()
     rememberWindow.setBounds (area.getX(), area.getY() + 176, 340, 24);
     lightModeToggle.setBounds (area.getX(), area.getY() + 232, 320, 24);
     densityBox.setBounds (area.getX(), area.getY() + 278, 140, 26);
+    sensitivityBox.setBounds (area.getX() + 160, area.getY() + 278, 140, 26);
+    fitPluginWindows.setBounds (area.getX(), area.getY() + 284, 340, 24);
 
     sessionInfo.setBounds (area.getX(), area.getY() + 74, area.getWidth(), 20);
     save.setBounds (area.getX(), area.getY() + 112, 84, 28);
@@ -4314,7 +4376,8 @@ void MainComponent::openPluginEditor (int nodeId)
         return;
     }
 
-    auto window = std::make_unique<PluginWindow> (pluginNode->getName(), editor);
+    auto window = std::make_unique<PluginWindow> (pluginNode->getName(), editor,
+                                                  AppConfig::get().fitPluginWindows);
     window->setAlwaysOnTop (AppConfig::get().pluginWindowsOnTop);
     window->setVisible (true);
     pluginWindows[nodeId] = std::move (window);
@@ -4414,9 +4477,9 @@ void MainComponent::saveSession (bool saveAs)
 
     const auto startFile = sessionFile != juce::File()
                                ? sessionFile
-                               : engine.getAppDir().getChildFile ("Session.ivory");
+                               : engine.getAppDir().getChildFile ("Session.surface");
 
-    auto chooser = std::make_shared<juce::FileChooser> ("Save session", startFile, "*.ivory");
+    auto chooser = std::make_shared<juce::FileChooser> ("Save session", startFile, "*.surface");
 
     chooser->launchAsync (juce::FileBrowserComponent::saveMode
                               | juce::FileBrowserComponent::canSelectFiles
@@ -4428,8 +4491,8 @@ void MainComponent::saveSession (bool saveAs)
                               if (file == juce::File())
                                   return;
 
-                              if (! file.hasFileExtension ("ivory"))
-                                  file = file.withFileExtension ("ivory");
+                              if (! file.hasFileExtension ("surface"))
+                                  file = file.withFileExtension ("surface");
 
                               sessionFile = file;
                               engine.saveSession (file);
@@ -4440,7 +4503,7 @@ void MainComponent::saveSession (bool saveAs)
 void MainComponent::loadSession()
 {
     auto chooser = std::make_shared<juce::FileChooser> ("Load session", engine.getAppDir(),
-                                                        "*.ivory;*.surface");
+                                                        "*.surface;*.ivory");
 
     chooser->launchAsync (juce::FileBrowserComponent::openMode
                               | juce::FileBrowserComponent::canSelectFiles,
