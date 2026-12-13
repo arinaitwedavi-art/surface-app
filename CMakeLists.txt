@@ -24,12 +24,20 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+# the icon is optional: a build without the asset still configures
+set(SURFACE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host.ico")
+set(SURFACE_ICON_ARGS "")
+
+if (EXISTS "${SURFACE_ICON}")
+    set(SURFACE_ICON_ARGS ICON_BIG "${SURFACE_ICON}")
+endif()
+
 juce_add_gui_app(Surface
     PRODUCT_NAME "Surface"
     COMPANY_NAME "Surface"
     VERSION "0.1.0"
     BUNDLE_ID "app.surface.host"
-    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host.ico"
+    ${SURFACE_ICON_ARGS}
 )
 
 target_sources(Surface PRIVATE
