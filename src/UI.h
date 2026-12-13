@@ -58,6 +58,7 @@ struct AppConfig
     int velocityCurve = 0;
     bool lightMode = false;
     int density = 1;   // 0 compact, 1 normal, 2 roomy
+    bool pluginWindowsOnTop = false;
 };
 
 class WindowHost
@@ -424,6 +425,7 @@ public:
     std::function<void (bool saveAs)> onSaveSession;
     std::function<void()> onLoadSession;
     std::function<void()> onNewSession;
+    std::function<void()> onPluginOnTopChanged;
 
     void setSessionFile (const juce::File& file);
     void refresh();
@@ -468,6 +470,7 @@ private:
     juce::TextButton scan { "Scan plugins" };
     juce::TextButton clearPlugins { "Clear list" };
     juce::ToggleButton scanAtLaunch { "Scan for plugins at launch" };
+    juce::ToggleButton pluginOnTop { "Keep plugin windows on top" };
     juce::ComboBox pluginPathBox;
     juce::TextButton addPluginPath { "Add folder..." };
     juce::TextButton removePluginPath { "Remove" };

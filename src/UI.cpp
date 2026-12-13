@@ -178,6 +178,7 @@ void AppConfig::load()
     velocityCurve = file.getIntValue ("velocityCurve", 0);
     lightMode = file.getBoolValue ("lightMode", false);
     density = file.getIntValue ("density", 1);
+    pluginWindowsOnTop = file.getBoolValue ("pluginOnTop", false);
 }
 
 void AppConfig::save()
@@ -194,6 +195,7 @@ void AppConfig::save()
     file.setValue ("velocityCurve", velocityCurve);
     file.setValue ("lightMode", lightMode);
     file.setValue ("density", density);
+    file.setValue ("pluginOnTop", pluginWindowsOnTop);
     file.saveIfNeeded();
 }
 
@@ -2236,9 +2238,14 @@ void VisualView::setWidgetValue (int index, float newValue)
             node->setParameterValue (widget.paramIndex, widget.value);
 
     if (widget.cc >= 0)
-        engine.sendMidiMessage (juce::MidiMessage::controllerEvent (
+    {
+        const auto message = juce::MidiMessage::controllerEvent (
             juce::jlimit (1, 16, widget.channel), juce::jlimit (0, 127, widget.cc),
-            (int) std::round (widget.value * 127.0f)));
+            (int) std::round (widget.value * 127.0f));
+
+        engine.sendMidiMessage (message);
+        engine.sendMidiOut (message);   // lights the knob on the hardware
+    }
 
     repaint (canvasArea);
 }
@@ -3323,6 +3330,18 @@ SettingsView::SettingsView (Engine& e)
     addChildComponent (addPluginPath);
     addChildComponent (removePluginPath);
 
+    pluginOnTop.setClickingTogglesState (true);
+    pluginOnTop.setToggleState (AppConfig::get().pluginWindowsOnTop, juce::dontSendNotification);
+    pluginOnTop.onClick = [this]
+    {
+        AppConfig::get().pluginWindowsOnTop = pluginOnTop.getToggleState();
+        AppConfig::get().save();
+
+        if (onPluginOnTopChanged)
+            onPluginOnTopChanged();
+    };
+    addChildComponent (pluginOnTop);
+
     addPluginPath.onClick = [this]
     {
         pathChooser = std::make_unique<juce::FileChooser> ("Add a folder VST3 devices live in");
@@ -3503,7 +3522,7 @@ void SettingsView::showSection (int index)
     for (auto* component : { (juce::Component*) &pluginInfo, (juce::Component*) &scan,
                              (juce::Component*) &clearPlugins, (juce::Component*) &scanAtLaunch,
                              (juce::Component*) &pluginPathBox, (juce::Component*) &addPluginPath,
-                             (juce::Component*) &removePluginPath })
+                             (juce::Component*) &removePluginPath, (juce::Component*) &pluginOnTop })
         component->setVisible (section == pluginsSection);
 
     for (int i = 0; i < numAccentPresets; ++i)
@@ -3589,7 +3608,9 @@ void SettingsView::refresh()
 
     if (densityBox.getSelectedId() != AppConfig::get().density + 1)
         densityBox.setSelectedId (AppConfig::get().density + 1, juce::dontSendNotification);
+
     scanAtLaunch.setToggleState (AppConfig::get().scanAtStartup, juce::dontSendNotification);
+    pluginOnTop.setToggleState (AppConfig::get().pluginWindowsOnTop, juce::dontSendNotification);
 
     // recent MIDI, newest last
     juce::StringArray recent;
@@ -3789,6 +3810,7 @@ void SettingsView::resized()
     pluginPathBox.setBounds (area.getX(), area.getY() + 204, 260, 26);
     addPluginPath.setBounds (area.getX() + 270, area.getY() + 204, 110, 26);
     removePluginPath.setBounds (area.getX() + 388, area.getY() + 204, 84, 26);
+    pluginOnTop.setBounds (area.getX(), area.getY() + 240, 320, 24);
 
     const int swatchWidth = juce::jlimit (58, 84, (area.getWidth() - 32) / numAccentPresets);
 
@@ -3860,6 +3882,13 @@ MainComponent::MainComponent (Engine& e)
     settingsView->onSaveSession = [this] (bool saveAs) { saveSession (saveAs); };
     settingsView->onLoadSession = [this] { loadSession(); };
     settingsView->onNewSession = [this] { newSession(); };
+    settingsView->onPluginOnTopChanged = [this]
+    {
+        const bool onTop = AppConfig::get().pluginWindowsOnTop;
+
+        for (auto& entry : pluginWindows)
+            entry.second->setAlwaysOnTop (onTop);
+    };
     addChildComponent (*settingsView);
 
     engine.onGraphChanged = [this] { refreshAll(); };
@@ -3971,6 +4000,7 @@ void MainComponent::openPluginEditor (int nodeId)
     }
 
     auto window = std::make_unique<PluginWindow> (pluginNode->getName(), editor);
+    window->setAlwaysOnTop (AppConfig::get().pluginWindowsOnTop);
     window->setVisible (true);
     pluginWindows[nodeId] = std::move (window);
 }
