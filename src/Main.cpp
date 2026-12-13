@@ -51,13 +51,13 @@ public:
         setTitleBarHeight (0);
         setContentOwned (new MainComponent (engine), true);
         setResizable (true, false);
-        setResizeLimits (560, 360, 8000, 6000);
+        setResizeLimits (690, 360, 8000, 6000);
         setDropShadowEnabled (true);
 
         auto area = workingArea();
         juce::Logger::writeToLog ("[surface] logical work area " + area.toString());
 
-        const int defaultWidth = juce::jlimit (560, juce::jmax (560, area.getWidth() - 20), 1180);
+        const int defaultWidth = juce::jlimit (690, juce::jmax (690, area.getWidth() - 20), 1180);
         const int defaultHeight = juce::jlimit (360, juce::jmax (360, area.getHeight() - 20), 680);
 
         auto saved = loadPlacement();
@@ -167,7 +167,7 @@ public:
 
         // keep the window fully on screen after the interface changes size
         const auto area = workingArea();
-        const int width = juce::jlimit (560, juce::jmax (560, area.getWidth() - 20), getWidth());
+        const int width = juce::jlimit (690, juce::jmax (690, area.getWidth() - 20), getWidth());
         const int height = juce::jlimit (360, juce::jmax (360, area.getHeight() - 20), getHeight());
 
         setBounds (juce::Rectangle<int> (area.getX() + (area.getWidth() - width) / 2,
@@ -231,7 +231,12 @@ private:
     {
         auto& displays = juce::Desktop::getInstance().getDisplays();
 
-        if (auto* display = displays.getPrimaryDisplay())
+        auto* display = displays.getDisplayContaining (getBounds().getCentre());
+
+        if (display == nullptr)
+            display = displays.getPrimaryDisplay();
+
+        if (display != nullptr)
         {
             auto area = display->userBounds.toNearestInt();
 
@@ -269,7 +274,7 @@ private:
         const juce::Rectangle<int> saved (parts[0].getIntValue(), parts[1].getIntValue(),
                                           parts[2].getIntValue(), parts[3].getIntValue());
 
-        if (saved.getWidth() < 560 || saved.getHeight() < 360)
+        if (saved.getWidth() < 690 || saved.getHeight() < 360)
             return {};
 
         return saved;

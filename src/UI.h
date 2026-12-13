@@ -126,6 +126,7 @@ public:
     HeaderBar();
 
     std::function<void (int)> onTabSelected;
+    std::function<void()> onPanic;
 
     void setActiveTab (int index);
     void setStatus (const juce::String& status);
@@ -140,6 +141,7 @@ private:
     void timerCallback() override;
 
     juce::TextButton tabs[4];
+    juce::TextButton panicButton { "PANIC" };
     WindowButton minimiseButton { WindowButton::Kind::minimise };
     WindowButton maximiseButton { WindowButton::Kind::maximise };
     WindowButton closeButton { WindowButton::Kind::close };
@@ -314,7 +316,9 @@ private:
     void removeSelectedWidget();
     void renameWidget (int id);
     void updateInspector();
+    void rebuildDeviceList();
     void rebuildParameterList();
+    bool startParameterLearn (int widgetId, int nodeId);
     void refreshSelectionText();
     void saveLayout();
     bool loadLayout();
@@ -336,6 +340,7 @@ private:
     int learnTarget = -1;
     int learnNodeId = -1;
     bool quickLearning = false;
+    double learnStartedMs = 0.0;   // for the 30 second learn timeout
     float inspectorSlide = 0.0f;
     bool animating = false;
     float dragStartValue = 0.0f;
@@ -360,6 +365,7 @@ private:
     juce::TextButton deleteWidget { "Delete" };
     juce::TextButton duplicateWidget { "Duplicate" };
 
+    juce::ComboBox deviceBox;      // which plugin this widget controls (replaces the hidden fallback)
     juce::ComboBox parameterBox;
     juce::TextButton paramLearn { "Learn" };
     juce::TextButton paramClear { "Clear" };

@@ -523,6 +523,10 @@ bool Engine::beginCcLearn (int nodeId, int paramIndex)
     if (nodeId < 0 || paramIndex < 0)
         return false;
 
+    // only a real plugin can have a parameter mapped to a CC
+    if (dynamic_cast<PluginNode*> (findNode (nodeId)) == nullptr)
+        return false;
+
     ccLearnNode.store (nodeId);
     ccLearnParam.store (paramIndex);
     learnedCc.store (-1);
@@ -619,12 +623,12 @@ juce::String Engine::describeCcMappings() const
                            : lines.joinIntoString ("\n");
 }
 
-void Engine::beginParameterLearn (int nodeId)
+bool Engine::beginParameterLearn (int nodeId)
 {
     auto* pluginNode = dynamic_cast<PluginNode*> (findNode (nodeId));
 
-    if (pluginNode == nullptr)
-        return;
+    if (pluginNode == nullptr || pluginNode->getParameterCount() == 0)
+        return false;
 
     parameterLearnCount = juce::jmin (512, pluginNode->getParameterCount());
     parameterSnapshot.resize ((size_t) parameterLearnCount);
@@ -634,6 +638,8 @@ void Engine::beginParameterLearn (int nodeId)
 
     learnedParameter.store (-1);
     parameterLearnNode.store (nodeId);
+    juce::Logger::writeToLog ("[surface] parameter learn armed on node " + juce::String (nodeId));
+    return true;
 }
 
 void Engine::cancelParameterLearn()
@@ -686,7 +692,7 @@ void Engine::loadMidiMap()
         mapping.nodeId = element->getIntAttribute ("node", -1);
         mapping.paramIndex = element->getIntAttribute ("param", -1);
 
-        if (mapping.cc >= 0 && mapping.cc < 128 && mapping.nodeId >= 0 && mapping.paramIndex >= 0)
+        if (mapping.cc >= 0 && mapping.cc < 128 && mapping.nodeId >= 2 && mapping.paramIndex >= 0)
             ccMappings.push_back (mapping);
     }
 }
@@ -718,7 +724,8 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
 
     if (channelFilter != 0 || transpose != 0 || curve != 0)
     {
-        juce::MidiBuffer shaped;
+        shapedMidi.clear();
+        juce::MidiBuffer& shaped = shapedMidi;
 
         for (const auto metadata : incomingMidi)
         {
@@ -1209,6 +1216,11 @@ void Engine::setNodeBypassed (int nodeId, bool shouldBypass)
     if (auto* node = findNode (nodeId))
     {
         node->bypassed.store (shouldBypass, std::memory_order_relaxed);
+
+        // a bypassed plugin never hears the note-offs, so its voices would hang
+        if (shouldBypass)
+            panic();
+
         notifyGraphChanged();
     }
 }
@@ -1894,7 +1906,22 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
             entries.push_back ({ item.id, std::move (item.node) });
         }
 
-        connections = savedConnections;
+        connections.clear();
+
+        for (const auto& connection : savedConnections)
+        {
+            // drop links to missing nodes, links into the input or out of the output,
+            // and any link that would close a loop
+            if (findNode (connection.first) == nullptr || findNode (connection.second) == nullptr)
+                continue;
+
+            if (connection.first == 1 || connection.second == 0
+                || wouldCreateCycle (connection.first, connection.second))
+                continue;
+
+            connections.push_back (connection);
+        }
+
         nextId = highestId + 1;
 
         for (const auto& part : savedParts)

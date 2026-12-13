@@ -91,7 +91,9 @@ void restyleChildren (juce::Component& root)
         }
         else if (auto* button = dynamic_cast<juce::Button*> (child))
         {
-            button->setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
+            if (! button->getProperties().contains ("keepColour"))
+                button->setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
+
             button->setColour (juce::TextButton::textColourOffId, SCol::text);
             button->setColour (juce::TextButton::textColourOnId, SCol::text);
             button->setColour (juce::ToggleButton::textColourId, SCol::text);
@@ -511,6 +513,15 @@ HeaderBar::HeaderBar()
     addAndMakeVisible (maximiseButton);
     addAndMakeVisible (closeButton);
 
+    panicButton.setColour (juce::TextButton::buttonColourId, juce::Colour (0xffdc2626));
+    panicButton.setColour (juce::TextButton::buttonOnColourId, juce::Colour (0xffb91c1c));
+    panicButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    panicButton.setColour (juce::TextButton::textColourOnId, juce::Colours::white);
+    panicButton.getProperties().set ("keepColour", true);   // appearance changes must not grey it out
+    panicButton.setTooltip ("Stop every sounding note now");
+    panicButton.onClick = [this] { if (onPanic) onPanic(); };
+    addAndMakeVisible (panicButton);
+
     setActiveTab (0);
 }
 
@@ -602,7 +613,7 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setColour (SCol::dim);
     g.setFont (uiFont (10.5f));
 
-    const int statusX = juce::jmax (480, tabs[3].getRight() + 24);
+    const int statusX = panicButton.getRight() + 16;
     const int statusW = juce::jmax (0, getWidth() - statusX - 146);
 
     if (statusW > 60)
@@ -612,12 +623,12 @@ void HeaderBar::paint (juce::Graphics& g)
 
 void HeaderBar::resized()
 {
+    // left to right: logo and name | tabs | PANIC | status | window buttons
+    // the window is never narrower than this, so nothing overlaps
     const int tabHeight = 28;
-    const int tabWidth = 84;
-    const int total = 4 * tabWidth + 3 * 2;
+    const int tabWidth = 74;
 
-    // centred group, never under the logo
-    int x = juce::jmax (128, (getWidth() - total) / 2);
+    int x = 140;   // clear of the logo and the name
 
     for (auto& tab : tabs)
     {
@@ -629,6 +640,8 @@ void HeaderBar::resized()
 
     if (indicatorX <= 0.0f)
         indicatorX = indicatorTarget;
+
+    panicButton.setBounds (x + 12, (getHeight() - 30) / 2, 84, 30);
 
     int buttonX = getWidth() - 3 * 42 - 6;
 
@@ -771,6 +784,14 @@ void GraphView::showAddMenu (juce::Point<int> screenPosition)
     });
 }
 
+namespace
+{
+// node colour choices: one list for the menu and for applying a choice
+const juce::Colour kNodePresets[6] { juce::Colour (0xff2dd4bf), juce::Colour (0xff60a5fa),
+                                     juce::Colour (0xffa78bfa), juce::Colour (0xfffbbf24),
+                                     juce::Colour (0xfff472b6), juce::Colour (0xff94a3b8) };
+} // namespace
+
 void GraphView::showNodeMenu (int nodeId, juce::Point<int> screenPosition)
 {
     auto* node = engine.findNode (nodeId);
@@ -798,9 +819,7 @@ void GraphView::showNodeMenu (int nodeId, juce::Point<int> screenPosition)
     menu.addItem (7, "Show controls on Visual", editable);
 
     juce::PopupMenu colours;
-    const juce::Colour presets[6] { juce::Colour (0xff2dd4bf), juce::Colour (0xff60a5fa),
-                                    juce::Colour (0xffa78bfa), juce::Colour (0xfffbbf24),
-                                    juce::Colour (0xfff472b6), juce::Colour (0xff94a3b8) };
+    const auto& presets = kNodePresets;
 
     for (int i = 0; i < 6; ++i)
         colours.addItem (20 + i, "Colour " + juce::String (i + 1), true,
@@ -845,9 +864,7 @@ void GraphView::showNodeMenu (int nodeId, juce::Point<int> screenPosition)
         }
         else if (result >= 20 && result <= 25)
         {
-            const juce::Colour presets[6] { juce::Colour (0xff2dd4bf), juce::Colour (0xff60a5fa),
-                                            juce::Colour (0xffa78bfa), juce::Colour (0xfffbbf24),
-                                            juce::Colour (0xfff472b6), juce::Colour (0xff94a3b8) };
+            const auto& presets = kNodePresets;
             safe->engine.setNodeColour (nodeId, presets[result - 20]);
             safe->repaint();
         }
@@ -1487,6 +1504,9 @@ void MixView::resized()
 
 void MixView::timerCallback()
 {
+    if (! isVisible())
+        return;
+
     for (auto* strip : strips)
         strip->refresh();
 }
@@ -1728,6 +1748,22 @@ VisualView::VisualView (Engine& e)
         addChildComponent (*button);
     }
 
+    // item id = node id; 1 means "No device". Node ids start at 2, so they never clash.
+    deviceBox.setColour (juce::ComboBox::backgroundColourId, SCol::panelAlt);
+    deviceBox.onChange = [this]
+    {
+        if (auto* widget = findWidget (selectedWidget))
+        {
+            const int id = deviceBox.getSelectedId();
+            widget->nodeId = id >= 2 ? id : -1;
+            widget->paramIndex = -1;
+            saveLayout();
+            updateInspector();
+            repaint();
+        }
+    };
+    addChildComponent (deviceBox);
+
     parameterBox.setColour (juce::ComboBox::backgroundColourId, SCol::panelAlt);
     parameterBox.onChange = [this]
     {
@@ -1751,24 +1787,9 @@ VisualView::VisualView (Engine& e)
     paramLearn.onClick = [this]
     {
         if (auto* widget = findWidget (selectedWidget))
-        {
-            const int nodeId = widget->nodeId >= 0 ? widget->nodeId : engine.getSelectedNode();
-
-            if (auto* node = dynamic_cast<PluginNode*> (engine.findNode (nodeId)))
-            {
-                engine.beginParameterLearn (nodeId);
-                learnTarget = widget->id;
-                learnNodeId = nodeId;
-                inspectorStatus.setText ("Move a control in the plugin window...", juce::dontSendNotification);
-
-                if (onOpenEditor)
-                    onOpenEditor (nodeId);
-            }
-            else
-            {
-                inspectorStatus.setText ("Select a plugin device first.", juce::dontSendNotification);
-            }
-        }
+            startParameterLearn (widget->id, widget->nodeId);
+        else
+            inspectorStatus.setText ("Select a widget first", juce::dontSendNotification);
     };
     addChildComponent (paramLearn);
 
@@ -1795,23 +1816,28 @@ VisualView::VisualView (Engine& e)
             return;
         }
 
-        const int nodeId = widget->nodeId >= 0 ? widget->nodeId : engine.getSelectedNode();
-
-        if (nodeId < 0)
+        if (widget->nodeId < 0)
         {
-            inspectorStatus.setText ("Bind a parameter first", juce::dontSendNotification);
+            inspectorStatus.setText ("Pick a device in the Device box first", juce::dontSendNotification);
             return;
         }
 
-        if (! engine.beginCcLearn (nodeId, widget->paramIndex))
+        if (widget->paramIndex < 0)
         {
-            inspectorStatus.setText ("Choose a parameter before MIDI learn",
-                                     juce::dontSendNotification);
+            inspectorStatus.setText ("Pick a parameter in the list first, then Learn", juce::dontSendNotification);
+            return;
+        }
+
+        if (! engine.beginCcLearn (widget->nodeId, widget->paramIndex))
+        {
+            inspectorStatus.setText ("MIDI learn could not start for this device", juce::dontSendNotification);
             return;
         }
 
         learnTarget = widget->id;
-        learnNodeId = nodeId;
+        learnNodeId = widget->nodeId;
+        quickLearning = false;
+        learnStartedMs = juce::Time::getMillisecondCounterHiRes();
         inspectorStatus.setText ("Move a hardware knob, fader or button...", juce::dontSendNotification);
     };
     addChildComponent (midiLearn);
@@ -1844,24 +1870,13 @@ VisualView::VisualView (Engine& e)
             return;
         }
 
-        const int nodeId = widget->nodeId >= 0 ? widget->nodeId : engine.getSelectedNode();
-
-        if (nodeId < 0)
+        // step 1: the plugin parameter. Step 2 (the CC) is armed by the timer once step 1 is known.
+        if (startParameterLearn (widget->id, widget->nodeId))
         {
-            inspectorStatus.setText ("Select a plugin device first", juce::dontSendNotification);
-            return;
+            quickLearning = true;
+            inspectorStatus.setText ("Quick learn: move a plugin control in its window",
+                                     juce::dontSendNotification);
         }
-
-        // parameter first, then the CC: the CC needs a parameter to attach to
-        engine.beginParameterLearn (nodeId);
-        learnTarget = widget->id;
-        learnNodeId = nodeId;
-        quickLearning = true;
-        inspectorStatus.setText ("Quick learn: move a plugin control first",
-                                 juce::dontSendNotification);
-
-        if (onOpenEditor)
-            onOpenEditor (nodeId);
     };
     addChildComponent (quickLearn);
 
@@ -2022,7 +2037,7 @@ VisualView::~VisualView()
 
 bool VisualView::loadLayout()
 {
-    const auto file = engine.getAppDir().getChildFile ("layout.xml");
+    const auto file = engine.getAppDir().getChildFile ("layout-v2.xml");
 
     if (! file.existsAsFile())
         return false;
@@ -2043,7 +2058,9 @@ bool VisualView::loadLayout()
     {
         Widget widget;
         widget.id = element->getIntAttribute ("id", nextWidgetId);
-        widget.nodeId = element->getIntAttribute ("node", -1);
+        // ids below 2 are the input/output nodes: saved by an older build that bound to them
+        const int savedNode = element->getIntAttribute ("node", -1);
+        widget.nodeId = savedNode >= 2 ? savedNode : -1;
         widget.paramIndex = element->getIntAttribute ("param", -1);
         widget.cc = element->getIntAttribute ("cc", -1);
         widget.channel = element->getIntAttribute ("channel", 1);
@@ -2122,7 +2139,7 @@ void VisualView::saveLayout()
         element->setAttribute ("h", widget.bounds.getHeight());
     }
 
-    root.writeTo (engine.getAppDir().getChildFile ("layout.xml"));
+    root.writeTo (engine.getAppDir().getChildFile ("layout-v2.xml"));
 }
 
 
@@ -2135,52 +2152,39 @@ void VisualView::makeDefaultWidgets()
     const int width = canvasArea.getWidth() > 100 ? canvasArea.getWidth() : 900;
     const int height = canvasArea.getHeight() > 80 ? canvasArea.getHeight() : 340;
 
-    const int faderWidth = juce::jlimit (46, 72, width / 14);
-    const int gap = 10;
-    const int top = 20;
-    const int faderHeight = juce::jlimit (120, 230, height - 110);
+    constexpr int count = 9;
+    constexpr int margin = 16;
+    constexpr int gap = 12;
+    constexpr int top = 20;
+    constexpr int buttonHeight = 34;
 
-    for (int i = 0; i < 8; ++i)
+    const int faderWidth = juce::jlimit (40, 84, (width - 2 * margin - (count - 1) * gap) / count);
+    const int faderHeight = juce::jlimit (120, 260, height - top - buttonHeight - 40);
+
+    for (int i = 0; i < count; ++i)
     {
-        Widget widget;
-        widget.id = nextWidgetId++;
-        widget.type = Widget::Type::fader;
-        widget.cc = 20 + i;
-        widget.channel = 1;
-        widget.colour = i % 10;
-        widget.label = "Fader " + juce::String (i + 1);
-        widget.bounds = { 16 + i * (faderWidth + gap), top, faderWidth, faderHeight };
-        widgets.push_back (widget);
-    }
+        const int x = margin + i * (faderWidth + gap);
 
-    const int knobTop = top + faderHeight + 24;
+        Widget fader;
+        fader.id = nextWidgetId++;
+        fader.type = Widget::Type::fader;
+        fader.cc = 20 + i;
+        fader.channel = 1;
+        fader.colour = i % 10;
+        fader.label = "Fader " + juce::String (i + 1);
+        fader.bounds = { x, top, faderWidth, faderHeight };
+        widgets.push_back (fader);
 
-    for (int i = 0; i < 4; ++i)
-    {
-        Widget widget;
-        widget.id = nextWidgetId++;
-        widget.type = Widget::Type::knob;
-        widget.cc = 30 + i;
-        widget.channel = 1;
-        widget.colour = i % 10;
-        widget.label = "Knob " + juce::String (i + 1);
-        widget.bounds = { 16 + i * (faderWidth + gap), knobTop, 64, 76 };
-        widgets.push_back (widget);
-    }
-
-    const int buttonLeft = 16 + 4 * (faderWidth + gap) + 20;
-
-    for (int i = 0; i < 4; ++i)
-    {
-        Widget widget;
-        widget.id = nextWidgetId++;
-        widget.type = Widget::Type::button;
-        widget.cc = 40 + i;
-        widget.channel = 1;
-        widget.colour = i % 10;
-        widget.label = "Button " + juce::String (i + 1);
-        widget.bounds = { buttonLeft + i * 64, knobTop + 14, 56, 34 };
-        widgets.push_back (widget);
+        // the button sits directly under its fader
+        Widget button;
+        button.id = nextWidgetId++;
+        button.type = Widget::Type::button;
+        button.cc = 40 + i;
+        button.channel = 1;
+        button.colour = i % 10;
+        button.label = "Button " + juce::String (i + 1);
+        button.bounds = { x, top + faderHeight + 14, faderWidth, buttonHeight };
+        widgets.push_back (button);
     }
 }
 
@@ -2378,7 +2382,7 @@ void VisualView::bindToNode (int nodeId)
 
 void VisualView::resetWidgets()
 {
-    engine.getAppDir().getChildFile ("layout.xml").deleteFile();
+    engine.getAppDir().getChildFile ("layout-v2.xml").deleteFile();
 
     widgets.clear();
     nextWidgetId = 1;
@@ -2431,6 +2435,7 @@ void VisualView::updateInspector()
                           &deleteWidget, &duplicateWidget })
         button->setVisible (widgetTab);
 
+    deviceBox.setVisible (parameterTab);
     parameterBox.setVisible (parameterTab);
     paramLearn.setVisible (parameterTab);
     paramClear.setVisible (parameterTab);
@@ -2449,6 +2454,7 @@ void VisualView::updateInspector()
 
     inspectorStatus.setVisible (visible);
 
+    rebuildDeviceList();
     rebuildParameterList();
 
     if (auto* widget = findWidget (selectedWidget))
@@ -2488,23 +2494,73 @@ void VisualView::refreshSelectionText()
     }
 }
 
+void VisualView::rebuildDeviceList()
+{
+    deviceBox.clear (juce::dontSendNotification);
+    deviceBox.addItem ("No device", 1);
+
+    for (auto* node : engine.getNodes())
+    {
+        if (node->getId() < 2 || dynamic_cast<PluginNode*> (node) == nullptr)
+            continue;
+
+        deviceBox.addItem (node->getName(), node->getId());
+    }
+
+    const auto* widget = findWidget (selectedWidget);
+    const int selected = (widget != nullptr && widget->nodeId >= 2) ? widget->nodeId : 1;
+    deviceBox.setSelectedId (selected, juce::dontSendNotification);
+}
+
+bool VisualView::startParameterLearn (int widgetId, int nodeId)
+{
+    auto* pluginNode = dynamic_cast<PluginNode*> (engine.findNode (nodeId));
+
+    if (pluginNode == nullptr)
+    {
+        inspectorStatus.setText ("Pick a device in the Device box first", juce::dontSendNotification);
+        return false;
+    }
+
+    // without a window the user cannot move anything, so learn would wait forever
+    if (pluginNode->getInstance() == nullptr || ! pluginNode->getInstance()->hasEditor())
+    {
+        inspectorStatus.setText ("This plugin has no window to move. Choose its parameter in the list instead.",
+                                 juce::dontSendNotification);
+        return false;
+    }
+
+    if (! engine.beginParameterLearn (nodeId))
+    {
+        inspectorStatus.setText ("This device has no parameters to learn", juce::dontSendNotification);
+        return false;
+    }
+
+    learnTarget = widgetId;
+    learnNodeId = nodeId;
+    quickLearning = false;
+    learnStartedMs = juce::Time::getMillisecondCounterHiRes();
+    inspectorStatus.setText ("Move a control in the plugin window...", juce::dontSendNotification);
+
+    if (onOpenEditor)
+        onOpenEditor (nodeId);
+
+    return true;
+}
+
 void VisualView::rebuildParameterList()
 {
     parameterBox.clear (juce::dontSendNotification);
 
+    // only the widget's own device: no fallback to whatever node happens to be selected
     auto* widget = findWidget (selectedWidget);
-
-    int nodeId = engine.getSelectedNode();
-
-    if (widget != nullptr && widget->nodeId >= 0)
-        nodeId = widget->nodeId;
-
+    const int nodeId = widget != nullptr ? widget->nodeId : -1;
     auto* node = dynamic_cast<PluginNode*> (engine.findNode (nodeId));
 
     if (node == nullptr)
     {
         parameterBox.setEnabled (false);
-        parameterBox.addItem ("Select a plugin in Wiring", 1);
+        parameterBox.addItem ("Pick a device above", 1);
         return;
     }
 
@@ -2677,6 +2733,18 @@ void VisualView::timerCallback()
         }
     }
 
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+
+    if ((engine.isParameterLearning() || engine.isCcLearning()) && nowMs - learnStartedMs > 30000.0)
+    {
+        engine.cancelParameterLearn();
+        engine.cancelCcLearn();
+        learnTarget = -1;
+        quickLearning = false;
+        inspectorStatus.setText ("Learn timed out. Press Learn again and move the control within 30 seconds.",
+                                 juce::dontSendNotification);
+    }
+
     int channel = 0;
     const int learnedCc = engine.takeLearnedCc (channel);
 
@@ -2712,8 +2780,7 @@ void VisualView::timerCallback()
             // the learn started on a device; remember it on the widget too
             widget->paramIndex = learnedParam;
 
-            if (widget->nodeId < 0)
-                widget->nodeId = engine.getParameterLearnNode() >= 0 ? learnNodeId : engine.getSelectedNode();
+            widget->nodeId = learnNodeId;
 
             if (auto* node = dynamic_cast<PluginNode*> (engine.findNode (widget->nodeId)))
             {
@@ -2726,11 +2793,16 @@ void VisualView::timerCallback()
             repaint();
 
             // quick learn: now that the parameter is known, arm the CC capture
-            if (quickLearning && widget->cc < 0)
+            if (quickLearning)
             {
-                engine.beginCcLearn (widget->nodeId, widget->paramIndex);
-                inspectorStatus.setText ("Now move a fader or knob to map it",
-                                         juce::dontSendNotification);
+                quickLearning = false;
+                learnTarget = widget->id;
+                learnStartedMs = juce::Time::getMillisecondCounterHiRes();
+
+                if (engine.beginCcLearn (widget->nodeId, widget->paramIndex))
+                    inspectorStatus.setText ("Now move a fader or knob to map it", juce::dontSendNotification);
+                else
+                    inspectorStatus.setText ("Could not arm MIDI learn for this parameter", juce::dontSendNotification);
             }
             else
             {
@@ -3021,6 +3093,8 @@ void VisualView::resized()
     duplicateWidget.setBounds (contentX + half + 6, y, half, 26);
     y += 34;
 
+    deviceBox.setBounds (contentX, y, contentW, 26);
+    y += 32;
     parameterBox.setBounds (contentX, y, contentW, 26);
     y += 32;
     paramLearn.setBounds (contentX, y, half, 26);
@@ -4436,6 +4510,7 @@ MainComponent::MainComponent (Engine& e)
     engine.setVelocityCurve (AppConfig::get().velocityCurve);
 
     header.onTabSelected = [this] (int index) { setTab (index); };
+    header.onPanic = [this] { engine.panic(); };
     addAndMakeVisible (header);
 
     graphView = std::make_unique<GraphView> (engine);

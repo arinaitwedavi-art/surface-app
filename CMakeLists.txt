@@ -53,6 +53,8 @@ target_include_directories(Surface PRIVATE src)
 target_compile_definitions(Surface PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
+    # ASIO needs the Steinberg ASIO SDK on the build machine. CI provides it;
+    # remove this line to build without ASIO.
     JUCE_ASIO=1
     JUCE_PLUGINHOST_VST3=1
     JUCE_PLUGINHOST_VST=0

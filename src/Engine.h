@@ -296,7 +296,7 @@ public:
     juce::String describeCcMappings() const;
 
     // parameter learn: move a control in the plugin window and capture it
-    void beginParameterLearn (int nodeId);
+    bool beginParameterLearn (int nodeId);   // false if the node is not a plugin with parameters
     void cancelParameterLearn();
     bool isParameterLearning() const noexcept { return parameterLearnNode.load() >= 0; }
     int takeLearnedParameter();
@@ -441,6 +441,7 @@ private:
     juce::MidiMessageCollector midiCollector;
     juce::MidiMessageCollector uiMidi;
     juce::MidiBuffer incomingMidi;
+    juce::MidiBuffer shapedMidi;   // reused every block so the audio thread does not allocate
     juce::MidiBuffer uiMidiBuffer;
     juce::MidiKeyboardState keyboard;
     juce::AudioPluginFormatManager formatManager;
