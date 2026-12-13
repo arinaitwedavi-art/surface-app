@@ -51,7 +51,6 @@ struct AppConfig
     float zoom = 1.0f;
     int accent = 0;
     bool scanAtStartup = false;
-    bool showCanvasTips = true;
     bool rememberWindow = true;
     int midiChannelFilter = 0;
     int midiTranspose = 0;
@@ -135,7 +134,7 @@ public:
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
-    juce::TextButton tabs[5];
+    juce::TextButton tabs[4];
     WindowButton minimiseButton { WindowButton::Kind::minimise };
     WindowButton maximiseButton { WindowButton::Kind::maximise };
     WindowButton closeButton { WindowButton::Kind::close };
@@ -416,6 +415,29 @@ private:
     juce::Rectangle<int> panelBounds;
 };
 
+class PartsView : public juce::Component
+{
+public:
+    explicit PartsView (Engine&);
+
+    void rebuildCombos();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    struct Row
+    {
+        int index = 0;
+        juce::ComboBox channel;
+        juce::ComboBox device;
+    };
+
+    Engine& engine;
+    juce::OwnedArray<Row> rows;
+    juce::Array<int> deviceIds;
+    juce::StringArray deviceNames;
+};
+
 class SettingsView : public juce::Component,
                      private juce::Timer
 {
@@ -434,7 +456,8 @@ public:
     void resized() override;
 
 private:
-    enum Section { audioSection, midiSection, pluginsSection, appearanceSection, sessionSection, aboutSection };
+    enum Section { audioSection, midiSection, routingSection, pluginsSection,
+                   appearanceSection, sessionSection, shortcutsSection, aboutSection };
 
     void timerCallback() override;
     void showSection (int index);
@@ -444,8 +467,11 @@ private:
     juce::Rectangle<int> contentArea() const;
 
     Engine& engine;
-    juce::TextButton nav[6];
+    juce::TextButton nav[8];
     int section = audioSection;
+
+    std::unique_ptr<PartsView> routing;
+    juce::Label shortcutsInfo;
 
     juce::AudioDeviceSelectorComponent audio;
     juce::Label pluginInfo;
@@ -478,7 +504,6 @@ private:
 
     juce::TextButton accentButtons[numAccentPresets];
     juce::ComboBox zoomBox;
-    juce::ToggleButton canvasTips { "Show hints on the canvas" };
     juce::ToggleButton rememberWindow { "Remember window position and size" };
     juce::ToggleButton lightModeToggle { "Light interface" };
     juce::ComboBox densityBox;
@@ -495,29 +520,6 @@ private:
     juce::File sessionFile;
 };
 
-class PartsView : public juce::Component
-{
-public:
-    explicit PartsView (Engine&);
-
-    void rebuildCombos();
-    void paint (juce::Graphics&) override;
-    void resized() override;
-
-private:
-    struct Row
-    {
-        int index = 0;
-        juce::ComboBox channel;
-        juce::ComboBox device;
-    };
-
-    Engine& engine;
-    juce::OwnedArray<Row> rows;
-    juce::Array<int> deviceIds;
-    juce::StringArray deviceNames;
-};
-
 class MainComponent : public juce::Component,
                       private juce::Timer
 {
@@ -530,7 +532,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
 private:
-    enum Tab { wiring = 0, mix = 1, parts = 2, visual = 3, settings = 4 };
+    enum Tab { wiring = 0, mix = 1, visual = 2, settings = 3 };
 
     void setTab (int index);
     void refreshAll();
@@ -546,7 +548,6 @@ private:
     HeaderBar header;
     std::unique_ptr<GraphView> graphView;
     std::unique_ptr<MixView> mixView;
-    std::unique_ptr<PartsView> partsView;
     std::unique_ptr<VisualView> visualView;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;

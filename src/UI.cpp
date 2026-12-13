@@ -168,10 +168,9 @@ void AppConfig::load()
 {
     juce::PropertiesFile file (settingsOptions());
 
-    zoom = (float) file.getDoubleValue ("uiZoom", 1.0);
+    zoom = (float) file.getDoubleValue ("uiZoom", 1.3);
     accent = file.getIntValue ("accent", 0);
     scanAtStartup = file.getBoolValue ("scanAtStartup", false);
-    showCanvasTips = file.getBoolValue ("showCanvasTips", true);
     rememberWindow = file.getBoolValue ("rememberWindow", true);
     midiChannelFilter = file.getIntValue ("midiChannelFilter", 0);
     midiTranspose = file.getIntValue ("midiTranspose", 0);
@@ -188,7 +187,6 @@ void AppConfig::save()
     file.setValue ("uiZoom", (double) zoom);
     file.setValue ("accent", accent);
     file.setValue ("scanAtStartup", scanAtStartup);
-    file.setValue ("showCanvasTips", showCanvasTips);
     file.setValue ("rememberWindow", rememberWindow);
     file.setValue ("midiChannelFilter", midiChannelFilter);
     file.setValue ("midiTranspose", midiTranspose);
@@ -463,9 +461,9 @@ void SurfaceLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, 
 //==============================================================================
 HeaderBar::HeaderBar()
 {
-    const juce::StringArray names { "Wiring", "Mix", "Parts", "Visual", "Settings" };
+    const juce::StringArray names { "Wiring", "Mix", "Visual", "Settings" };
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         tabs[i].setButtonText (names[i]);
         tabs[i].setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
@@ -522,7 +520,7 @@ void HeaderBar::setActiveTab (int index)
 {
     activeTab = index;
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 4; ++i)
         tabs[i].setToggleState (i == index, juce::dontSendNotification);
 
     repaint();
@@ -551,7 +549,7 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setColour (SCol::dim);
     g.setFont (uiFont (10.5f));
 
-    const int statusX = 520;
+    const int statusX = 440;
     const int statusW = juce::jmax (0, getWidth() - statusX - 146);
 
     if (statusW > 60)
@@ -967,16 +965,6 @@ void GraphView::paint (juce::Graphics& g)
 
     for (auto* node : engine.getNodes())
         paintNode (g, *node, node->getId() == selectedNodeId);
-
-    if (engine.getNodes().size() <= 2 && AppConfig::get().showCanvasTips)
-    {
-        g.setColour (SCol::dim);
-        g.setFont (uiFont (12.0f));
-        g.drawText ("Drag an output dot into another node's input dot. "
-                    "Right-click for device and canvas menus. Double-click empty space to add.",
-                    getLocalBounds().removeFromBottom (30).reduced (16, 0),
-                    juce::Justification::centredLeft, true);
-    }
 }
 
 void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
@@ -1006,7 +994,7 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
                        + (pluginNode->isInstrument() ? juce::String ("  instrument")
                                                      : juce::String ("  effect"));
     else if (node.isInput())
-        subtitle = "audio in + midi";
+        subtitle = "audio in, midi in";
     else if (node.isMidiOutput())
         subtitle = "midi out";
     else
@@ -1347,12 +1335,6 @@ void MixView::paint (juce::Graphics& g)
     g.setColour (SCol::text);
     g.setFont (uiFont (13.0f, true));
     g.drawText ("MIX", 16, 6, 100, 18, juce::Justification::centredLeft);
-
-    g.setColour (SCol::dim);
-    g.setFont (uiFont (11.0f));
-    g.drawText ("meters are pre-fader · M mutes · S solos · master trims the output",
-                getLocalBounds().removeFromTop (30).removeFromRight (juce::jmax (0, getWidth() - 300)),
-                juce::Justification::centredRight, true);
 }
 
 void MixView::resized()
@@ -1463,18 +1445,8 @@ void PartsView::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::bg);
 
-    g.setColour (SCol::text);
-    g.setFont (uiFont (13.0f, true));
-    g.drawText ("PARTS", 16, 6, 100, 18, juce::Justification::centredLeft);
-
-    g.setColour (SCol::dim);
-    g.setFont (uiFont (11.0f));
-    g.drawText ("each part sends one MIDI channel to one device · Omni passes every channel",
-                getLocalBounds().removeFromTop (30).removeFromRight (juce::jmax (0, getWidth() - 90)),
-                juce::Justification::centredRight, true);
-
-    auto area = getLocalBounds().reduced (16, 12);
-    area.removeFromTop (30);
+    auto area = getLocalBounds().reduced (16, 4);
+    area.removeFromTop (18);
 
     const int colGap = 24;
     const int colWidth = (area.getWidth() - colGap) / 2;
@@ -1513,8 +1485,8 @@ void PartsView::paint (juce::Graphics& g)
 
 void PartsView::resized()
 {
-    auto area = getLocalBounds().reduced (16, 12);
-    area.removeFromTop (30);
+    auto area = getLocalBounds().reduced (16, 4);
+    area.removeFromTop (18);
 
     const int colGap = 24;
     const int colWidth = (area.getWidth() - colGap) / 2;
@@ -2001,16 +1973,7 @@ void VisualView::makeDefaultWidgets()
 
 void VisualView::refresh()
 {
-    auto* node = dynamic_cast<PluginNode*> (engine.findNode (engine.getSelectedNode()));
-
-    if (node != nullptr)
-        hint.setText ("Visual · " + node->getName()
-                          + (editMode ? " · editing" : " · touch to play"),
-                      juce::dontSendNotification);
-    else
-        hint.setText (editMode ? "Visual · edit mode"
-                               : "Visual · pick a plugin in Wiring, then Show controls",
-                      juce::dontSendNotification);
+    hint.setText ({}, juce::dontSendNotification);
 
     if (widgets.empty())
     {
@@ -2136,13 +2099,11 @@ void VisualView::refreshSelectionText()
         if (widget->cc >= 0)
             info += "  ·  CC " + juce::String (widget->cc) + " ch " + juce::String (widget->channel);
 
-        hint.setText (info, juce::dontSendNotification);
+        hint.setText ({}, juce::dontSendNotification);
     }
     else
     {
-        hint.setText (editMode ? "Visual · select a widget to edit it"
-                               : "Visual · touch a widget or play the keyboard",
-                      juce::dontSendNotification);
+        hint.setText ({}, juce::dontSendNotification);
     }
 }
 
@@ -2361,15 +2322,6 @@ void VisualView::paint (juce::Graphics& g)
     g.setColour (SCol::line);
     g.drawRoundedRectangle (canvas, 8.0f, 1.0f);
 
-    if (AppConfig::get().showCanvasTips && ! editMode)
-    {
-        g.setColour (SCol::dim.withAlpha (0.7f));
-        g.setFont (uiFont (10.0f));
-        g.drawText ("Touch a widget to play  ·  Edit to add, map or delete",
-                    canvasArea.getX() + 14, canvasArea.getY() + 8, canvasArea.getWidth() - 28, 14,
-                    juce::Justification::centredLeft);
-    }
-
     {
         juce::Graphics::ScopedSaveState state (g);
         g.setOrigin (canvasArea.getPosition());
@@ -2564,6 +2516,10 @@ void VisualView::resized()
     {
         keyboard->setBounds (10, keyboardArea.getY(), juce::jmax (100, getWidth() - 116),
                              keyboardArea.getHeight() - 6);
+
+        // white keys stretch so the keyboard always fills its strip
+        keyboard->setKeyWidth (juce::jmax (8.0f,
+                                           (float) keyboard->getWidth() / 36.0f));
 
         octaveDown.setBounds (getWidth() - 98, keyboardArea.getY() + 26, 88, 26);
         octaveUp.setBounds (getWidth() - 98, keyboardArea.getY() + 56, 88, 26);
@@ -3164,9 +3120,10 @@ SettingsView::SettingsView (Engine& e)
 {
     setOpaque (true);
 
-    const juce::StringArray names { "Audio", "MIDI", "Plugins", "Appearance", "Session", "About" };
+    const juce::StringArray names { "Audio", "MIDI", "Routing", "Plugins",
+                                    "Appearance", "Session", "Shortcuts", "About" };
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 8; ++i)
     {
         nav[i].setButtonText (names[i]);
         nav[i].setClickingTogglesState (true);
@@ -3180,8 +3137,7 @@ SettingsView::SettingsView (Engine& e)
 
     audioHint.setFont (uiFont (10.5f));
     audioHint.setColour (juce::Label::textColourId, SCol::dim);
-    audioHint.setText ("ASIO appears in the device type list once an ASIO driver such as Koord ASIO is installed.",
-                       juce::dontSendNotification);
+    audioHint.setText ({}, juce::dontSendNotification);
     addChildComponent (audioHint);
 
     pluginInfo.setFont (uiFont (12.0f));
@@ -3205,8 +3161,7 @@ SettingsView::SettingsView (Engine& e)
 
     midiHint.setFont (uiFont (10.5f));
     midiHint.setColour (juce::Label::textColourId, SCol::dim);
-    midiHint.setText ("Enable each keyboard Surface should listen to. Learn mappings on the Visual page.",
-                      juce::dontSendNotification);
+    midiHint.setText ({}, juce::dontSendNotification);
     addChildComponent (midiHint);
 
     midiMonitor.setFont (uiFont (10.5f));
@@ -3280,7 +3235,7 @@ SettingsView::SettingsView (Engine& e)
     };
 
     addChildComponent (scanAtLaunch);
-    addChildComponent (canvasTips);    addChildComponent (rememberWindow);
+    addChildComponent (rememberWindow);
     addChildComponent (zoomBox);
     addChildComponent (lightModeToggle);
     addChildComponent (densityBox);
@@ -3388,16 +3343,32 @@ SettingsView::SettingsView (Engine& e)
 
     rebuildPluginPaths();
 
-    canvasTips.setClickingTogglesState (true);
-    canvasTips.setToggleState (AppConfig::get().showCanvasTips, juce::dontSendNotification);
-    canvasTips.onClick = [this]
-    {
-        AppConfig::get().showCanvasTips = canvasTips.getToggleState();
-        AppConfig::get().save();
+    routing = std::make_unique<PartsView> (engine);
+    addChildComponent (*routing);
 
-        if (auto* top = getTopLevelComponent())
-            top->repaint();
-    };
+    shortcutsInfo.setFont (uiFont (12.5f));
+    shortcutsInfo.setColour (juce::Label::textColourId, SCol::text);
+    shortcutsInfo.setJustificationType (juce::Justification::topLeft);
+    shortcutsInfo.setText ("Transport and session\n"
+                           "  Ctrl+S            Save session\n"
+                           "  Ctrl+Shift+S      Save as\n"
+                           "  Ctrl+O            Open session\n"
+                           "  Ctrl+N            New session\n"
+                           "\n"
+                           "Wiring\n"
+                           "  Ctrl+D            Duplicate selected device\n"
+                           "  Delete            Remove selected device\n"
+                           "  B                 Bypass selected device\n"
+                           "  Esc               Deselect\n"
+                           "  Double-click      Add a device\n"
+                           "  Right-click       Device or canvas menu\n"
+                           "\n"
+                           "Visual\n"
+                           "  Delete            Remove selected widget\n"
+                           "  Ctrl+D            Duplicate selected widget\n"
+                           "  Drag corner       Resize widget\n",
+                           juce::dontSendNotification);
+    addChildComponent (shortcutsInfo);
 
     rememberWindow.setClickingTogglesState (true);
     rememberWindow.setToggleState (AppConfig::get().rememberWindow, juce::dontSendNotification);
@@ -3518,9 +3489,9 @@ void SettingsView::rebuildPluginPaths()
 
 void SettingsView::showSection (int index)
 {
-    section = juce::jlimit (0, 5, index);
+    section = juce::jlimit (0, 7, index);
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 8; ++i)
         nav[i].setToggleState (i == section, juce::dontSendNotification);
 
     audio.setVisible (section == audioSection);
@@ -3547,7 +3518,6 @@ void SettingsView::showSection (int index)
         accentButtons[i].setVisible (section == appearanceSection);
 
     zoomBox.setVisible (section == appearanceSection);
-    canvasTips.setVisible (section == appearanceSection);
     rememberWindow.setVisible (section == appearanceSection);
     lightModeToggle.setVisible (section == appearanceSection);
     densityBox.setVisible (section == appearanceSection);
@@ -3561,6 +3531,16 @@ void SettingsView::showSection (int index)
     versionInfo.setVisible (section == aboutSection);
     openDataFolder.setVisible (section == aboutSection);
     openLog.setVisible (section == aboutSection);
+
+    if (routing != nullptr)
+    {
+        routing->setVisible (section == routingSection);
+
+        if (section == routingSection)
+            routing->rebuildCombos();
+    }
+
+    shortcutsInfo.setVisible (section == shortcutsSection);
 
     refresh();
     resized();
@@ -3601,8 +3581,7 @@ void SettingsView::refresh()
 {
     const int count = engine.getKnownPluginCount();
 
-    pluginInfo.setText (juce::String (count) + " device" + (count == 1 ? "" : "s")
-                            + " known. Scanning reads the standard VST3 folders and remembers the result.",
+    pluginInfo.setText (juce::String (count) + " device" + (count == 1 ? "" : "s"),
                         juce::dontSendNotification);
 
     sessionInfo.setText (sessionFile.existsAsFile()
@@ -3620,7 +3599,6 @@ void SettingsView::refresh()
     for (int i = 0; i < numAccentPresets; ++i)
         accentButtons[i].setToggleState (i == AppConfig::get().accent, juce::dontSendNotification);
 
-    canvasTips.setToggleState (AppConfig::get().showCanvasTips, juce::dontSendNotification);
     rememberWindow.setToggleState (AppConfig::get().rememberWindow, juce::dontSendNotification);
     lightModeToggle.setToggleState (AppConfig::get().lightMode, juce::dontSendNotification);
 
@@ -3682,44 +3660,38 @@ void SettingsView::paint (juce::Graphics& g)
     const auto area = contentArea();
 
     juce::String title;
-    juce::String description;
 
     switch (section)
     {
         case audioSection:
             title = "Audio";
-            description = "Driver and interface, sample rate and buffer size.";
             break;
         case midiSection:
             title = "MIDI";
-            description = "Keyboards Surface listens to, input shaping and learned CC mappings.";
+            break;
+        case routingSection:
+            title = "Routing";
             break;
         case pluginsSection:
             title = "Plugins";
-            description = "Scan for VST3 devices, clear the list, or scan automatically on launch.";
             break;
         case appearanceSection:
             title = "Appearance";
-            description = "Accent colour, interface zoom and canvas hints.";
             break;
         case sessionSection:
             title = "Session";
-            description = "Save and load the whole graph together with plugin states.";
+            break;
+        case shortcutsSection:
+            title = "Shortcuts";
             break;
         default:
             title = "About";
-            description = "Surface is a live keyboard host built on JUCE.";
             break;
     }
 
     g.setColour (SCol::text);
     g.setFont (uiFont (15.0f, true));
     g.drawText (title, area.getX(), area.getY(), area.getWidth(), 22,
-                juce::Justification::centredLeft);
-
-    g.setColour (SCol::dim);
-    g.setFont (uiFont (11.0f));
-    g.drawText (description, area.getX(), area.getY() + 24, area.getWidth(), 16,
                 juce::Justification::centredLeft);
 
     if (section == appearanceSection)
@@ -3772,13 +3744,8 @@ void SettingsView::paint (juce::Graphics& g)
         g.setFont (uiFont (11.0f));
         g.drawFittedText ("Surface 0.1.0  ·  JUCE 8  ·  AGPLv3\n"
                           "Pre-fader meters · fan-out graph · VST3 hosting · ASIO\n\n"
-                          "SHORTCUTS\n"
-                          "Ctrl+S save   Ctrl+Shift+S save as   Ctrl+O open   Ctrl+N new\n"
-                          "Ctrl+D duplicate device   Delete remove   B bypass   Esc deselect\n"
-                          "Right-click a device or the canvas for its menu\n"
-                          "Double-click empty canvas to add a device\n\n"
                           "Log: " + engine.getLogFile().getFullPathName(),
-                          area.getX(), area.getY() + 52, area.getWidth(), 200,
+                          area.getX(), area.getY() + 52, area.getWidth(), 120,
                           juce::Justification::topLeft, 12);
     }
 }
@@ -3786,15 +3753,22 @@ void SettingsView::paint (juce::Graphics& g)
 void SettingsView::resized()
 {
     auto navArea = juce::Rectangle<int> (18, 18, 120, getHeight() - 36);
-    const int navHeight = juce::jlimit (24, 32, (navArea.getHeight() - 22) / 6);
+    const int navHeight = juce::jlimit (20, 32, (navArea.getHeight() - 28) / 8);
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < 8; ++i)
     {
         nav[i].setBounds (navArea.getX(), navArea.getY() + i * (navHeight + 4),
                           navArea.getWidth(), navHeight);
     }
 
     const auto area = contentArea();
+
+    if (routing != nullptr)
+        routing->setBounds (area.getX(), area.getY() + 44, area.getWidth(),
+                            juce::jmax (120, area.getHeight() - 60));
+
+    shortcutsInfo.setBounds (area.getX(), area.getY() + 48, area.getWidth(),
+                             juce::jmax (120, area.getHeight() - 70));
 
     audio.setBounds (area.getX(), area.getY() + 52, area.getWidth(),
                      juce::jmax (120, area.getHeight() - 82));
@@ -3837,8 +3811,7 @@ void SettingsView::resized()
                                      swatchWidth, 30);
 
     zoomBox.setBounds (area.getX(), area.getY() + 134, 140, 26);
-    canvasTips.setBounds (area.getX(), area.getY() + 176, 320, 24);
-    rememberWindow.setBounds (area.getX(), area.getY() + 204, 340, 24);
+    rememberWindow.setBounds (area.getX(), area.getY() + 176, 340, 24);
     lightModeToggle.setBounds (area.getX(), area.getY() + 232, 320, 24);
     densityBox.setBounds (area.getX(), area.getY() + 278, 140, 26);
 
@@ -3889,9 +3862,6 @@ MainComponent::MainComponent (Engine& e)
     mixView = std::make_unique<MixView> (engine);
     addChildComponent (*mixView);
 
-    partsView = std::make_unique<PartsView> (engine);
-    addChildComponent (*partsView);
-
     visualView = std::make_unique<VisualView> (engine);
     visualView->onOpenEditor = [this] (int nodeId) { openPluginEditor (nodeId); };
     addChildComponent (*visualView);
@@ -3937,14 +3907,13 @@ MainComponent::~MainComponent()
 
 void MainComponent::setTab (int index)
 {
-    currentTab = juce::jlimit (0, 4, index);
+    currentTab = juce::jlimit (0, 3, index);
 
     if (deviceBrowser != nullptr)
         deviceBrowser->setVisible (false);
 
     graphView->setVisible (currentTab == wiring);
     mixView->setVisible (currentTab == mix);
-    partsView->setVisible (currentTab == parts);
     visualView->setVisible (currentTab == visual);
     settingsView->setVisible (currentTab == settings);
 
@@ -3952,9 +3921,6 @@ void MainComponent::setTab (int index)
 
     if (currentTab == mix)
         mixView->rebuild();
-
-    if (currentTab == parts)
-        partsView->rebuildCombos();
 
     if (currentTab == visual)
         visualView->refresh();
@@ -3979,7 +3945,6 @@ void MainComponent::refreshAll()
 
     graphView->repaint();
     mixView->rebuild();
-    partsView->rebuildCombos();
 
     if (currentTab == visual)
         visualView->refresh();
@@ -3992,7 +3957,9 @@ void MainComponent::openPluginEditor (int nodeId)
 {
     if (pluginWindows.count (nodeId) > 0)
     {
-        pluginWindows[nodeId]->toFront (true);
+        auto& window = pluginWindows[nodeId];
+        window->setVisible (true);
+        window->toFront (true);
         return;
     }
 
@@ -4040,7 +4007,6 @@ void MainComponent::resized()
     const auto content = juce::Rectangle<int> (0, 56, getWidth(), getHeight() - 56);
     graphView->setBounds (content);
     mixView->setBounds (content);
-    partsView->setBounds (content);
     visualView->setBounds (content);
     settingsView->setBounds (content);
 
