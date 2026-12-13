@@ -352,7 +352,7 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
     if (source == nullptr)
         return;
 
-    const juce::ScopedLock lock (midiInLock);
+    const juce::SpinLock::ScopedLockType lock (midiInLock);
     perDeviceMidi[source->getIdentifier()].addEvent (message, 0);
 }
 

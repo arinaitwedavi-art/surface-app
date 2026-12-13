@@ -422,7 +422,7 @@ private:
     juce::MidiBuffer filterScratch;
 
     // per-device MIDI, filled on the MIDI thread and drained by the audio thread
-    juce::CriticalSection midiInLock;
+    juce::SpinLock midiInLock;
     std::map<juce::String, juce::MidiBuffer> perDeviceMidi;
 
     juce::Array<juce::File> extraPluginPaths;
