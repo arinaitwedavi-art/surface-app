@@ -244,6 +244,7 @@ public:
 
     void saveSession (const juce::File&);
     bool loadSession (const juce::File&, juce::String& error);
+    juce::String getLastLoadWarnings() const { return lastLoadWarnings; }
     void newSession();
 
     void scanPlugins (std::function<void()> onFinished);
@@ -405,6 +406,15 @@ private:
     std::unique_ptr<juce::MidiOutput> midiOut;
     juce::String midiOutIdentifier;
     juce::String audioError;
+
+    juce::SpinLock midiOutLock;
+    std::vector<juce::MidiMessage> midiOutQueue;
+
+    juce::String lastLoadWarnings;
+
+    // reused by the audio thread so filtering does not allocate every block
+    std::map<juce::String, juce::MidiBuffer> deviceMidiSnapshot;
+    juce::MidiBuffer filterScratch;
 
     // per-device MIDI, filled on the MIDI thread and drained by the audio thread
     juce::CriticalSection midiInLock;

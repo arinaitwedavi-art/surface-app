@@ -4733,7 +4733,15 @@ void MainComponent::loadSession()
 
                               sessionFile = file;
                               settingsView->setSessionFile (file);
+                              visualView->refresh();
                               refreshAll();
+
+                              const auto warnings = engine.getLastLoadWarnings();
+
+                              if (warnings.isNotEmpty())
+                                  juce::AlertWindow::showMessageBoxAsync (
+                                      juce::MessageBoxIconType::WarningIcon, "Some devices are missing",
+                                      "These devices could not be loaded:\n\n" + warnings);
                           });
 }
 

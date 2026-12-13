@@ -419,6 +419,18 @@ void Engine::applyCc (int cc, int channel, int value)
 
 void Engine::pumpMidiEvents()
 {
+    {
+        std::vector<juce::MidiMessage> pending;
+
+        {
+            const juce::SpinLock::ScopedLockType lock (midiOutLock);
+            pending.swap (midiOutQueue);
+        }
+
+        if (midiOut != nullptr)
+            for (const auto& message : pending)
+                midiOut->sendMessageNow (message);
+    }
     auto read = midiReadIndex.load (std::memory_order_relaxed);
     const auto write = midiWriteIndex.load (std::memory_order_acquire);
 
@@ -787,22 +799,22 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
 
 namespace
 {
-void filterMidiByChannel (juce::MidiBuffer& buffer, int channel)
+void filterMidiByChannel (juce::MidiBuffer& buffer, juce::MidiBuffer& scratch, int channel)
 {
-    if (channel <= 0)
+    if (channel <= 0 || buffer.isEmpty())
         return;
 
-    juce::MidiBuffer filtered;
+    scratch.clear();
 
     for (const auto metadata : buffer)
     {
         const auto message = metadata.getMessage();
 
         if (message.getChannel() == 0 || message.getChannel() == channel)
-            filtered.addEvent (message, metadata.samplePosition);
+            scratch.addEvent (message, metadata.samplePosition);
     }
 
-    buffer.swapWith (filtered);
+    buffer.swapWith (scratch);
 }
 } // namespace
 
@@ -817,12 +829,14 @@ void Engine::processGraph (int numSamples)
         if (entry.node->isMidiInput())
             hasMidiInputNodes = true;
 
-    // drain per-device MIDI once per block
-    std::map<juce::String, juce::MidiBuffer> deviceMidi;
+    // drain per-device MIDI once per block, without blocking the audio thread
+    deviceMidiSnapshot.clear();
 
     {
-        const juce::ScopedLock lock (midiInLock);
-        deviceMidi.swap (perDeviceMidi);
+        const juce::SpinLock::ScopedTryLockType lock (midiInLock);
+
+        if (lock.isLocked())
+            deviceMidiSnapshot.swap (perDeviceMidi);
     }
 
     // which MIDI channel each device listens on, taken from the part rows
@@ -892,15 +906,15 @@ void Engine::processGraph (int numSamples)
         {
             if (auto* midiNode = dynamic_cast<MidiInputNode*> (node))
             {
-                const auto found = deviceMidi.find (midiNode->getDeviceId());
+                const auto found = deviceMidiSnapshot.find (midiNode->getDeviceId());
 
-                if (found != deviceMidi.end())
+                if (found != deviceMidiSnapshot.end())
                     node->midiBuffer.addEvents (found->second, 0, -1, 0);
             }
         }
 
         // a part's channel must shape the MIDI before the device sees it
-        filterMidiByChannel (node->midiBuffer, channelFor (nodeId));
+        filterMidiByChannel (node->midiBuffer, filterScratch, channelFor (nodeId));
 
         if (node->isOutput())
         {
@@ -914,9 +928,9 @@ void Engine::processGraph (int numSamples)
                 node->process (node->buffer, node->midiBuffer);
         }
 
-        if (node->isMidiOutput() && midiOut != nullptr)
+        if (node->isMidiOutput())
             for (const auto metadata : node->midiBuffer)
-                midiOut->sendMessageNow (metadata.getMessage());
+                sendMidiOut (metadata.getMessage());
 
         node->updatePeak (node->buffer, numSamples);
 
@@ -1085,28 +1099,28 @@ juce::StringArray Engine::getMidiOutputDevices() const
 
 void Engine::setMidiOutputDevice (const juce::String& identifier)
 {
-    const juce::SpinLock::ScopedLockType lock (graphLock);
+    // open the port first: holding the graph lock across device creation makes
+    // the audio thread drop blocks for as long as the driver takes
+    std::unique_ptr<juce::MidiOutput> opened;
 
-    midiOutIdentifier = identifier;
-    midiOut = nullptr;
-
-    if (identifier.isEmpty())
-        return;
-
-    for (const auto& device : juce::MidiOutput::getAvailableDevices())
+    if (identifier.isNotEmpty())
     {
-        if (device.identifier != identifier)
-            continue;
+        for (const auto& device : juce::MidiOutput::getAvailableDevices())
+        {
+            if (device.identifier != identifier)
+                continue;
 
-        midiOut = juce::MidiOutput::openDevice (device.identifier);
+            opened = juce::MidiOutput::openDevice (device.identifier);
 
-        if (midiOut != nullptr)
-            juce::Logger::writeToLog ("[surface] midi out opened: " + device.name);
-        else
-            juce::Logger::writeToLog ("[surface] midi out failed: " + device.name);
-
-        break;
+            juce::Logger::writeToLog (opened != nullptr ? "[surface] midi out opened: " + device.name
+                                                        : "[surface] midi out failed: " + device.name);
+            break;
+        }
     }
+
+    const juce::SpinLock::ScopedLockType lock (graphLock);
+    midiOutIdentifier = identifier;
+    midiOut = std::move (opened);
 }
 
 juce::String Engine::getMidiOutputDevice() const
@@ -1116,13 +1130,11 @@ juce::String Engine::getMidiOutputDevice() const
 
 void Engine::sendMidiOut (const juce::MidiMessage& message)
 {
-    if (midiOut == nullptr)
-        return;
+    // never block or do device I/O here: the audio thread calls this too
+    const juce::SpinLock::ScopedTryLockType lock (midiOutLock);
 
-    const juce::SpinLock::ScopedTryLockType lock (graphLock);
-
-    if (lock.isLocked())
-        midiOut->sendMessageNow (message);
+    if (lock.isLocked() && midiOutQueue.size() < 512)
+        midiOutQueue.push_back (message);
 }
 
 int Engine::addPlugin (const juce::PluginDescription& description, juce::String& error)
@@ -1293,7 +1305,9 @@ int Engine::duplicateNode (int nodeId)
     }
 
     juce::MemoryBlock state;
+    source->getInstance()->suspendProcessing (true);
     source->getInstance()->getStateInformation (state);
+    source->getInstance()->suspendProcessing (false);
 
     if (state.getSize() > 0)
         instance->setStateInformation (state.getData(), (int) state.getSize());
@@ -1586,6 +1600,7 @@ void Engine::saveSession (const juce::File& file)
         bool muted = false;
         bool soloed = false;
         juce::uint32 colour = 0;
+        PluginNode* plugin = nullptr;   // state is read outside the graph lock
     };
 
     std::vector<SavedNode> savedNodes;
@@ -1635,10 +1650,7 @@ void Engine::saveSession (const juce::File& file)
             if (auto descriptionXml = pluginNode->getDescription().createXml())
                 saved.description = descriptionXml->toString (juce::XmlElement::TextFormat().singleLine());
 
-            juce::MemoryBlock state;
-            pluginNode->getInstance()->getStateInformation (state);
-            saved.state = state.toBase64Encoding();
-
+            saved.plugin = pluginNode;
             saved.gain = pluginNode->gain.load (std::memory_order_relaxed);
             saved.muted = pluginNode->muted.load (std::memory_order_relaxed);
             saved.soloed = pluginNode->soloed.load (std::memory_order_relaxed);
@@ -1648,6 +1660,21 @@ void Engine::saveSession (const juce::File& file)
         }
 
         savedConnections = connections;
+    }
+
+    // reading plugin state under the graph lock stalls the audio thread on every
+    // autosave, so it happens here with the plugin briefly suspended instead
+    for (auto& saved : savedNodes)
+    {
+        if (saved.plugin == nullptr || saved.plugin->getInstance() == nullptr)
+            continue;
+
+        auto* instance = saved.plugin->getInstance();
+        instance->suspendProcessing (true);
+        juce::MemoryBlock state;
+        instance->getStateInformation (state);
+        instance->suspendProcessing (false);
+        saved.state = state.toBase64Encoding();
     }
 
     juce::ValueTree tree ("SurfaceSession");
@@ -1726,9 +1753,18 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
         return false;
     }
 
-    newSession();
+    // build everything first, so a bad file cannot wipe the rig that is open
+    struct Pending
+    {
+        int id = 0;
+        juce::Point<int> position;
+        std::unique_ptr<Node> node;
+    };
 
+    std::vector<Pending> pending;
     std::vector<std::pair<int, int>> savedConnections;
+    std::vector<std::pair<int, std::pair<int, int>>> savedParts;   // index, {node, channel}
+    juce::StringArray missing;
     int highestId = 1;
 
     for (int i = 0; i < xml->getNumChildElements(); ++i)
@@ -1739,57 +1775,49 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
 
         if (child->hasTagName ("Node"))
         {
-            if (child->getStringAttribute ("type") == "midiin")
+            const auto type = child->getStringAttribute ("type");
+
+            if (type == "midiin" || type == "midiout")
             {
-                const int id = child->getIntAttribute ("id", nextId);
+                const int id = child->getIntAttribute ("id", 1);
                 highestId = juce::jmax (highestId, id);
 
-                auto node = std::make_unique<MidiInputNode> (id,
-                                                             child->getStringAttribute ("device"),
-                                                             child->getStringAttribute ("name", "MIDI In"));
+                std::unique_ptr<Node> node;
+
+                if (type == "midiin")
+                    node = std::make_unique<MidiInputNode> (id,
+                                                            child->getStringAttribute ("device"),
+                                                            child->getStringAttribute ("name", "MIDI In"));
+                else
+                    node = std::make_unique<MidiOutputNode> (id);
+
                 node->prepare (sampleRate, blockSize);
 
-                {
-                    const juce::SpinLock::ScopedLockType lock (graphLock);
-                    positions[id] = { child->getIntAttribute ("x", 300),
-                                      child->getIntAttribute ("y", 150) };
-                    entries.push_back ({ id, std::move (node) });
-                }
-
-                continue;
-            }
-
-            if (child->getStringAttribute ("type") == "midiout")
-            {
-                const int id = child->getIntAttribute ("id", nextId);
-                highestId = juce::jmax (highestId, id);
-
-                auto node = std::make_unique<MidiOutputNode> (id);
-                node->prepare (sampleRate, blockSize);
-
-                {
-                    const juce::SpinLock::ScopedLockType lock (graphLock);
-                    positions[id] = { child->getIntAttribute ("x", 300),
-                                      child->getIntAttribute ("y", 150) };
-                    entries.push_back ({ id, std::move (node) });
-                }
-
+                Pending item;
+                item.id = id;
+                item.position = { child->getIntAttribute ("x", 300), child->getIntAttribute ("y", 150) };
+                item.node = std::move (node);
+                pending.push_back (std::move (item));
                 continue;
             }
 
             auto descriptionXml = juce::XmlDocument::parse (child->getStringAttribute ("description"));
-            if (descriptionXml == nullptr)
-                continue;
 
             juce::PluginDescription description;
-            if (! description.loadFromXml (*descriptionXml))
+            if (descriptionXml == nullptr || ! description.loadFromXml (*descriptionXml))
+            {
+                missing.add ("unknown device");
                 continue;
+            }
 
             juce::String loadError;
             auto instance = formatManager.createPluginInstance (description, sampleRate, blockSize, loadError);
+
             if (instance == nullptr)
             {
-                juce::Logger::writeToLog ("[surface] session plugin failed: " + loadError);
+                missing.add (description.name);
+                juce::Logger::writeToLog ("[surface] session plugin failed: " + description.name
+                                          + " - " + loadError);
                 continue;
             }
 
@@ -1798,13 +1826,12 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
             if (state.getSize() > 0)
                 instance->setStateInformation (state.getData(), (int) state.getSize());
 
-            const int id = child->getIntAttribute ("id", nextId);
+            const int id = child->getIntAttribute ("id", 1);
             highestId = juce::jmax (highestId, id);
 
             auto node = std::make_unique<PluginNode> (id, std::move (instance), colourForNode (id));
             node->prepare (sampleRate, blockSize);
-            node->gain.store ((float) child->getDoubleAttribute ("gain", 1.0),
-                              std::memory_order_relaxed);
+            node->gain.store ((float) child->getDoubleAttribute ("gain", 1.0), std::memory_order_relaxed);
             node->muted.store (child->getBoolAttribute ("muted", false), std::memory_order_relaxed);
             node->soloed.store (child->getBoolAttribute ("soloed", false), std::memory_order_relaxed);
 
@@ -1813,12 +1840,11 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
             if (storedColour != 0)
                 node->setColour (juce::Colour (storedColour));
 
-            {
-                const juce::SpinLock::ScopedLockType lock (graphLock);
-                positions[id] = { child->getIntAttribute ("x", 300),
-                                  child->getIntAttribute ("y", 150) };
-                entries.push_back ({ id, std::move (node) });
-            }
+            Pending item;
+            item.id = id;
+            item.position = { child->getIntAttribute ("x", 300), child->getIntAttribute ("y", 150) };
+            item.node = std::move (node);
+            pending.push_back (std::move (item));
         }
         else if (child->hasTagName ("Connection"))
         {
@@ -1830,19 +1856,43 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
             const int index = child->getIntAttribute ("index", -1);
 
             if (juce::isPositiveAndBelow (index, numParts))
-            {
-                partNode[(size_t) index].store (child->getIntAttribute ("node", -1),
-                                                std::memory_order_relaxed);
-                partChannel[(size_t) index].store (child->getIntAttribute ("channel", 0),
-                                                   std::memory_order_relaxed);
-            }
+                savedParts.push_back ({ index, { child->getIntAttribute ("node", -1),
+                                                 child->getIntAttribute ("channel", 0) } });
         }
     }
 
+    lastLoadWarnings = missing.joinIntoString (", ");
+
+    if (! missing.isEmpty())
+        juce::Logger::writeToLog ("[surface] session missing plugins: " + lastLoadWarnings);
+
+    // nothing at all could be rebuilt: keep the current rig and say why
+    if (pending.empty() && ! missing.isEmpty())
+    {
+        error = "Could not load: " + lastLoadWarnings;
+        return false;
+    }
+
+    newSession();
+
     {
         const juce::SpinLock::ScopedLockType lock (graphLock);
+
+        for (auto& item : pending)
+        {
+            positions[item.id] = item.position;
+            entries.push_back ({ item.id, std::move (item.node) });
+        }
+
         connections = savedConnections;
         nextId = highestId + 1;
+
+        for (const auto& part : savedParts)
+        {
+            partNode[(size_t) part.first].store (part.second.first, std::memory_order_relaxed);
+            partChannel[(size_t) part.first].store (part.second.second, std::memory_order_relaxed);
+        }
+
         rebuildOrder();
     }
 
