@@ -1355,8 +1355,41 @@ float Engine::getMeter (int nodeId, int channel) const
 
 juce::Point<int> Engine::defaultPositionForNewNode() const
 {
-    const int count = (int) entries.size();
-    return { 300 + (count % 3) * 40, 120 + (count / 3) * 40 };
+    // step down until the spot is free, so a new device never lands on top of one
+    constexpr int nodeWidth = 168;
+    constexpr int nodeHeight = 72;
+    constexpr int step = 96;
+
+    juce::Point<int> candidate { 300, 110 };
+
+    for (int attempt = 0; attempt < 24; ++attempt)
+    {
+        bool clashes = false;
+
+        for (const auto& entry : entries)
+        {
+            const auto found = positions.find (entry.id);
+
+            if (found == positions.end())
+                continue;
+
+            const juce::Rectangle<int> existing (found->second.x - 8, found->second.y - 8,
+                                                 nodeWidth + 16, nodeHeight + 16);
+
+            if (existing.contains (candidate))
+            {
+                clashes = true;
+                break;
+            }
+        }
+
+        if (! clashes)
+            return candidate;
+
+        candidate.y += step;
+    }
+
+    return candidate;
 }
 
 juce::Colour Engine::colourForNode (int index) const
@@ -1455,6 +1488,7 @@ void Engine::saveSession (const juce::File& file)
         juce::Point<int> position;
         juce::String description;
         juce::String state;
+        juce::String type;          // "plugin" or "midiout"
         float gain = 1.0f;
         bool muted = false;
         bool soloed = false;
@@ -1468,11 +1502,23 @@ void Engine::saveSession (const juce::File& file)
 
         for (const auto& entry : entries)
         {
+            if (entry.node->isMidiOutput())
+            {
+                SavedNode saved;
+                saved.id = entry.id;
+                saved.type = "midiout";
+                const auto position = positions.find (entry.id);
+                saved.position = position != positions.end() ? position->second : juce::Point<int>();
+                savedNodes.push_back (std::move (saved));
+                continue;
+            }
+
             auto* pluginNode = dynamic_cast<PluginNode*> (entry.node.get());
             if (pluginNode == nullptr || pluginNode->getInstance() == nullptr)
                 continue;
 
             SavedNode saved;
+            saved.type = "plugin";
             saved.id = entry.id;
             const auto position = positions.find (entry.id);
             saved.position = position != positions.end() ? position->second : juce::Point<int>();
@@ -1501,6 +1547,7 @@ void Engine::saveSession (const juce::File& file)
     {
         juce::ValueTree nodeTree ("Node");
         nodeTree.setProperty ("id", saved.id, nullptr);
+        nodeTree.setProperty ("type", saved.type, nullptr);
         nodeTree.setProperty ("x", saved.position.x, nullptr);
         nodeTree.setProperty ("y", saved.position.y, nullptr);
         nodeTree.setProperty ("description", saved.description, nullptr);
@@ -1567,6 +1614,24 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
 
         if (child->hasTagName ("Node"))
         {
+            if (child->getStringAttribute ("type") == "midiout")
+            {
+                const int id = child->getIntAttribute ("id", nextId);
+                highestId = juce::jmax (highestId, id);
+
+                auto node = std::make_unique<MidiOutputNode> (id);
+                node->prepare (sampleRate, blockSize);
+
+                {
+                    const juce::SpinLock::ScopedLockType lock (graphLock);
+                    positions[id] = { child->getIntAttribute ("x", 300),
+                                      child->getIntAttribute ("y", 150) };
+                    entries.push_back ({ id, std::move (node) });
+                }
+
+                continue;
+            }
+
             auto descriptionXml = juce::XmlDocument::parse (child->getStringAttribute ("description"));
             if (descriptionXml == nullptr)
                 continue;
