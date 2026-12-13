@@ -13,16 +13,21 @@ namespace surface
 
 namespace SCol
 {
-inline const juce::Colour bg { 0xff0e1113 };
-inline const juce::Colour panel { 0xff151a1d };
-inline const juce::Colour panelAlt { 0xff1a2024 };
-inline const juce::Colour line { 0xff252d31 };
-inline const juce::Colour text { 0xffd7dee1 };
-inline const juce::Colour dim { 0xff7c8a90 };
+inline juce::Colour bg { 0xff0e1113 };
+inline juce::Colour panel { 0xff151a1d };
+inline juce::Colour panelAlt { 0xff1a2024 };
+inline juce::Colour line { 0xff252d31 };
+inline juce::Colour text { 0xffd7dee1 };
+inline juce::Colour dim { 0xff7c8a90 };
 inline juce::Colour accent { 0xff2dd4bf };
 inline juce::Colour accentDim { 0xff1d6e66 };
-inline const juce::Colour warn { 0xffef6b6b };
+inline juce::Colour warn { 0xffef6b6b };
 } // namespace SCol
+
+void applyTheme (bool lightMode);
+
+// re-applies palette colours to components that captured a colour when they were built
+void restyleTree (juce::Component& root);
 
 struct AccentPreset
 {
@@ -51,6 +56,8 @@ struct AppConfig
     int midiChannelFilter = 0;
     int midiTranspose = 0;
     int velocityCurve = 0;
+    bool lightMode = false;
+    int density = 1;   // 0 compact, 1 normal, 2 roomy
 };
 
 class WindowHost
@@ -197,11 +204,15 @@ public:
     void refresh();
 
 private:
+    bool isMaster() const noexcept { return nodeId < 0; }
+
     Engine& engine;
     int nodeId;
     juce::String name;
     juce::Colour accent;
     juce::Slider fader;
+    juce::TextButton muteButton { "M" };
+    juce::TextButton soloButton { "S" };
     float meterL = 0.0f;
     float meterR = 0.0f;
 };
@@ -344,6 +355,9 @@ private:
     juce::Label modLabel;
     juce::Slider pitch;
     juce::Slider mod;
+    juce::TextButton octaveDown { "Oct -" };
+    juce::TextButton octaveUp { "Oct +" };
+    int octaveShift = 0;
     std::unique_ptr<juce::MidiKeyboardComponent> keyboard;
 };
 
@@ -443,6 +457,8 @@ private:
     juce::ComboBox zoomBox;
     juce::ToggleButton canvasTips { "Show hints on the canvas" };
     juce::ToggleButton rememberWindow { "Remember window position and size" };
+    juce::ToggleButton lightModeToggle { "Light interface" };
+    juce::ComboBox densityBox;
 
     juce::TextButton save { "Save" };
     juce::TextButton saveAs { "Save as..." };

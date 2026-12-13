@@ -45,6 +45,8 @@ public:
 
     std::atomic<float> gain { 1.0f };
     std::atomic<bool> bypassed { false };
+    std::atomic<bool> muted { false };
+    std::atomic<bool> soloed { false };
 
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midiBuffer;
@@ -156,6 +158,19 @@ public:
     void renameNode (int nodeId, const juce::String& newName);
     void setNodeBypassed (int nodeId, bool shouldBypass);
     bool isNodeBypassed (int nodeId) const;
+    void setNodeMuted (int nodeId, bool shouldMute);
+    bool isNodeMuted (int nodeId) const;
+    void setNodeSoloed (int nodeId, bool shouldSolo);
+    bool isNodeSoloed (int nodeId) const;
+    bool anyNodeSoloed() const;
+    void clearSolo();
+
+    void setNodeGain (int nodeId, float newGain);
+    float getNodeGain (int nodeId) const;
+
+    void setMasterGain (float newGain) noexcept { masterGain.store (newGain); }
+    float getMasterGain() const noexcept { return masterGain.load(); }
+    float getMasterPeak (int channel) const;
     int duplicateNode (int nodeId);
     bool connectNodes (int from, int to);
     void disconnectNodes (int from, int to);
@@ -295,6 +310,10 @@ private:
     std::atomic<int> midiChannelFilter { 0 };
     std::atomic<int> midiTranspose { 0 };
     std::atomic<int> velocityCurve { 0 };
+
+    std::atomic<float> masterGain { 1.0f };
+    std::atomic<float> masterPeakL { 0.0f };
+    std::atomic<float> masterPeakR { 0.0f };
 
     juce::AudioDeviceManager devices;
     juce::MidiMessageCollector midiCollector;

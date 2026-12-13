@@ -248,6 +248,8 @@ public:
 
         auto& config = AppConfig::get();
 
+        applyTheme (config.lightMode);
+
         look = std::make_unique<SurfaceLookAndFeel>();
         juce::LookAndFeel::setDefaultLookAndFeel (look.get());
 

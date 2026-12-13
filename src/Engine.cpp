@@ -703,6 +703,12 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
     outputBuffer.clear();
     processGraph (numSamples);
 
+    outputBuffer.applyGain (masterGain.load (std::memory_order_relaxed));
+
+    masterPeakL.store (outputBuffer.getMagnitude (0, 0, numSamples), std::memory_order_relaxed);
+    masterPeakR.store (outputBuffer.getMagnitude (juce::jmin (1, outputBuffer.getNumChannels() - 1), 0, numSamples),
+                       std::memory_order_relaxed);
+
     for (int ch = 0; ch < juce::jmin (2, numOutputChannels); ++ch)
         if (outputChannelData[ch] != nullptr)
             juce::FloatVectorOperations::copy (outputChannelData[ch],
@@ -712,6 +718,8 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
 
 void Engine::processGraph (int numSamples)
 {
+    const bool soloActive = anyNodeSoloed();
+
     for (int nodeId : order)
     {
         auto* node = findNode (nodeId);
@@ -763,7 +771,18 @@ void Engine::processGraph (int numSamples)
         }
 
         node->updatePeak (node->buffer, numSamples);
-        node->buffer.applyGain (node->gain.load (std::memory_order_relaxed));
+
+        float nodeGain = node->gain.load (std::memory_order_relaxed);
+
+        if (node->muted.load (std::memory_order_relaxed))
+            nodeGain = 0.0f;
+        else if (soloActive
+                 && ! node->soloed.load (std::memory_order_relaxed)
+                 && ! node->isInput()
+                 && ! node->isOutput())
+            nodeGain = 0.0f;
+
+        node->buffer.applyGain (nodeGain);
     }
 }
 
@@ -927,6 +946,70 @@ bool Engine::isNodeBypassed (int nodeId) const
     return false;
 }
 
+void Engine::setNodeMuted (int nodeId, bool shouldMute)
+{
+    // no graph notification: mixes poll this state, and rebuilding strips
+    // from inside a strip's own click handler would delete it mid-callback
+    if (auto* node = findNode (nodeId))
+        node->muted.store (shouldMute, std::memory_order_relaxed);
+}
+
+bool Engine::isNodeMuted (int nodeId) const
+{
+    if (auto* node = findNode (nodeId))
+        return node->muted.load (std::memory_order_relaxed);
+
+    return false;
+}
+
+void Engine::setNodeSoloed (int nodeId, bool shouldSolo)
+{
+    if (auto* node = findNode (nodeId))
+        node->soloed.store (shouldSolo, std::memory_order_relaxed);
+}
+
+bool Engine::isNodeSoloed (int nodeId) const
+{
+    if (auto* node = findNode (nodeId))
+        return node->soloed.load (std::memory_order_relaxed);
+
+    return false;
+}
+
+bool Engine::anyNodeSoloed() const
+{
+    for (const auto& entry : entries)
+        if (entry.node->soloed.load (std::memory_order_relaxed))
+            return true;
+
+    return false;
+}
+
+void Engine::clearSolo()
+{
+    for (auto& entry : entries)
+        entry.node->soloed.store (false, std::memory_order_relaxed);
+}
+
+void Engine::setNodeGain (int nodeId, float newGain)
+{
+    if (auto* node = findNode (nodeId))
+        node->gain.store (newGain, std::memory_order_relaxed);
+}
+
+float Engine::getNodeGain (int nodeId) const
+{
+    if (auto* node = findNode (nodeId))
+        return node->gain.load (std::memory_order_relaxed);
+
+    return 1.0f;
+}
+
+float Engine::getMasterPeak (int channel) const
+{
+    return (channel == 0 ? masterPeakL : masterPeakR).load (std::memory_order_relaxed);
+}
+
 int Engine::duplicateNode (int nodeId)
 {
     auto* source = dynamic_cast<PluginNode*> (findNode (nodeId));
@@ -956,6 +1039,8 @@ int Engine::duplicateNode (int nodeId)
     copy->prepare (sampleRate, blockSize);
     copy->gain.store (source->gain.load (std::memory_order_relaxed));
     copy->bypassed.store (source->bypassed.load (std::memory_order_relaxed));
+    copy->muted.store (source->muted.load (std::memory_order_relaxed));
+    copy->soloed.store (source->soloed.load (std::memory_order_relaxed));
     copy->setName (source->getName() + " copy");
 
     {
@@ -1121,6 +1206,9 @@ void Engine::saveSession (const juce::File& file)
         juce::Point<int> position;
         juce::String description;
         juce::String state;
+        float gain = 1.0f;
+        bool muted = false;
+        bool soloed = false;
     };
 
     std::vector<SavedNode> savedNodes;
@@ -1147,6 +1235,10 @@ void Engine::saveSession (const juce::File& file)
             pluginNode->getInstance()->getStateInformation (state);
             saved.state = state.toBase64Encoding();
 
+            saved.gain = pluginNode->gain.load (std::memory_order_relaxed);
+            saved.muted = pluginNode->muted.load (std::memory_order_relaxed);
+            saved.soloed = pluginNode->soloed.load (std::memory_order_relaxed);
+
             savedNodes.push_back (std::move (saved));
         }
 
@@ -1164,6 +1256,9 @@ void Engine::saveSession (const juce::File& file)
         nodeTree.setProperty ("y", saved.position.y, nullptr);
         nodeTree.setProperty ("description", saved.description, nullptr);
         nodeTree.setProperty ("state", saved.state, nullptr);
+        nodeTree.setProperty ("gain", (double) saved.gain, nullptr);
+        nodeTree.setProperty ("muted", saved.muted, nullptr);
+        nodeTree.setProperty ("soloed", saved.soloed, nullptr);
         tree.appendChild (nodeTree, nullptr);
     }
 
@@ -1235,6 +1330,10 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
 
             auto node = std::make_unique<PluginNode> (id, std::move (instance), colourForNode (id));
             node->prepare (sampleRate, blockSize);
+            node->gain.store ((float) child->getDoubleAttribute ("gain", 1.0),
+                              std::memory_order_relaxed);
+            node->muted.store (child->getBoolAttribute ("muted", false), std::memory_order_relaxed);
+            node->soloed.store (child->getBoolAttribute ("soloed", false), std::memory_order_relaxed);
 
             {
                 const juce::SpinLock::ScopedLockType lock (graphLock);

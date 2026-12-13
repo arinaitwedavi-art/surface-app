@@ -41,6 +41,102 @@ const AccentPreset& getAccentPreset (int index)
     return accentPresets[juce::jlimit (0, numAccentPresets - 1, index)];
 }
 
+void applyTheme (bool lightMode)
+{
+    if (lightMode)
+    {
+        SCol::bg = juce::Colour (0xfff2f5f6);
+        SCol::panel = juce::Colour (0xffffffff);
+        SCol::panelAlt = juce::Colour (0xffe9edee);
+        SCol::line = juce::Colour (0xffccd4d8);
+        SCol::text = juce::Colour (0xff16202a);
+        SCol::dim = juce::Colour (0xff5f6f78);
+        SCol::warn = juce::Colour (0xffd24444);
+    }
+    else
+    {
+        SCol::bg = juce::Colour (0xff0e1113);
+        SCol::panel = juce::Colour (0xff151a1d);
+        SCol::panelAlt = juce::Colour (0xff1a2024);
+        SCol::line = juce::Colour (0xff252d31);
+        SCol::text = juce::Colour (0xffd7dee1);
+        SCol::dim = juce::Colour (0xff7c8a90);
+        SCol::warn = juce::Colour (0xffef6b6b);
+    }
+}
+
+namespace
+{
+void restyleChildren (juce::Component& root)
+{
+    for (auto* child : root.getChildren())
+    {
+        if (child == nullptr)
+            continue;
+
+        if (auto* label = dynamic_cast<juce::Label*> (child))
+        {
+            if (! child->getProperties().contains ("surfaceRole"))
+                child->getProperties().set ("surfaceRole",
+                                            label->findColour (juce::Label::textColourId)
+                                                     .getPerceivedBrightness() > 0.55f
+                                                ? "primary" : "secondary");
+
+            const bool primary = child->getProperties()["surfaceRole"].toString() == "primary";
+            label->setColour (juce::Label::textColourId, primary ? SCol::text : SCol::dim);
+        }
+        else if (auto* button = dynamic_cast<juce::Button*> (child))
+        {
+            button->setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
+            button->setColour (juce::TextButton::textColourOffId, SCol::text);
+            button->setColour (juce::TextButton::textColourOnId, SCol::text);
+            button->setColour (juce::ToggleButton::textColourId, SCol::text);
+            button->setColour (juce::ToggleButton::tickColourId, SCol::accent);
+        }
+        else if (auto* box = dynamic_cast<juce::ComboBox*> (child))
+        {
+            box->setColour (juce::ComboBox::backgroundColourId, SCol::panelAlt);
+            box->setColour (juce::ComboBox::outlineColourId, SCol::line);
+            box->setColour (juce::ComboBox::textColourId, SCol::text);
+            box->setColour (juce::ComboBox::arrowColourId, SCol::dim);
+        }
+        else if (auto* editor = dynamic_cast<juce::TextEditor*> (child))
+        {
+            editor->setColour (juce::TextEditor::backgroundColourId, SCol::panelAlt);
+            editor->setColour (juce::TextEditor::textColourId, SCol::text);
+            editor->setColour (juce::TextEditor::outlineColourId, SCol::line);
+            editor->setColour (juce::TextEditor::focusedOutlineColourId, SCol::accent);
+        }
+        else if (auto* list = dynamic_cast<juce::ListBox*> (child))
+        {
+            list->setColour (juce::ListBox::backgroundColourId, SCol::panel);
+            list->setColour (juce::ListBox::outlineColourId, SCol::line);
+            list->setColour (juce::ListBox::textColourId, SCol::text);
+        }
+        else if (auto* keys = dynamic_cast<juce::MidiKeyboardComponent*> (child))
+        {
+            keys->setColour (juce::MidiKeyboardComponent::whiteNoteColourId, SCol::panelAlt);
+            keys->setColour (juce::MidiKeyboardComponent::blackNoteColourId, SCol::bg);
+            keys->setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, SCol::line);
+        }
+        else if (auto* slider = dynamic_cast<juce::Slider*> (child))
+        {
+            slider->setColour (juce::Slider::thumbColourId, SCol::accent);
+            slider->setColour (juce::Slider::trackColourId, SCol::accentDim);
+            slider->setColour (juce::Slider::backgroundColourId, SCol::line);
+        }
+
+        restyleChildren (*child);
+    }
+}
+} // namespace
+
+void restyleTree (juce::Component& root)
+{
+    restyleChildren (root);
+    root.repaint();
+}
+
 void applyAccent (int index)
 {
     const auto& preset = getAccentPreset (index);
@@ -80,6 +176,8 @@ void AppConfig::load()
     midiChannelFilter = file.getIntValue ("midiChannelFilter", 0);
     midiTranspose = file.getIntValue ("midiTranspose", 0);
     velocityCurve = file.getIntValue ("velocityCurve", 0);
+    lightMode = file.getBoolValue ("lightMode", false);
+    density = file.getIntValue ("density", 1);
 }
 
 void AppConfig::save()
@@ -94,6 +192,8 @@ void AppConfig::save()
     file.setValue ("midiChannelFilter", midiChannelFilter);
     file.setValue ("midiTranspose", midiTranspose);
     file.setValue ("velocityCurve", velocityCurve);
+    file.setValue ("lightMode", lightMode);
+    file.setValue ("density", density);
     file.saveIfNeeded();
 }
 
@@ -1063,7 +1163,12 @@ bool GraphView::keyPressed (const juce::KeyPress& key)
 ChannelStrip::ChannelStrip (Engine& e, int id)
     : engine (e), nodeId (id)
 {
-    if (auto* node = engine.findNode (id))
+    if (isMaster())
+    {
+        name = "Master";
+        accent = SCol::accent;
+    }
+    else if (auto* node = engine.findNode (id))
     {
         name = node->getName();
         accent = node->getColour();
@@ -1072,28 +1177,87 @@ ChannelStrip::ChannelStrip (Engine& e, int id)
     fader.setSliderStyle (juce::Slider::LinearVertical);
     fader.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     fader.setRange (0.0, 1.5, 0.001);
-    fader.setValue (1.0, juce::dontSendNotification);
     fader.setColour (juce::Slider::thumbColourId, accent);
 
-    if (auto* node = engine.findNode (id))
-        fader.setValue (node->gain.load (std::memory_order_relaxed), juce::dontSendNotification);
+    if (isMaster())
+        fader.setValue (engine.getMasterGain(), juce::dontSendNotification);
+    else
+        fader.setValue (engine.getNodeGain (id), juce::dontSendNotification);
+
     fader.onValueChange = [this]
     {
-        if (auto* node = engine.findNode (nodeId))
-            node->gain.store ((float) fader.getValue(), std::memory_order_relaxed);
+        if (isMaster())
+            engine.setMasterGain ((float) fader.getValue());
+        else
+            engine.setNodeGain (nodeId, (float) fader.getValue());
     };
     addAndMakeVisible (fader);
+
+    muteButton.setColour (juce::TextButton::buttonOnColourId, SCol::warn.withAlpha (0.5f));
+    muteButton.setClickingTogglesState (true);
+    muteButton.setTooltip ("Mute this device");
+    muteButton.onClick = [this]
+    {
+        engine.setNodeMuted (nodeId, muteButton.getToggleState());
+        repaint();
+    };
+    addChildComponent (muteButton);
+    soloButton.setColour (juce::TextButton::buttonOnColourId, SCol::accentDim);
+    soloButton.setClickingTogglesState (true);
+    soloButton.setTooltip ("Solo this device");
+    soloButton.onClick = [this]
+    {
+        engine.setNodeSoloed (nodeId, soloButton.getToggleState());
+        repaint();
+    };
+    addChildComponent (soloButton);
+
+    if (! isMaster())
+    {
+        muteButton.setVisible (true);
+        soloButton.setVisible (true);
+    }
 }
 
 void ChannelStrip::resized()
 {
-    fader.setBounds (getWidth() / 2, 30, getWidth() / 2 - 8, getHeight() - 46);
+    const int stripWidth = getWidth();
+    const int faderLeft = juce::jmax (34, stripWidth / 2);
+    const int buttonRow = 24;
+
+    fader.setBounds (faderLeft, 30, juce::jmax (20, stripWidth - faderLeft - 8),
+                     juce::jmax (40, getHeight() - 46 - buttonRow));
+
+    const int buttonWidth = (stripWidth - 16) / 2;
+    muteButton.setBounds (8, getHeight() - buttonRow - 4, buttonWidth - 2, buttonRow - 4);
+    soloButton.setBounds (8 + buttonWidth + 2, getHeight() - buttonRow - 4,
+                          buttonWidth - 2, buttonRow - 4);
 }
 
 void ChannelStrip::refresh()
 {
-    meterL = engine.getMeter (nodeId, 0);
-    meterR = engine.getMeter (nodeId, 1);
+    if (isMaster())
+    {
+        meterL = engine.getMasterPeak (0);
+        meterR = engine.getMasterPeak (1);
+    }
+    else
+    {
+        meterL = engine.getMeter (nodeId, 0);
+        meterR = engine.getMeter (nodeId, 1);
+
+        if (auto* node = engine.findNode (nodeId))
+        {
+            if (muteButton.getToggleState() != node->muted.load (std::memory_order_relaxed))
+                muteButton.setToggleState (node->muted.load (std::memory_order_relaxed),
+                                           juce::dontSendNotification);
+
+            if (soloButton.getToggleState() != node->soloed.load (std::memory_order_relaxed))
+                soloButton.setToggleState (node->soloed.load (std::memory_order_relaxed),
+                                           juce::dontSendNotification);
+        }
+    }
+
     repaint (6, 28, 34, getHeight() - 40);
 }
 
@@ -1103,14 +1267,14 @@ void ChannelStrip::paint (juce::Graphics& g)
 
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (area.toFloat(), 6.0f);
-    g.setColour (SCol::line);
+    g.setColour (isMaster() ? SCol::accentDim : SCol::line);
     g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 6.0f, 1.0f);
 
     g.setColour (SCol::text);
     g.setFont (uiFont (11.0f, true));
     g.drawText (name, area.withHeight (26).reduced (8, 0), juce::Justification::centred, true);
 
-    const juce::Rectangle<int> meters (8, 30, 24, getHeight() - 48);
+    const juce::Rectangle<int> meters (8, 30, 24, getHeight() - 48 - 24);
 
     for (int ch = 0; ch < 2; ++ch)
     {
@@ -1145,6 +1309,9 @@ void MixView::rebuild()
         addAndMakeVisible (strip);
     }
 
+    auto* master = strips.add (new ChannelStrip (engine, -1));
+    addAndMakeVisible (master);
+
     resized();
     repaint();
 }
@@ -1159,20 +1326,32 @@ void MixView::paint (juce::Graphics& g)
 
     g.setColour (SCol::dim);
     g.setFont (uiFont (11.0f));
-    g.drawText ("meters are pre-fader · fader trims the node output",
-                getLocalBounds().removeFromTop (30).removeFromRight (getWidth() - 70),
+    g.drawText ("meters are pre-fader · M mutes · S solos · master trims the output",
+                getLocalBounds().removeFromTop (30).removeFromRight (juce::jmax (0, getWidth() - 70)),
                 juce::Justification::centredRight, true);
 }
 
 void MixView::resized()
 {
-    const int stripWidth = 96;
+    const int density = juce::jlimit (0, 2, AppConfig::get().density);
+    const int stripWidth = 84 + density * 8;
     const int gap = 8;
+    const int masterWidth = stripWidth + 8;
     int x = 16;
 
-    for (auto* strip : strips)
+    const int stripHeight = juce::jmax (160, getHeight() - 50);
+
+    for (int i = 0; i < strips.size(); ++i)
     {
-        strip->setBounds (x, 34, stripWidth, juce::jmax (160, getHeight() - 50));
+        if (i == strips.size() - 1)
+        {
+            // master sits hard right, separated from the device strips
+            strips[i]->setBounds (juce::jmax (x + 12, getWidth() - masterWidth - 16), 34,
+                                  masterWidth, stripHeight);
+            continue;
+        }
+
+        strips[i]->setBounds (x, 34, stripWidth, stripHeight);
         x += stripWidth + gap;
     }
 }
@@ -1474,6 +1653,22 @@ VisualView::VisualView (Engine& e)
     keyboard->setColour (juce::MidiKeyboardComponent::textLabelColourId, juce::Colours::transparentBlack);
     keyboard->setColour (juce::MidiKeyboardComponent::shadowColourId, juce::Colours::transparentBlack);
     addAndMakeVisible (*keyboard);
+
+    auto shiftOctave = [this] (int delta)
+    {
+        octaveShift = juce::jlimit (-2, 3, octaveShift + delta);
+        keyboard->setLowestVisibleKey (48 + octaveShift * 12);
+        repaint();
+    };
+
+    for (auto* button : { &octaveDown, &octaveUp })
+    {
+        button->setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
+        addAndMakeVisible (*button);
+    }
+
+    octaveDown.onClick = [shiftOctave] { shiftOctave (-1); };
+    octaveUp.onClick = [shiftOctave] { shiftOctave (1); };
 
     layoutLoaded = loadLayout();
 
@@ -2172,7 +2367,13 @@ void VisualView::resized()
     mod.setBounds (performArea.getX() + 56, performArea.getY() + 24, performArea.getWidth() - 66, 18);
 
     if (keyboard != nullptr)
-        keyboard->setBounds (10, keyboardArea.getY(), getWidth() - 20, keyboardArea.getHeight() - 6);
+    {
+        keyboard->setBounds (10, keyboardArea.getY(), juce::jmax (100, getWidth() - 116),
+                             keyboardArea.getHeight() - 6);
+
+        octaveDown.setBounds (getWidth() - 98, keyboardArea.getY() + 26, 88, 26);
+        octaveUp.setBounds (getWidth() - 98, keyboardArea.getY() + 56, 88, 26);
+    }
 
     const int tabWidth = juce::jmin (110, (inspectorArea.getWidth() - 16) / 4);
 
@@ -2288,16 +2489,26 @@ void VisualView::mouseDrag (const juce::MouseEvent& e)
     {
         if (auto* widget = findWidget (draggingWidget))
         {
+            auto snap = [] (int value) { return (int) std::round ((float) value / 8.0f) * 8; };
+
             if (resizingWidget)
             {
-                widget->bounds.setSize (juce::jmax (28, dragBounds.getWidth() + local.x - dragStart.x),
-                                        juce::jmax (28, dragBounds.getHeight() + local.y - dragStart.y));
+                const int w = snap (juce::jmax (28, dragBounds.getWidth() + local.x - dragStart.x));
+                const int h = snap (juce::jmax (28, dragBounds.getHeight() + local.y - dragStart.y));
+
+                widget->bounds.setSize (juce::jmax (24, w), juce::jmax (24, h));
             }
             else
             {
-                widget->bounds.setPosition (dragBounds.getPosition()
-                                                + juce::Point<int> (local.x - dragStart.x,
-                                                                    local.y - dragStart.y));
+                auto position = dragBounds.getPosition()
+                                    + juce::Point<int> (local.x - dragStart.x, local.y - dragStart.y);
+
+                position.x = snap (juce::jlimit (0, juce::jmax (0, canvasArea.getWidth() - widget->bounds.getWidth()),
+                                                 position.x));
+                position.y = snap (juce::jlimit (0, juce::jmax (0, canvasArea.getHeight() - widget->bounds.getHeight()),
+                                                 position.y));
+
+                widget->bounds.setPosition (position);
             }
 
             repaint();
@@ -2332,8 +2543,17 @@ void VisualView::mouseUp (const juce::MouseEvent&)
 {
     if (editMode)
     {
-        if (draggingWidget >= 0)
+        if (auto* widget = findWidget (draggingWidget))
+        {
+            // keep the widget fully inside the canvas after a drag or resize
+            widget->bounds.setX (juce::jlimit (0, juce::jmax (0, canvasArea.getWidth() - widget->bounds.getWidth()),
+                                               widget->bounds.getX()));
+            widget->bounds.setY (juce::jlimit (0, juce::jmax (0, canvasArea.getHeight() - widget->bounds.getHeight()),
+                                               widget->bounds.getY()));
+
             saveLayout();
+            repaint();
+        }
 
         draggingWidget = -1;
         resizingWidget = false;
@@ -2410,7 +2630,7 @@ DeviceBrowser::DeviceBrowser (Engine& e)
     addAndMakeVisible (search);
 
     list.setModel (this);
-    list.setRowHeight (30);
+    list.setRowHeight (24 + juce::jlimit (0, 2, AppConfig::get().density) * 4);
     list.setColour (juce::ListBox::backgroundColourId, SCol::panel);
     list.setColour (juce::ListBox::outlineColourId, SCol::line);
     list.setColour (juce::ListBox::textColourId, SCol::text);
@@ -2723,6 +2943,28 @@ SettingsView::SettingsView (Engine& e)
     addChildComponent (canvasTips);
     addChildComponent (rememberWindow);
     addChildComponent (zoomBox);
+    addChildComponent (lightModeToggle);
+    addChildComponent (densityBox);
+
+    densityBox.addItem ("Compact", 1);
+    densityBox.addItem ("Normal", 2);
+    densityBox.addItem ("Roomy", 3);
+    densityBox.setSelectedId (juce::jlimit (1, 3, AppConfig::get().density + 1),
+                              juce::dontSendNotification);
+    densityBox.onChange = [this]
+    {
+        AppConfig::get().density = densityBox.getSelectedId() - 1;
+        AppConfig::get().save();
+        applyAppearance();
+    };
+
+    lightModeToggle.setToggleState (AppConfig::get().lightMode, juce::dontSendNotification);
+    lightModeToggle.onClick = [this]
+    {
+        AppConfig::get().lightMode = lightModeToggle.getToggleState();
+        AppConfig::get().save();
+        applyAppearance();
+    };
 
     for (int i = 0; i < numAccentPresets; ++i)
     {
@@ -2883,6 +3125,8 @@ void SettingsView::showSection (int index)
     zoomBox.setVisible (section == appearanceSection);
     canvasTips.setVisible (section == appearanceSection);
     rememberWindow.setVisible (section == appearanceSection);
+    lightModeToggle.setVisible (section == appearanceSection);
+    densityBox.setVisible (section == appearanceSection);
 
     sessionInfo.setVisible (section == sessionSection);
 
@@ -2901,11 +3145,21 @@ void SettingsView::showSection (int index)
 
 void SettingsView::applyAppearance()
 {
+    applyTheme (AppConfig::get().lightMode);
     applyAccent (AppConfig::get().accent);
 
+    if (auto* top = getTopLevelComponent())
+        restyleTree (*top);
+    else
+        restyleTree (*this);
+
     for (int i = 0; i < numAccentPresets; ++i)
+    {
+        accentButtons[i].setColour (juce::TextButton::buttonColourId,
+                                     juce::Colour (getAccentPreset (i).accent).withAlpha (0.4f));
         accentButtons[i].setColour (juce::TextButton::buttonOnColourId,
                                      juce::Colour (getAccentPreset (i).accent));
+    }
 
     repaint();
 
@@ -2944,6 +3198,10 @@ void SettingsView::refresh()
 
     canvasTips.setToggleState (AppConfig::get().showCanvasTips, juce::dontSendNotification);
     rememberWindow.setToggleState (AppConfig::get().rememberWindow, juce::dontSendNotification);
+    lightModeToggle.setToggleState (AppConfig::get().lightMode, juce::dontSendNotification);
+
+    if (densityBox.getSelectedId() != AppConfig::get().density + 1)
+        densityBox.setSelectedId (AppConfig::get().density + 1, juce::dontSendNotification);
     scanAtLaunch.setToggleState (AppConfig::get().scanAtStartup, juce::dontSendNotification);
 
     // recent MIDI, newest last
@@ -3045,6 +3303,8 @@ void SettingsView::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
         g.drawText ("INTERFACE ZOOM", area.getX(), area.getY() + 116, 160, 14,
                     juce::Justification::centredLeft);
+        g.drawText ("DENSITY", area.getX(), area.getY() + 260, 160, 14,
+                    juce::Justification::centredLeft);
     }
     else if (section == midiSection)
     {
@@ -3140,6 +3400,8 @@ void SettingsView::resized()
     zoomBox.setBounds (area.getX(), area.getY() + 134, 140, 26);
     canvasTips.setBounds (area.getX(), area.getY() + 176, 320, 24);
     rememberWindow.setBounds (area.getX(), area.getY() + 204, 340, 24);
+    lightModeToggle.setBounds (area.getX(), area.getY() + 232, 320, 24);
+    densityBox.setBounds (area.getX(), area.getY() + 278, 140, 26);
 
     sessionInfo.setBounds (area.getX(), area.getY() + 74, area.getWidth(), 20);
     save.setBounds (area.getX(), area.getY() + 112, 84, 28);
@@ -3199,6 +3461,8 @@ MainComponent::MainComponent (Engine& e)
     addChildComponent (*settingsView);
 
     engine.onGraphChanged = [this] { refreshAll(); };
+
+    restyleTree (*this);
 
     setTab (0);
     setWantsKeyboardFocus (true);
