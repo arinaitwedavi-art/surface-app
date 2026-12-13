@@ -13,12 +13,12 @@ namespace surface
 
 namespace SCol
 {
-inline juce::Colour bg { 0xff080b0d };
-inline juce::Colour panel { 0xff101518 };
-inline juce::Colour panelAlt { 0xff161c20 };
-inline juce::Colour line { 0xff1e262b };
-inline juce::Colour text { 0xffe3e9ec };
-inline juce::Colour dim { 0xff7d8a91 };
+inline juce::Colour bg { 0xff050709 };
+inline juce::Colour panel { 0xff0b0f12 };
+inline juce::Colour panelAlt { 0xff12181d };
+inline juce::Colour line { 0xff1a2228 };
+inline juce::Colour text { 0xffe7edf0 };
+inline juce::Colour dim { 0xff76838a };
 inline juce::Colour accent { 0xff2dd4bf };
 inline juce::Colour accentDim { 0xff1d6e66 };
 inline juce::Colour warn { 0xffef6b6b };
@@ -222,6 +222,9 @@ private:
     juce::TextButton soloButton { "S" };
     float meterL = 0.0f;
     float meterR = 0.0f;
+    float holdL = 0.0f;
+    float holdR = 0.0f;
+    int holdFrames = 0;
 };
 
 class MixView : public juce::Component,
@@ -328,6 +331,7 @@ private:
     int draggingWidget = -1;
     bool resizingWidget = false;
     int pressedWidget = -1;
+    float pressGlow = 0.0f;
     float inspectorSlide = 0.0f;
     bool animating = false;
     float dragStartValue = 0.0f;

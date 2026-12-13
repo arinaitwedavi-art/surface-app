@@ -8,6 +8,32 @@
   #define NOMINMAX
  #endif
  #include <windows.h>
+
+namespace
+{
+// Windows 11 rounds top-level windows by default, which leaves gaps when maximised
+void setSquareWindowCorners (HWND hwnd)
+{
+    if (hwnd == nullptr)
+        return;
+
+    using SetAttributeFn = HRESULT (WINAPI*) (HWND, DWORD, LPCVOID, DWORD);
+    static auto setAttribute = [] () -> SetAttributeFn
+    {
+        if (auto* dwm = LoadLibraryW (L"dwmapi.dll"))
+            return reinterpret_cast<SetAttributeFn> (GetProcAddress (dwm, "DwmSetWindowAttribute"));
+
+        return nullptr;
+    }();
+
+    if (setAttribute == nullptr)
+        return;
+
+    const DWORD cornerPreference = 1;   // DWMWCP_DONOTROUND
+    setAttribute (hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
+                  &cornerPreference, sizeof (cornerPreference));
+}
+} // namespace
 #endif
 
 namespace surface
@@ -29,7 +55,6 @@ public:
         setDropShadowEnabled (true);
 
         auto area = workingArea();
-
         juce::Logger::writeToLog ("[surface] logical work area " + area.toString());
 
         const int defaultWidth = juce::jlimit (560, juce::jmax (560, area.getWidth() - 20), 1180);
@@ -46,8 +71,18 @@ public:
         setVisible (true);
         clampToWorkArea();
 
+       #if JUCE_WINDOWS
+        setSquareWindowCorners (static_cast<HWND> (getWindowHandle()));
+       #endif
+
         juce::Logger::writeToLog ("[surface] window " + juce::String (getWidth()) + "x"
                                   + juce::String (getHeight()));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        // no window border or rounded frame: maximised fills the work area cleanly
+        g.fillAll (SCol::bg);
     }
 
     ~MainWindow() override
@@ -65,9 +100,31 @@ public:
 
     void toggleMaximise() override
     {
+       #if JUCE_WINDOWS
+        if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
+        {
+            if (IsZoomed (hwnd))
+            {
+                ShowWindow (hwnd, SW_RESTORE);
+                maximised = false;
+                setDropShadowEnabled (true);
+            }
+            else
+            {
+                restoreBounds = getBounds();
+                ShowWindow (hwnd, SW_MAXIMIZE);
+                maximised = true;
+                setDropShadowEnabled (false);   // no shadow gap when maximised
+            }
+
+            return;
+        }
+       #endif
+
         if (maximised)
         {
             maximised = false;
+            setDropShadowEnabled (true);
             setBounds (restoreBounds.isEmpty() ? workingArea() : restoreBounds);
             clampToWorkArea();
             return;

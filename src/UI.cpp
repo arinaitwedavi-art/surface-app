@@ -55,12 +55,12 @@ void applyTheme (bool lightMode)
     }
     else
     {
-        SCol::bg = juce::Colour (0xff080b0d);
-        SCol::panel = juce::Colour (0xff101518);
-        SCol::panelAlt = juce::Colour (0xff161c20);
-        SCol::line = juce::Colour (0xff1e262b);
-        SCol::text = juce::Colour (0xffe3e9ec);
-        SCol::dim = juce::Colour (0xff7d8a91);
+        SCol::bg = juce::Colour (0xff050709);
+        SCol::panel = juce::Colour (0xff0b0f12);
+        SCol::panelAlt = juce::Colour (0xff12181d);
+        SCol::line = juce::Colour (0xff1a2228);
+        SCol::text = juce::Colour (0xffe7edf0);
+        SCol::dim = juce::Colour (0xff76838a);
         SCol::warn = juce::Colour (0xffef6b6b);
     }
 }
@@ -1316,16 +1316,32 @@ void ChannelStrip::resized()
 
 void ChannelStrip::refresh()
 {
-    if (isMaster())
+    const auto readMeter = [this] (int channel) -> float
     {
-        meterL = engine.getMasterPeak (0);
-        meterR = engine.getMasterPeak (1);
-    }
-    else
-    {
-        meterL = engine.getMeter (nodeId, 0);
-        meterR = engine.getMeter (nodeId, 1);
+        return isMaster() ? engine.getMasterPeak (channel) : engine.getMeter (nodeId, channel);
+    };
 
+    // meters fall away smoothly and hold their peak for a moment
+    const auto rawL = readMeter (0);
+    const auto rawR = readMeter (1);
+
+    meterL = juce::jmax (rawL, meterL * 0.82f);
+    meterR = juce::jmax (rawR, meterR * 0.82f);
+
+    if (rawL > holdL || rawR > holdR)
+    {
+        holdL = juce::jmax (holdL, rawL);
+        holdR = juce::jmax (holdR, rawR);
+        holdFrames = 24;
+    }
+    else if (--holdFrames < 0)
+    {
+        holdL *= 0.9f;
+        holdR *= 0.9f;
+    }
+
+    if (! isMaster())
+    {
         if (auto* node = engine.findNode (nodeId))
         {
             if (muteButton.getToggleState() != node->muted.load (std::memory_order_relaxed))
@@ -2533,6 +2549,20 @@ void VisualView::timerCallback()
         repaint();
     }
 
+    if (pressGlow > 0.01f)
+    {
+        pressGlow *= 0.72f;
+        repaint (canvasArea);
+
+        if (pressGlow <= 0.01f)
+        {
+            pressGlow = 0.0f;
+
+            if (! animating)
+                startTimerHz (10);
+        }
+    }
+
     int channel = 0;
     const int learnedCc = engine.takeLearnedCc (channel);
 
@@ -2640,9 +2670,8 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
                                             juce::Colour (0xff4ade80), juce::Colour (0xff22d3ee),
                                             juce::Colour (0xfffb923c), juce::Colour (0xfff87171) };
 
-    const auto colour = widget.id == pressedWidget
-                            ? colours[juce::jlimit (0, 9, widget.colour)].brighter (0.28f)
-                            : colours[juce::jlimit (0, 9, widget.colour)];
+    const auto colour = colours[juce::jlimit (0, 9, widget.colour)];
+    const auto displayColour = colour.brighter (0.35f * pressGlow);
     const auto area = widget.bounds;
 
     if (widget.type == Widget::Type::fader)
@@ -2663,11 +2692,11 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
 
         if (filled.getHeight() > 1)
         {
-            g.setColour (colour);
+            g.setColour (displayColour);
             g.fillRoundedRectangle (filled.toFloat(), 6.0f);
         }
 
-        g.setColour (colour.brighter (0.35f));
+        g.setColour (displayColour.brighter (0.35f));
         g.setFont (uiFont (10.5f, true));
         g.drawText (juce::String ((int) std::round (fill * 100.0f)) + "%",
                     area.getX(), area.getY(), area.getWidth(), 14,
@@ -2701,7 +2730,7 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
         value.addCentredArc (knobArea.getCentreX(), knobArea.getCentreY(),
                              knobArea.getWidth() * 0.5f, knobArea.getHeight() * 0.5f,
                              0.0f, startAngle, angle, true);
-        g.setColour (colour);
+        g.setColour (displayColour);
         g.strokePath (value, juce::PathStrokeType (4.0f, juce::PathStrokeType::curved,
                                                    juce::PathStrokeType::rounded));
 
@@ -3014,9 +3043,10 @@ void VisualView::mouseUp (const juce::MouseEvent&)
     if (pressedWidget >= 0)
     {
         pressedWidget = -1;
+        pressGlow = 1.0f;
 
         if (! animating)
-            startTimerHz (10);
+            startTimerHz (30);
 
         repaint (canvasArea);
     }
