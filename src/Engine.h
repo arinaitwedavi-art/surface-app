@@ -248,6 +248,8 @@ public:
     void newSession();
 
     void scanPlugins (std::function<void()> onFinished);
+    bool isShuttingDown() const noexcept { return shuttingDown.load(); }
+    bool isScanning() const noexcept { return scanRunning.load(); }
     void sendMidiMessage (const juce::MidiMessage&);
 
     // extra folders the user has added to the plugin scan
@@ -411,6 +413,9 @@ private:
     std::vector<juce::MidiMessage> midiOutQueue;
 
     juce::String lastLoadWarnings;
+
+    std::atomic<bool> scanRunning { false };
+    std::atomic<bool> shuttingDown { false };
 
     // reused by the audio thread so filtering does not allocate every block
     std::map<juce::String, juce::MidiBuffer> deviceMidiSnapshot;

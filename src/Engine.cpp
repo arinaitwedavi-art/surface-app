@@ -30,6 +30,9 @@ public:
 
         for (int i = 0; i < formats.getNumFormats(); ++i)
         {
+            if (engine.isShuttingDown())
+                break;
+
             auto* format = formats.getFormat (i);
             if (format == nullptr || ! format->canScanForPlugins())
                 continue;
@@ -42,13 +45,14 @@ public:
             juce::PluginDirectoryScanner scanner (known, *format, searchPaths,
                                                  true, engine.getDeadMansPedalFile());
             juce::String name;
-            while (! threadShouldExit() && scanner.scanNextFile (true, name))
+            while (! threadShouldExit() && ! engine.isShuttingDown()
+                   && scanner.scanNextFile (true, name))
             {
                 setStatusMessage ("Scanning " + name);
                 setProgress (scanner.getProgress());
             }
 
-            if (threadShouldExit())
+            if (threadShouldExit() || engine.isShuttingDown())
                 break;
         }
 
@@ -237,6 +241,12 @@ Engine::Engine()
 
 Engine::~Engine()
 {
+    shuttingDown.store (true);
+
+    // let a running scan notice and unwind before the engine disappears
+    for (int i = 0; i < 40 && scanRunning.load(); ++i)
+        juce::Thread::sleep (50);
+
     stopAudio();
 }
 
@@ -1939,10 +1949,16 @@ void Engine::newSession()
 //==============================================================================
 void Engine::scanPlugins (std::function<void()> onFinished)
 {
+    // a second scan would race the first one over plugins.xml
+    if (scanRunning.exchange (true))
+        return;
+
     auto thread = new PluginScanThread (*this, extraPluginPaths,
                                         [this, finished = std::move (onFinished)]() mutable
     {
         saveKnownPlugins();
+        scanRunning.store (false);
+
         if (finished)
             finished();
     });

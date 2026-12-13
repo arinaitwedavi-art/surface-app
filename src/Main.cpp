@@ -62,6 +62,18 @@ public:
 
         auto saved = loadPlacement();
 
+        // restore on the monitor the window was last on, not always the primary
+        if (! saved.isEmpty())
+        {
+            if (auto* display = juce::Desktop::getInstance().getDisplays()
+                                    .getDisplayForRect (saved))
+            {
+                const auto bounds = display->userBounds.toNearestInt();
+                saved.setX (juce::jlimit (bounds.getX(), juce::jmax (bounds.getX(), bounds.getRight() - saved.getWidth()), saved.getX()));
+                saved.setY (juce::jlimit (bounds.getY(), juce::jmax (bounds.getY(), bounds.getBottom() - saved.getHeight()), saved.getY()));
+            }
+        }
+
         if (saved.isEmpty())
             saved = juce::Rectangle<int> (area.getX() + (area.getWidth() - defaultWidth) / 2,
                                           area.getY() + (area.getHeight() - defaultHeight) / 2,
