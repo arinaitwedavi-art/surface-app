@@ -1949,7 +1949,7 @@ bool VisualView::loadLayout()
         return false;
 
     // older files were written against a different canvas size, so start fresh
-    if (xml->getIntAttribute ("version", 1) < 2)
+    if (xml->getIntAttribute ("version", 1) < 3)
         return false;
 
     widgets.clear();
@@ -1992,6 +1992,7 @@ bool VisualView::loadLayout()
     std::sort (widgets.begin(), widgets.end(),
                [] (const Widget& a, const Widget& b) { return a.id < b.id; });
 
+    layoutNeedsScaling = true;
     return ! widgets.empty();
 }
 
@@ -2001,7 +2002,7 @@ void VisualView::saveLayout()
         return;
 
     juce::XmlElement root ("VisualLayout");
-    root.setAttribute ("version", 2);
+    root.setAttribute ("version", 3);
 
     for (const auto& widget : widgets)
     {
@@ -2036,11 +2037,12 @@ void VisualView::makeDefaultWidgets()
     nextWidgetId = 1;
 
     const int width = canvasArea.getWidth() > 100 ? canvasArea.getWidth() : 900;
+    const int height = canvasArea.getHeight() > 80 ? canvasArea.getHeight() : 340;
 
     const int faderWidth = juce::jlimit (46, 72, width / 14);
     const int gap = 10;
-    const int top = 24;
-    const int faderHeight = 200;
+    const int top = 20;
+    const int faderHeight = juce::jlimit (90, 170, height - 150);
 
     for (int i = 0; i < 8; ++i)
     {
@@ -2055,7 +2057,7 @@ void VisualView::makeDefaultWidgets()
         widgets.push_back (widget);
     }
 
-    const int knobTop = top + faderHeight + 30;
+    const int knobTop = top + faderHeight + 24;
 
     for (int i = 0; i < 4; ++i)
     {
@@ -2066,7 +2068,7 @@ void VisualView::makeDefaultWidgets()
         widget.channel = 1;
         widget.colour = i % 6;
         widget.label = "Knob " + juce::String (i + 1);
-        widget.bounds = { 16 + i * (faderWidth + gap), knobTop, 64, 84 };
+        widget.bounds = { 16 + i * (faderWidth + gap), knobTop, 64, 76 };
         widgets.push_back (widget);
     }
 
@@ -2191,12 +2193,14 @@ void VisualView::bindToNode (int nodeId)
     }
 
     const int width = canvasArea.getWidth() > 100 ? canvasArea.getWidth() : 900;
+    const int canvasHeight = canvasArea.getHeight() > 80 ? canvasArea.getHeight() : 340;
 
     const int faderWidth = juce::jlimit (46, 72, width / 14);
     const int faderGap = 10;
     const int knobSize = 64;
+    const int faderHeight = juce::jlimit (90, 170, canvasHeight - 150);
     int x = 16;
-    int y = 24;
+    int y = 20;
     int inRow = 0;
 
     auto nextPosition = [&] (int itemWidth, int itemHeight, int perRow) -> juce::Rectangle<int>
@@ -2225,14 +2229,14 @@ void VisualView::bindToNode (int nodeId)
             widget.paramIndex = pick.index;
             widget.label = pick.label;
             widget.colour = (int) (widget.id % 6);
-            widget.bounds = nextPosition (faderWidth, 200, juce::jmax (2, (width - 32) / (faderWidth + faderGap)));
+            widget.bounds = nextPosition (faderWidth, faderHeight, juce::jmax (2, (width - 32) / (faderWidth + faderGap)));
             widgets.push_back (widget);
         }
     }
 
     inRow = 0;
     x = 16;
-    y += 176;
+    y += faderHeight + 30;
 
     for (const auto& pick : picks)
     {
@@ -2252,7 +2256,7 @@ void VisualView::bindToNode (int nodeId)
 
     inRow = 0;
     x = 16;
-    y += 116;
+    y += 104;
 
     for (const auto& pick : picks)
     {
@@ -2777,9 +2781,9 @@ void VisualView::resized()
     auto area = getLocalBounds();
     toolbarArea = {};
 
-    keyboardArea = area.removeFromBottom (92);
-    performArea = area.removeFromBottom (54);
-    performArea = performArea.reduced (10, 6);
+    keyboardArea = area.removeFromBottom (76);
+    performArea = area.removeFromBottom (46);
+    performArea = performArea.reduced (10, 4);
 
     if (editMode)
     {
@@ -2802,13 +2806,34 @@ void VisualView::resized()
         layoutLoaded = true;
     }
 
-    // widgets follow the canvas as it narrows
-    for (auto& widget : widgets)
+    // widgets are clipped by the canvas, never dragged around to make them fit
+    if (layoutNeedsScaling && canvasArea.getWidth() > 160 && canvasArea.getHeight() > 120)
     {
-        const int maxX = juce::jmax (0, canvasArea.getWidth() - widget.bounds.getWidth());
-        const int maxY = juce::jmax (0, canvasArea.getHeight() - widget.bounds.getHeight());
-        widget.bounds.setPosition (juce::jlimit (0, maxX, widget.bounds.getX()),
-                                   juce::jlimit (0, maxY, widget.bounds.getY()));
+        int right = 0;
+        int bottom = 0;
+
+        for (const auto& widget : widgets)
+        {
+            right = juce::jmax (right, widget.bounds.getRight());
+            bottom = juce::jmax (bottom, widget.bounds.getBottom());
+        }
+
+        const float scale = juce::jmin (1.0f,
+                                       juce::jmin ((float) (canvasArea.getWidth() - 8) / (float) juce::jmax (1, right),
+                                                   (float) (canvasArea.getHeight() - 8) / (float) juce::jmax (1, bottom)));
+
+        if (scale < 0.999f)
+        {
+            for (auto& widget : widgets)
+            {
+                widget.bounds = juce::Rectangle<int> (juce::roundToInt ((float) widget.bounds.getX() * scale),
+                                                      juce::roundToInt ((float) widget.bounds.getY() * scale),
+                                                      juce::jmax (44, juce::roundToInt ((float) widget.bounds.getWidth() * scale)),
+                                                      juce::jmax (40, juce::roundToInt ((float) widget.bounds.getHeight() * scale)));
+            }
+        }
+
+        layoutNeedsScaling = false;
     }
 
     pitchLabel.setBounds (performArea.getX() + 10, performArea.getY() - 2, 42, 16);

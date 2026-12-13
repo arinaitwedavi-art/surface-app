@@ -327,6 +327,7 @@ private:
     int selectedTab = 0;
     bool editMode = false;
     bool layoutLoaded = false;
+    bool layoutNeedsScaling = false;
 
     int draggingWidget = -1;
     bool resizingWidget = false;
