@@ -511,7 +511,7 @@ private:
 
     Engine& engine;
     juce::TextButton nav[9];
-    int section = metroSection;   // TEMPORARY: opens Metronome so the build can be checked
+    int section = audioSection;
 
     std::unique_ptr<PartsView> routing;
     juce::Label shortcutsInfo;
