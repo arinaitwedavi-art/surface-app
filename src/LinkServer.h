@@ -138,6 +138,7 @@ private:
 
                 if (client != nullptr)
                 {
+                    zeroReads = 0;
                     juce::Logger::writeToLog ("[surface] phone connected");
 
                     if (sink.buildSnapshot)
@@ -157,6 +158,7 @@ private:
 
                     if (numRead > 0)
                     {
+                        zeroReads = 0;
                         buffer[numRead] = 0;
                         incoming += juce::String::fromUTF8 (buffer, numRead);
 
@@ -170,13 +172,18 @@ private:
                             incoming = incoming.fromFirstOccurrenceOf ("\n", false, false);
                         }
                     }
-                    else if (! client->isConnected())
+                    else
                     {
-                        // a zero read only means disconnected when the socket says so;
-                        // a wake-up with no data is normal and must not drop the link
-                        juce::Logger::writeToLog ("[surface] phone disconnected");
-                        client.reset();
-                        incoming.clear();
+                        // A wake-up with no data is normal and must not drop the link.
+                        // A peer that has gone away keeps reporting readable with zero
+                        // bytes, so a run of consecutive zero reads means EOF.
+                        if (++zeroReads > 40)
+                        {
+                            juce::Logger::writeToLog ("[surface] phone disconnected");
+                            client.reset();
+                            incoming.clear();
+                            zeroReads = 0;
+                        }
                     }
                 }
 
@@ -217,6 +224,7 @@ private:
     juce::CriticalSection queueLock;
     juce::StringArray pending;
     juce::String incoming;
+    int zeroReads = 0;
     int updateCounter = 0;
 };
 
