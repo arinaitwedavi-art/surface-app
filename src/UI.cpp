@@ -12,7 +12,7 @@ namespace surface
 
 juce::Font uiFont (float size, bool bold)
 {
-    return juce::Font (juce::FontOptions ("Segoe UI", size,
+    return juce::Font (juce::FontOptions ("Segoe UI", size * SCol::uiScale,
                                           bold ? juce::Font::bold : juce::Font::plain));
 }
 
@@ -47,6 +47,10 @@ const AccentPreset& getAccentPreset (int index)
 
 void applyTheme (bool lightMode)
 {
+    // density really changes the interface: fonts scale with it
+    static const float densityScale[] { 0.92f, 1.0f, 1.10f };
+    SCol::uiScale = densityScale[juce::jlimit (0, 2, AppConfig::get().density)];
+
     if (lightMode)
     {
         SCol::bg = juce::Colour (0xfff2f5f6);
@@ -593,6 +597,7 @@ void HeaderBar::paint (juce::Graphics& g)
 
     if (logo.isValid())
     {
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.drawImage (logo, 12, (getHeight() - 24) / 2, 24, 24,
                      0, 0, logo.getWidth(), logo.getHeight());
     }
@@ -1518,66 +1523,8 @@ MixView::MixView (Engine& e)
     : engine (e)
 {
     setOpaque (true);
-
-    clickToggle.setClickingTogglesState (true);
-    clickToggle.setToggleState (engine.isMetronomeOn(), juce::dontSendNotification);
-    clickToggle.onClick = [this] { engine.setMetronomeOn (clickToggle.getToggleState()); };
-    addAndMakeVisible (clickToggle);
-
-    bpmSlider.setSliderStyle (juce::Slider::LinearHorizontal);
-    bpmSlider.setTextBoxStyle (juce::Slider::TextBoxLeft, false, 46, 20);
-    bpmSlider.setRange (40.0, 240.0, 1.0);
-    bpmSlider.setValue (engine.getBpm(), juce::dontSendNotification);
-    bpmSlider.setColour (juce::Slider::thumbColourId, SCol::accent);
-    bpmSlider.onValueChange = [this] { engine.setBpm (bpmSlider.getValue()); };
-    addAndMakeVisible (bpmSlider);
-
-    metroStyle.onChange = [this]
-    {
-        const int index = metroStyle.getSelectedId() - 1;
-        const auto names = engine.getMetronomeStyles();
-
-        if (juce::isPositiveAndBelow (index, names.size()))
-            engine.setMetronomeStyle (names[index]);
-    };
-    addAndMakeVisible (metroStyle);
-
-    patternToggle.setClickingTogglesState (true);
-    patternToggle.setToggleState (engine.isPatternEnabled(), juce::dontSendNotification);
-    patternToggle.onClick = [this] { engine.setPatternEnabled (patternToggle.getToggleState()); };
-    addAndMakeVisible (patternToggle);
-
-    clickVolume.setSliderStyle (juce::Slider::LinearHorizontal);
-    clickVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 18);
-    clickVolume.setRange (0.0, 1.5, 0.01);
-    clickVolume.setValue ((double) engine.getClickVolume(), juce::dontSendNotification);
-    clickVolume.onValueChange = [this] { engine.setClickVolume ((float) clickVolume.getValue()); };
-    addAndMakeVisible (clickVolume);
-
-    patternVolume.setSliderStyle (juce::Slider::LinearHorizontal);
-    patternVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 40, 18);
-    patternVolume.setRange (0.0, 1.5, 0.01);
-    patternVolume.setValue ((double) engine.getPatternVolume(), juce::dontSendNotification);
-    patternVolume.onValueChange = [this] { engine.setPatternVolume ((float) patternVolume.getValue()); };
-    addAndMakeVisible (patternVolume);
-
-    rebuildMetronomeControls();
-
     rebuild();
     startTimerHz (30);
-}
-
-void MixView::rebuildMetronomeControls()
-{
-    metroStyle.clear (juce::dontSendNotification);
-
-    const auto names = engine.getMetronomeStyles();
-
-    for (int i = 0; i < names.size(); ++i)
-        metroStyle.addItem (names[i], i + 1);
-
-    const int index = juce::jmax (0, names.indexOf (engine.getMetronomeStyle()));
-    metroStyle.setSelectedId (index + 1, juce::dontSendNotification);
 }
 
 void MixView::rebuild()
@@ -1616,20 +1563,7 @@ void MixView::resized()
 
     const int stripHeight = juce::jmax (160, getHeight() - 50);
 
-    // the metronome controls stop short of the master strip, or they sit under it
     const int masterX = juce::jmax (16 + 12, getWidth() - masterWidth - 16);
-    const int controlsRight = juce::jmax (260, masterX - 12);
-    int cx = juce::jmax (200, controlsRight - 436);
-
-    clickToggle.setBounds (cx, 4, 74, 24);
-    cx += 80;
-    patternToggle.setBounds (cx, 4, 96, 24);
-    cx += 102;
-    metroStyle.setBounds (cx, 4, juce::jmax (90, controlsRight - cx - 116), 24);
-    bpmSlider.setBounds (controlsRight - 110, 4, 110, 24);
-
-    clickVolume.setBounds (controlsRight - 250, 30, 118, 22);
-    patternVolume.setBounds (controlsRight - 124, 30, 118, 22);
 
     for (int i = 0; i < strips.size(); ++i)
     {
@@ -3804,7 +3738,9 @@ PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor
     }
     else if (remembered.getWidth() > 100 && remembered.getHeight() > 80)
     {
-        setBounds (remembered);
+        // position only: resizing the window resizes the editor, and an editor
+        // that enforces its own size will loop
+        setTopLeftPosition (remembered.getPosition());
         clampInsideWorkArea();
     }
     else
@@ -3830,11 +3766,12 @@ void PluginWindow::clampInsideWorkArea()
         return;
 
     const auto bounds = display->userBounds.toNearestInt();
-    auto target = getBounds();
+    const int x = juce::jlimit (bounds.getX(), juce::jmax (bounds.getX(), bounds.getRight() - getWidth()),
+                                getX());
+    const int y = juce::jlimit (bounds.getY(), juce::jmax (bounds.getY(), bounds.getBottom() - 60),
+                                getY());
 
-    target.setX (juce::jlimit (bounds.getX(), juce::jmax (bounds.getX(), bounds.getRight() - target.getWidth()), target.getX()));
-    target.setY (juce::jlimit (bounds.getY(), juce::jmax (bounds.getY(), bounds.getBottom() - target.getHeight()), target.getY()));
-    setBoundsConstrained (target);
+    setTopLeftPosition (x, y);   // position only, never resize the editor
 }
 
 PluginWindow::~PluginWindow()
@@ -3915,34 +3852,26 @@ void PluginWindow::fitToWorkArea (bool centreIfUnplaced)
 
     // logical pixels, so this already accounts for the system scaling
     const auto area = display->userBounds.toNearestInt();
-    const int maxWidth = juce::jmax (280, area.getWidth() - 40);
-    const int maxHeight = juce::jmax (220, area.getHeight() - 90);
 
+    // NEVER resize the window to the screen here. DocumentWindow resizes its
+    // content when the window shrinks, and an editor that enforces its own size
+    // inside resized() then loops forever - which is exactly what KORG's editor
+    // does. We only move the window so its title bar is reachable.
     const int width = getWidth();
     const int height = getHeight();
 
-    // Never resize or rescale the editor here. Some editors (KORG's among them)
-    // rebuild native windows inside setScaleFactor and can block forever when it
-    // is called during construction. Oversized editors keep their natural size;
-    // the title bar is placed on screen so the window can be moved or maximised.
+    int x = centreIfUnplaced ? area.getCentreX() - width / 2 : getX();
+    int y = centreIfUnplaced ? area.getY() + 20 : getY();
 
-    const int windowWidth = juce::jmin (width, maxWidth);
-    const int windowHeight = juce::jmin (height, maxHeight);
+    x = juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - width), x);
+    y = juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - 60), y);
 
-    const int defaultX = area.getCentreX() - windowWidth / 2;
-    const int defaultY = area.getY() + 20;
+    setTopLeftPosition (x, y);   // position only: no resize, no constrainer
 
-    juce::Rectangle<int> target (centreIfUnplaced ? defaultX : getX(),
-                                 centreIfUnplaced ? defaultY : getY(),
-                                 windowWidth, windowHeight);
-
-    // always keep the title bar inside the work area
-    target.setX (juce::jlimit (area.getX(), juce::jmax (area.getX(), area.getRight() - windowWidth),
-                               target.getX()));
-    target.setY (juce::jlimit (area.getY(), juce::jmax (area.getY(), area.getBottom() - windowHeight),
-                               target.getY()));
-
-    setBoundsConstrained (target);
+    if (width > area.getWidth() || height > area.getHeight())
+        juce::Logger::writeToLog ("[surface] plugin window " + juce::String (width) + "x"
+                                  + juce::String (height) + " is larger than the work area "
+                                  + area.toString() + "; left at natural size");
 }
 
 //==============================================================================
@@ -4069,6 +3998,38 @@ SettingsView::SettingsView (Engine& e)
         engine.setAutoEnableMidiInputs (autoMidiInputs.getToggleState());
     };
     addChildComponent (autoMidiInputs);
+
+    // shortcuts list
+    shortcutsInfo.setFont (uiFont (12.5f));
+    shortcutsInfo.setColour (juce::Label::textColourId, SCol::text);
+    shortcutsInfo.setJustificationType (juce::Justification::topLeft);
+    shortcutsInfo.setText ("Session\n"
+                           "  Ctrl+S          Save\n"
+                           "  Ctrl+Shift+S    Save as\n"
+                           "  Ctrl+O          Open\n"
+                           "  Ctrl+N          New session\n"
+                           "\n"
+                           "Tabs\n"
+                           "  Ctrl+1 .. Ctrl+5   Wiring, Mix, Visual, Metronome, Settings\n"
+                           "\n"
+                           "Wiring\n"
+                           "  Ctrl+D          Duplicate device\n"
+                           "  Delete          Remove device\n"
+                           "  B               Bypass device\n"
+                           "  Ctrl+P          Panic (all notes off)\n"
+                           "  Double-click    Open the plugin editor\n"
+                           "  Right-click     Device or canvas menu\n"
+                           "\n"
+                           "Visual\n"
+                           "  Ctrl+E          Edit mode\n"
+                           "  Delete          Remove widget\n"
+                           "  Ctrl+D          Duplicate widget\n"
+                           "  Double-click    Rename widget\n"
+                           "\n"
+                           "Metronome\n"
+                           "  Space           Click on / off\n",
+                           juce::dontSendNotification);
+    addChildComponent (shortcutsInfo);
     panicButton.onClick = [this] { engine.panic(); };
     clearMidiMappings.onClick = [this]
     {
@@ -5010,6 +4971,7 @@ void MainComponent::openPluginEditor (int nodeId)
 
         auto window = std::make_unique<PluginWindow> (name, editor,
                                                       AppConfig::get().fitPluginWindows);
+        juce::Logger::writeToLog ("[surface] plugin window ready for " + name);
         window->setAlwaysOnTop (AppConfig::get().pluginWindowsOnTop);
         window->setVisible (true);
         safe->pluginWindows[nodeId] = std::move (window);

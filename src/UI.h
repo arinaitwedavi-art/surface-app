@@ -13,6 +13,7 @@ namespace surface
 
 namespace SCol
 {
+inline float uiScale = 1.0f;   // density multiplier applied to every font
 inline juce::Colour bg { 0xff050709 };
 inline juce::Colour panel { 0xff0b0f12 };
 inline juce::Colour panelAlt { 0xff12181d };
@@ -246,16 +247,9 @@ public:
 
 private:
     void timerCallback() override;
-    void rebuildMetronomeControls();
 
     Engine& engine;
     juce::OwnedArray<ChannelStrip> strips;
-    juce::ToggleButton clickToggle { "Click" };
-    juce::Slider bpmSlider;
-    juce::ComboBox metroStyle;
-    juce::ToggleButton patternToggle { "Hats+bell" };
-    juce::Slider clickVolume;
-    juce::Slider patternVolume;
 };
 
 class PadButton : public juce::Component
