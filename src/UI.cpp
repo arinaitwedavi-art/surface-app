@@ -5236,11 +5236,7 @@ void MainComponent::refreshAll()
     graphView->repaint();
     mixView->rebuild();
 
-    if (link != nullptr)
-    {
-        link->bumpRevision();
-        refreshAndroidLayout();
-    }
+    refreshAndroidLayout();
 
     if (currentTab == visual)
         visualView->refresh();
@@ -5254,15 +5250,40 @@ void MainComponent::refreshAndroidLayout()
     if (visualView == nullptr)
         return;
 
-    const auto layout = visualView->buildAndroidLayout (link != nullptr ? link->getRevision() : 1);
+    const int revision = link != nullptr ? link->getRevision() : 1;
+    const auto layout = visualView->buildAndroidLayout (revision);
 
     {
         const juce::ScopedLock lock (androidCacheLock);
         androidLayoutCache = layout;
     }
 
-    if (link != nullptr && link->hasClient())
-        link->send (layout);
+    if (link != nullptr && link->hasClient() && revision != lastSentRevision)
+        androidLayoutPending = true;   // sent from the timer, at most 4 times a second
+}
+
+void MainComponent::flushAndroidLayout()
+{
+    if (! androidLayoutPending || link == nullptr || ! link->hasClient())
+        return;
+
+    const auto now = juce::Time::currentTimeMillis();
+
+    if (now - lastLayoutSendMs < 250)
+        return;
+
+    lastLayoutSendMs = now;
+    androidLayoutPending = false;
+    lastSentRevision = link->getRevision();
+
+    juce::String layout;
+
+    {
+        const juce::ScopedLock lock (androidCacheLock);
+        layout = androidLayoutCache;
+    }
+
+    link->send (layout);
 }
 
 void MainComponent::openPluginEditor (int nodeId)
@@ -5566,6 +5587,8 @@ void MainComponent::timerCallback()
     if (link != nullptr && link->hasClient() && visualView != nullptr)
         for (const auto& line : visualView->buildAndroidValues())
             link->send (line);
+
+    flushAndroidLayout();
 
     header.setStatus (status);
 }

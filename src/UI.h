@@ -620,6 +620,7 @@ private:
     void setTab (int index);
     void refreshAll();
     void refreshAndroidLayout();
+    void flushAndroidLayout();
     void openPluginEditor (int nodeId);
     void closePluginEditor (int nodeId);
     void openDeviceBrowser();
@@ -637,6 +638,9 @@ private:
     std::unique_ptr<AndroidLink> link;
     juce::String androidLayoutCache;
     juce::CriticalSection androidCacheLock;
+    int lastSentRevision = -1;
+    bool androidLayoutPending = false;
+    juce::int64 lastLayoutSendMs = 0;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;
