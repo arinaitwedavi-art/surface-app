@@ -66,6 +66,9 @@ public:
 
     static juce::String localAddress()
     {
+        juce::String best192;
+        juce::String best10;
+        juce::String best172;
         juce::String fallback;
 
         for (const auto& address : juce::IPAddress::getAllAddresses())
@@ -74,27 +77,37 @@ public:
             const int first = text.upToFirstOccurrenceOf (".", false, false).getIntValue();
 
             // skip loopback, "any", link-local and multicast
-            if (first == 0 || first == 127 || first >= 224)
+            if (first == 0 || first == 127 || first >= 224 || text.startsWith ("169.254."))
                 continue;
 
-            if (text.startsWith ("169.254."))
-                continue;
+            if (text.startsWith ("192.168."))
+            {
+                if (best192.isEmpty())
+                    best192 = text;
+            }
+            else if (text.startsWith ("10."))
+            {
+                if (best10.isEmpty())
+                    best10 = text;
+            }
+            else if (first == 172)
+            {
+                const int second = text.fromFirstOccurrenceOf ("172.", false, false)
+                                       .upToFirstOccurrenceOf (".", false, false)
+                                       .getIntValue();
 
-            const bool privateRange = text.startsWith ("192.168.")
-                                   || text.startsWith ("10.")
-                                   || (first == 172 && text.fromFirstOccurrenceOf ("172.", false, false)
-                                                           .upToFirstOccurrenceOf (".", false, false)
-                                                           .getIntValue() >= 16
-                                       && text.fromFirstOccurrenceOf ("172.", false, false)
-                                                           .upToFirstOccurrenceOf (".", false, false)
-                                                           .getIntValue() <= 31);
-
-            if (privateRange)
-                return text;
-
-            if (fallback.isEmpty())
+                if (second >= 16 && second <= 31 && best172.isEmpty())
+                    best172 = text;   // Home routers are 192.168; 172.16-31 is often a VM adapter
+            }
+            else if (fallback.isEmpty())
+            {
                 fallback = text;
+            }
         }
+
+        if (best192.isNotEmpty()) return best192;
+        if (best10.isNotEmpty()) return best10;
+        if (best172.isNotEmpty()) return best172;
 
         return fallback.isEmpty() ? juce::String ("127.0.0.1") : fallback;
     }
