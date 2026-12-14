@@ -19,17 +19,36 @@
 - CI cache key matches JUCE 8.0.13; ASIO requirement noted in CMakeLists.txt.
 - Learn fixes from the previous build (device box, parameter and MIDI learn, quick learn, timeout).
 
+## Fixed in this round
+- Android link: `set` now requires a paired client, five wrong codes lock pairing for
+  a minute, the outgoing queue is cleared per connection, reads assemble bytes
+  before decoding, the layout is cached on the message thread, values are sent
+  only when they change and the widget under the phone's finger is not echoed.
+- Android link: widgets without a CC omit `cc` (the phone uses `set`/`value`).
+- Android link: `learn`, `cc` and `learned` added, so a learn started on the phone
+  arms the desktop's CC learn and the phone's controller moves drive the mapping.
+- MIDI learn: one path only (MIDI thread on arrival); no disk I/O on the MIDI
+  thread; UI-originated CC is no longer pushed into the mapping/learn ring.
+- MIDI learn: parameter learn takes the parameter with the largest movement after
+  it has held the lead for three polls, instead of the first one to differ.
+- Mute stores the fader position only on the unmute-to-mute transition.
+- Editor windows are closed before a session load destroys their plugins, and a
+  double click cannot build two editors.
+- The audio callback repeats the last block while the graph lock is busy.
+- `sampleRate` / `blockSize` are atomics.
+- Escape closes the device browser from the search box.
+- Installer waits up to 8 s for a clean exit instead of killing after 400 ms.
+- Unused engine functions removed; `Surface.exe`, `pending/` and duplicate assets
+  are no longer tracked.
+
 ## Still open
 - Visual widgets are pushed to the canvas edge when the inspector opens and do not return.
 - Accent colour is not re-applied to buttons created with a fixed colour when the accent changes.
 - Mix strips overflow below about 680 px width.
 - Window placement mixes logical and physical pixels; verify at 150 % scaling.
-- Escape may not close the device browser (verify).
-- Plugin editor ownership in openPluginEditor (verify against JUCE rules).
 - Scan thread is not waited for on quit.
-- sampleRate and blockSize are plain members shared across threads.
-- sendMidiOut drops hardware feedback when the audio thread holds the lock.
-- MIDI output is sent from the audio thread (sendMessageNow).
-- Visual CC feedback can re-enter the mapping path.
-- Unused engine functions remain (clearSolo, isNodeMuted, getMidiOutputDevices, getLearnedCc, getLearnedChannel, getNumCcMappings, hasUnsavedChanges, isCcLearning, isParameterLearning, getCurrentBlockSize).
+- `sendMidiOut` still drops hardware feedback when the audio thread holds the lock.
+- MIDI output is still sent from the audio thread (`sendMessageNow`).
+- Parameter learn is a heuristic: a parameter driven by the plugin's own
+  modulation can still win if nothing else moves more.
 - Not compiled or run here; build on Windows and test before release.

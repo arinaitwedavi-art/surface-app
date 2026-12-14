@@ -209,11 +209,9 @@ public:
     void setNodeBypassed (int nodeId, bool shouldBypass);
     bool isNodeBypassed (int nodeId) const;
     void setNodeMuted (int nodeId, bool shouldMute);
-    bool isNodeMuted (int nodeId) const;
     void setNodeSoloed (int nodeId, bool shouldSolo);
     bool isNodeSoloed (int nodeId) const;
     bool anyNodeSoloed() const;
-    void clearSolo();
 
     void setNodeGain (int nodeId, float newGain);
     float getNodeGain (int nodeId) const;
@@ -241,7 +239,6 @@ public:
     void setSelectedNode (int nodeId) noexcept { selectedNode.store (nodeId); }
 
     double getCurrentSampleRate() const noexcept { return sampleRate; }
-    int getCurrentBlockSize() const noexcept { return blockSize; }
     juce::String getAudioStatus() const;
 
     void saveSession (const juce::File&, bool includePluginState = true);
@@ -263,7 +260,6 @@ public:
     void panic();
 
     // MIDI hardware output, used by MIDI Out nodes and CC feedback
-    juce::StringArray getMidiOutputDevices() const;
     void setMidiOutputDevice (const juce::String& identifier);
     juce::String getMidiOutputDevice() const;
     void sendMidiOut (const juce::MidiMessage&);
@@ -306,8 +302,6 @@ public:
     bool beginCcLearn (int nodeId, int paramIndex);    void cancelCcLearn();
     bool isCcLearning() const noexcept { return ccLearning.load(); }
     int getParameterLearnNode() const noexcept { return parameterLearnNode.load(); }
-    int getLearnedCc() const noexcept { return learnedCc.load(); }
-    int getLearnedChannel() const noexcept { return learnedChannel.load(); }
     int findCcForParameter (int nodeId, int paramIndex, int& channel) const;
     void clearCcMapping (int nodeId, int paramIndex);
     void setCcMapping (int cc, int channel, int nodeId, int paramIndex);
@@ -315,7 +309,6 @@ public:
     void injectCc (int channel, int cc, int value);
     int takeLearnedCc (int& channel);
     void clearAllCcMappings();
-    int getNumCcMappings() const noexcept { return (int) ccMappings.size(); }
     juce::String describeCcMappings() const;
 
     // parameter learn: move a control in the plugin window and capture it
@@ -337,7 +330,6 @@ public:
     // autosave: a rig snapshot written a couple of seconds after the last edit
     juce::File getAutosaveFile() const;
     void writeAutosaveIfDirty();
-    bool hasUnsavedChanges() const noexcept { return dirty.load(); }
     void markCleanExit();
     bool lastExitWasCrash() const;
 

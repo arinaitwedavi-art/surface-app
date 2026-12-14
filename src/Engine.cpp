@@ -1195,16 +1195,6 @@ int Engine::addMidiOutputNode()
     return id;
 }
 
-juce::StringArray Engine::getMidiOutputDevices() const
-{
-    juce::StringArray result { "No output" };
-
-    for (const auto& device : juce::MidiOutput::getAvailableDevices())
-        result.add (device.name);
-
-    return result;
-}
-
 void Engine::setMidiOutputDevice (const juce::String& identifier)
 {
     // open the port first: holding the graph lock across device creation makes
@@ -1332,14 +1322,6 @@ void Engine::setNodeMuted (int nodeId, bool shouldMute)
         node->muted.store (shouldMute, std::memory_order_relaxed);
 }
 
-bool Engine::isNodeMuted (int nodeId) const
-{
-    if (auto* node = findNode (nodeId))
-        return node->muted.load (std::memory_order_relaxed);
-
-    return false;
-}
-
 void Engine::setNodeSoloed (int nodeId, bool shouldSolo)
 {
     if (auto* node = findNode (nodeId))
@@ -1361,12 +1343,6 @@ bool Engine::anyNodeSoloed() const
             return true;
 
     return false;
-}
-
-void Engine::clearSolo()
-{
-    for (auto& entry : entries)
-        entry.node->soloed.store (false, std::memory_order_relaxed);
 }
 
 void Engine::setNodeGain (int nodeId, float newGain)
