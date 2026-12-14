@@ -10,6 +10,12 @@
 
 #include <juce_core/juce_core.h>
 
+#if JUCE_WINDOWS
+ #include <winsock2.h>
+ #include <iphlpapi.h>
+ #pragma comment(lib, "iphlpapi.lib")
+#endif
+
 #include <atomic>
 #include <memory>
 
@@ -59,53 +65,94 @@ public:
     {
         juce::StringArray result;
 
-        for (const auto& address : juce::IPAddress::getAllAddresses())
-        {
-            const auto text = address.toString();
-            const int first = text.upToFirstOccurrenceOf (".", false, false).getIntValue();
+       #if JUCE_WINDOWS
+        // JUCE only reports what getaddrinfo returns, which on this machine
+        // omitted the Wi-Fi adapter. Ask Windows for every up interface.
+        ULONG size = 15000;
+        std::vector<BYTE> buffer ((size_t) size);
 
-            if (first == 0 || first == 127 || first >= 224 || text.startsWith ("169.254."))
+        auto query = [&buffer, &size] () -> IP_ADAPTER_ADDRESSES*
+        {
+            auto* addresses = reinterpret_cast<IP_ADAPTER_ADDRESSES*> (buffer.data());
+            const auto flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+
+            auto status = GetAdaptersAddresses (AF_INET, flags, nullptr, addresses, &size);
+
+            if (status == ERROR_BUFFER_OVERFLOW)
+            {
+                buffer.resize ((size_t) size);
+                addresses = reinterpret_cast<IP_ADAPTER_ADDRESSES*> (buffer.data());
+                status = GetAdaptersAddresses (AF_INET, flags, nullptr, addresses, &size);
+            }
+
+            return status == NO_ERROR ? addresses : nullptr;
+        };
+
+        for (auto* adapter = query(); adapter != nullptr; adapter = adapter->Next)
+        {
+            if (adapter->OperStatus != IfOperStatusUp)
                 continue;
 
-            result.addIfNotAlreadyThere (text);
+            for (auto* unicast = adapter->FirstUnicastAddress; unicast != nullptr; unicast = unicast->Next)
+            {
+                if (unicast->Address.lpSockaddr == nullptr
+                    || unicast->Address.lpSockaddr->sa_family != AF_INET)
+                    continue;
+
+                auto* sin = reinterpret_cast<sockaddr_in*> (unicast->Address.lpSockaddr);
+                const auto* bytes = reinterpret_cast<const juce::uint8*> (&sin->sin_addr);
+
+                const juce::String text = juce::String ((int) bytes[0]) + "." + juce::String ((int) bytes[1])
+                                        + "." + juce::String ((int) bytes[2]) + "." + juce::String ((int) bytes[3]);
+
+                if (bytes[0] == 0 || bytes[0] == 127 || bytes[0] >= 224)
+                    continue;
+
+                if (text.startsWith ("169.254."))
+                    continue;
+
+                result.addIfNotAlreadyThere (text);
+            }
         }
+       #endif
 
         if (result.isEmpty())
-            result.add ("127.0.0.1");
+        {
+            for (const auto& address : juce::IPAddress::getAllAddresses())
+            {
+                const auto text = address.toString();
+                const int first = text.upToFirstOccurrenceOf (".", false, false).getIntValue();
 
-        return result;
+                if (first == 0 || first == 127 || first >= 224 || text.startsWith ("169.254."))
+                    continue;
+
+                result.addIfNotAlreadyThere (text);
+            }
+        }
+
+        // put home-router addresses first so the first entry is the useful one
+        result.sort (true);
+        juce::StringArray ordered;
+
+        for (const auto& text : result)
+            if (text.startsWith ("192.168."))
+                ordered.add (text);
+
+        for (const auto& text : result)
+            if (! text.startsWith ("192.168."))
+                ordered.add (text);
+
+        if (ordered.isEmpty())
+            ordered.add ("127.0.0.1");
+
+        return ordered;
     }
 
     static juce::String localAddress()
     {
-        juce::String best192, best10, best172, fallback;
-
-        for (const auto& address : juce::IPAddress::getAllAddresses())
-        {
-            const auto text = address.toString();
-            const int first = text.upToFirstOccurrenceOf (".", false, false).getIntValue();
-
-            if (first == 0 || first == 127 || first >= 224 || text.startsWith ("169.254."))
-                continue;
-
-            if (text.startsWith ("192.168.")) { if (best192.isEmpty()) best192 = text; }
-            else if (text.startsWith ("10.")) { if (best10.isEmpty()) best10 = text; }
-            else if (first == 172)
-            {
-                const int second = text.fromFirstOccurrenceOf ("172.", false, false)
-                                       .upToFirstOccurrenceOf (".", false, false).getIntValue();
-
-                if (second >= 16 && second <= 31 && best172.isEmpty())
-                    best172 = text;
-            }
-            else if (fallback.isEmpty()) fallback = text;
-        }
-
-        if (best192.isNotEmpty()) return best192;
-        if (best10.isNotEmpty()) return best10;
-        if (best172.isNotEmpty()) return best172;
-        return fallback.isEmpty() ? juce::String ("127.0.0.1") : fallback;
+        return allAddresses()[0];
     }
+
 
     // queue a line for the phone
     void send (const juce::String& line)
