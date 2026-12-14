@@ -252,7 +252,24 @@ Engine::~Engine()
     for (int i = 0; i < 40 && scanRunning.load(); ++i)
         juce::Thread::sleep (50);
 
+    saveAudioSettings();
     stopAudio();
+}
+
+void Engine::saveAudioSettings()
+{
+    if (devices.getCurrentAudioDevice() == nullptr)
+        return;
+
+    if (auto xml = devices.createStateXml())
+    {
+        const auto file = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                              .getChildFile ("Surface")
+                              .getChildFile ("audio_settings.xml");
+
+        file.getParentDirectory().createDirectory();
+        xml->writeTo (file);
+    }
 }
 
 void Engine::startAudio()
@@ -261,7 +278,32 @@ void Engine::startAudio()
         return;
 
     juce::Logger::writeToLog ("[surface] opening audio device");
-    const auto error = devices.initialiseWithDefaultDevices (0, 2);
+
+    // reopen the device and rate that was used last time (ASIO, MIDI inputs);
+    // fall back to the system default if that device is gone
+    const auto settingsFile = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                                  .getChildFile ("Surface")
+                                  .getChildFile ("audio_settings.xml");
+
+    juce::String error;
+
+    if (settingsFile.existsAsFile())
+    {
+        if (auto saved = juce::XmlDocument::parse (settingsFile))
+        {
+            error = devices.initialise (0, 2, saved.get(), true);
+
+            if (devices.getCurrentAudioDevice() == nullptr)
+            {
+                juce::Logger::writeToLog ("[surface] saved audio device unavailable: " + error);
+                error = devices.initialiseWithDefaultDevices (0, 2);
+            }
+        }
+    }
+    else
+    {
+        error = devices.initialiseWithDefaultDevices (0, 2);
+    }
 
     if (error.isNotEmpty())
     {
