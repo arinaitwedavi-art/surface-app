@@ -66,23 +66,37 @@ public:
 
     static juce::String localAddress()
     {
-        juce::String best;
+        juce::String fallback;
 
         for (const auto& address : juce::IPAddress::getAllAddresses())
         {
             const auto text = address.toString();
+            const int first = text.upToFirstOccurrenceOf (".", false, false).getIntValue();
 
-            if (text.startsWith ("127.") || text == "0.0.0.0" || text.startsWith ("169.254."))
+            // skip loopback, "any", link-local and multicast
+            if (first == 0 || first == 127 || first >= 224)
                 continue;
 
-            if (text.startsWith ("192.168."))
+            if (text.startsWith ("169.254."))
+                continue;
+
+            const bool privateRange = text.startsWith ("192.168.")
+                                   || text.startsWith ("10.")
+                                   || (first == 172 && text.fromFirstOccurrenceOf ("172.", false, false)
+                                                           .upToFirstOccurrenceOf (".", false, false)
+                                                           .getIntValue() >= 16
+                                       && text.fromFirstOccurrenceOf ("172.", false, false)
+                                                           .upToFirstOccurrenceOf (".", false, false)
+                                                           .getIntValue() <= 31);
+
+            if (privateRange)
                 return text;
 
-            if (best.isEmpty())
-                best = text;
+            if (fallback.isEmpty())
+                fallback = text;
         }
 
-        return best.isEmpty() ? juce::String ("127.0.0.1") : best;
+        return fallback.isEmpty() ? juce::String ("127.0.0.1") : fallback;
     }
 
 private:
