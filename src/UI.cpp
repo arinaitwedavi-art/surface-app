@@ -193,6 +193,7 @@ void AppConfig::load()
     sensitivity = file.getIntValue ("sensitivity", 1);
     autoEnableMidiInputs = file.getBoolValue ("autoEnableMidiInputs", true);
     lastTab = file.getIntValue ("lastTab", 0);
+    lastSessionFile = file.getValue ("lastSessionFile", {});
 }
 
 void AppConfig::save()
@@ -213,6 +214,7 @@ void AppConfig::save()
     file.setValue ("sensitivity", sensitivity);
     file.setValue ("autoEnableMidiInputs", autoEnableMidiInputs);
     file.setValue ("lastTab", lastTab);
+    file.setValue ("lastSessionFile", lastSessionFile);
     file.saveIfNeeded();
 }
 
@@ -2856,8 +2858,18 @@ void VisualView::applyPhoneCommand (const juce::String& line)
         return;
     }
 
-    if (command == "set" && tokens.size() >= 3)
+    if (command == "cc" && tokens.size() >= 4)
     {
+        // a CC from the phone's USB MIDI device, fed through the normal mappings
+        engine.sendMidiMessage (juce::MidiMessage::controllerEvent (
+            juce::jlimit (1, 16, tokens[1].getIntValue()),
+            juce::jlimit (0, 127, tokens[2].getIntValue()),
+            juce::jlimit (0, 127, tokens[3].getIntValue())));
+
+        return;
+    }
+
+    if (command == "set" && tokens.size() >= 3)    {
         const int id = tokens[1].getIntValue();
         const float value = juce::jlimit (0.0f, 1.0f, tokens[2].getFloatValue());
         const int index = widgetIndex (id);
@@ -5057,6 +5069,27 @@ MainComponent::MainComponent (Engine& e)
         else
             juce::Logger::writeToLog ("[surface] autosave recovery failed: " + error);
     }
+    else
+    {
+        // reopen whatever was saved last, so a saved rig is there on launch
+        const juce::File lastSession (AppConfig::get().lastSessionFile);
+
+        if (lastSession.existsAsFile())
+        {
+            juce::String error;
+
+            if (engine.loadSession (lastSession, error))
+            {
+                sessionFile = lastSession;
+                settingsView->setSessionFile (sessionFile);
+                juce::Logger::writeToLog ("[surface] reopened " + lastSession.getFileName());
+            }
+            else
+            {
+                juce::Logger::writeToLog ("[surface] could not reopen last session: " + error);
+            }
+        }
+    }
 
     restyleTree (*this);
 
@@ -5340,6 +5373,8 @@ void MainComponent::saveSession (bool saveAs)
 
                               sessionFile = file;
                               engine.saveSession (file);
+                              AppConfig::get().lastSessionFile = file.getFullPathName();
+                              AppConfig::get().save();
                               settingsView->setSessionFile (file);
                           });
 }
@@ -5368,6 +5403,8 @@ void MainComponent::loadSession()
                               }
 
                               sessionFile = file;
+                              AppConfig::get().lastSessionFile = file.getFullPathName();
+                              AppConfig::get().save();
                               settingsView->setSessionFile (file);
                               visualView->refresh();
                               refreshAll();

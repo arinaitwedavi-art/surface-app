@@ -170,8 +170,10 @@ private:
                             incoming = incoming.fromFirstOccurrenceOf ("\n", false, false);
                         }
                     }
-                    else if (numRead == 0)
+                    else if (! client->isConnected())
                     {
+                        // a zero read only means disconnected when the socket says so;
+                        // a wake-up with no data is normal and must not drop the link
                         juce::Logger::writeToLog ("[surface] phone disconnected");
                         client.reset();
                         incoming.clear();
@@ -204,6 +206,9 @@ private:
 
     static void writeLine (juce::StreamingSocket& socket, const juce::String& text)
     {
+        if (! socket.isConnected())
+            return;
+
         socket.write (text.toRawUTF8(), (int) text.getNumBytesAsUTF8());
     }
 

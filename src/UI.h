@@ -64,6 +64,7 @@ struct AppConfig
     int sensitivity = 1;   // 0 fine, 1 normal, 2 coarse
     bool autoEnableMidiInputs = true;
     int lastTab = 0;
+    juce::String lastSessionFile;
 };
 
 class WindowHost
