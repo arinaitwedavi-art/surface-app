@@ -1,4 +1,5 @@
 #include "UI.h"
+#include "LinkServer.h"
 
 #if SURFACE_HAS_LOGO
  #include <BinaryData.h>
@@ -2768,8 +2769,110 @@ void VisualView::removeSelectedWidget()
     repaint();
 }
 
-void VisualView::setWidgetValue (int index, float newValue)
+juce::String VisualView::buildPhoneSnapshot() const
 {
+    juce::String out;
+    out << "m " << (engine.isMetronomeOn() ? 1 : 0) << " " << (int) engine.getBpm()
+        << " " << juce::jmax (0, engine.getMetronomeStyles().indexOf (engine.getMetronomeStyle()))
+        << " " << juce::String (engine.getClickVolume(), 2)
+        << " " << juce::String (engine.getPatternVolume(), 2) << "\r\n";
+
+    const auto styles = engine.getMetronomeStyles();
+
+    for (int i = 0; i < styles.size(); ++i)
+        out << "s " << i << " " << styles[i] << "\r\n";
+
+    for (const auto& widget : widgets)
+    {
+        const auto type = widget.type == Widget::Type::knob ? "knob"
+                        : widget.type == Widget::Type::button ? "button"
+                        : widget.type == Widget::Type::label ? "label" : "fader";
+
+        out << "w " << widget.id << " " << type << " " << widget.label << "\r\n";
+        out << "v " << widget.id << " " << juce::String (widget.value, 3) << "\r\n";
+    }
+
+    return out;
+}
+
+juce::String VisualView::buildPhoneUpdate() const
+{
+    juce::String out;
+
+    out << "m " << (engine.isMetronomeOn() ? 1 : 0) << " " << (int) engine.getBpm()
+        << " " << juce::jmax (0, engine.getMetronomeStyles().indexOf (engine.getMetronomeStyle()))
+        << " " << juce::String (engine.getClickVolume(), 2)
+        << " " << juce::String (engine.getPatternVolume(), 2) << "\r\n";
+
+    for (const auto& widget : widgets)
+        if (widget.type != Widget::Type::label)
+            out << "v " << widget.id << " " << juce::String (widget.value, 3) << "\r\n";
+
+    return out;
+}
+
+void VisualView::applyPhoneCommand (const juce::String& line)
+{
+    auto tokens = juce::StringArray::fromTokens (line, " ", "");
+    tokens.removeEmptyStrings();
+
+    if (tokens.size() < 2)
+        return;
+
+    const auto command = tokens[0];
+
+    if (command == "click")
+    {
+        engine.setMetronomeOn (tokens[1].getIntValue() != 0);
+        return;
+    }
+
+    if (command == "bpm")
+    {
+        engine.setBpm (tokens[1].getDoubleValue());
+        return;
+    }
+
+    if (command == "style")
+    {
+        const auto styles = engine.getMetronomeStyles();
+        const int index = tokens[1].getIntValue();
+
+        if (juce::isPositiveAndBelow (index, styles.size()))
+            engine.setMetronomeStyle (styles[index]);
+
+        return;
+    }
+
+    if (command == "cv")
+    {
+        engine.setClickVolume (juce::jlimit (0.0f, 1.5f, tokens[1].getFloatValue()));
+        return;
+    }
+
+    if (command == "pv")
+    {
+        engine.setPatternVolume (juce::jlimit (0.0f, 1.5f, tokens[1].getFloatValue()));
+        return;
+    }
+
+    if (command == "set" && tokens.size() >= 3)
+    {
+        const int id = tokens[1].getIntValue();
+        const float value = juce::jlimit (0.0f, 1.0f, tokens[2].getFloatValue());
+        const int index = widgetIndex (id);
+
+        if (index >= 0)
+        {
+            setWidgetValue (index, value);
+
+            if (widgets[(size_t) index].pairId >= 0)
+                applyPairMute (widgets[(size_t) index]);
+        }
+    }
+}
+
+void VisualView::setWidgetValue (int index, float newValue){
     if (! juce::isPositiveAndBelow (index, (int) widgets.size()))
         return;
 
@@ -4476,6 +4579,19 @@ void SettingsView::paint (juce::Graphics& g)
         g.drawText ("Log", left, top + lineHeight * 3, 60, lineHeight,
                     juce::Justification::centredLeft);
 
+        juce::String address = "127.0.0.1";
+
+        for (const auto& candidate : juce::IPAddress::getAllAddresses())
+            if (! candidate.isLoopback)
+            {
+                address = candidate.toString();
+                break;
+            }
+
+        g.drawText ("Phone link  " + address + ":45901",
+                    left, top + lineHeight * 5, area.getWidth(), lineHeight,
+                    juce::Justification::centredLeft);
+
         g.setColour (SCol::text);
         g.drawFittedText (engine.getLogFile().getFullPathName(),
                           left + 46, top + lineHeight * 3, area.getWidth() - 46, lineHeight,
@@ -4783,6 +4899,7 @@ void MetronomeView::resized()
     patternVolume.setBounds (controlX, top + rowHeight * 5, controlW, controlHeight);
 }
 
+
 //==============================================================================
 MainComponent::MainComponent (Engine& e)
     : engine (e)
@@ -4836,6 +4953,26 @@ MainComponent::MainComponent (Engine& e)
     addChildComponent (*settingsView);
 
     engine.onGraphChanged = [this] { refreshAll(); };
+
+    // LAN link for the phone app
+    link = std::make_unique<LinkServer>();
+    {
+        LinkServer::Sink sink;
+        juce::Component::SafePointer<MainComponent> safe (this);
+
+        sink.buildSnapshot = [this] { return visualView->buildPhoneSnapshot(); };
+        sink.buildUpdate = [] { return juce::String(); };
+        sink.onCommand = [safe] (const juce::String& line)
+        {
+            juce::MessageManager::callAsync ([safe, line]
+            {
+                if (safe != nullptr)
+                    safe->visualView->applyPhoneCommand (line);
+            });
+        };
+
+        link->start (std::move (sink));
+    }
 
     // diagnostic hook: SURFACE_OPEN_EDITOR=<nodeId|first> opens a plugin editor
     // a few seconds after launch, so the freeze can be reproduced from a log
@@ -5222,6 +5359,9 @@ void MainComponent::timerCallback()
     if (engine.isMetronomeOn())
         status += "    · Click " + engine.getMetronomeStyle() + "  "
                       + juce::String (engine.getBpm(), 0) + " BPM";
+
+    if (link != nullptr && visualView != nullptr)
+        link->send (visualView->buildPhoneUpdate());
 
     header.setStatus (status);
 }

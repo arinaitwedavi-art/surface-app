@@ -282,6 +282,11 @@ public:
     void setEditMode (bool shouldEdit);
     bool isEditing() const noexcept { return editMode; }
 
+    // phone link: the widget list and values the Android app mirrors
+    juce::String buildPhoneSnapshot() const;
+    juce::String buildPhoneUpdate() const;
+    void applyPhoneCommand (const juce::String& line);
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -619,6 +624,7 @@ private:
     std::unique_ptr<MixView> mixView;
     std::unique_ptr<VisualView> visualView;
     std::unique_ptr<MetronomeView> metronomeView;
+    std::unique_ptr<LinkServer> link;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;
