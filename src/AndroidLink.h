@@ -18,6 +18,7 @@
 
 #include <atomic>
 #include <memory>
+#include <vector>
 
 namespace surface
 {
@@ -189,7 +190,10 @@ private:
                     break;
 
                 // bounded wait so stop() is never stuck in accept
-                client.reset (server.waitForNextConnection (200));
+                if (server.waitUntilReady (true, 200) <= 0)
+                    continue;
+
+                client.reset (server.waitForNextConnection());
                 zeroReads = 0;
                 authenticated = false;
 
@@ -224,7 +228,7 @@ private:
 
                     // accumulate raw bytes and split on '\n' before decoding,
                     // so a multi-byte character split across reads survives
-                    lineBytes.append (buffer, (size_t) numRead);
+                    lineBytes.insert (lineBytes.end(), buffer, buffer + numRead);
 
                     for (;;)
                     {
@@ -232,15 +236,14 @@ private:
 
                         if (newline < 0)
                         {
-                            if (lineBytes.getSize() > 65536)
+                            if (lineBytes.size() > 65536)
                                 lineBytes.clear();   // malformed: drop
 
                             break;
                         }
 
-                        const auto text = juce::String::fromUTF8 (static_cast<const char*> (lineBytes.getData()),
-                                                                  newline);
-                        lineBytes.removeRange (0, newline + 1);
+                        const auto text = juce::String::fromUTF8 (lineBytes.data(), newline);
+                        lineBytes.erase (lineBytes.begin(), lineBytes.begin() + newline + 1);
 
                         const auto line = text.trim();
 
@@ -387,11 +390,10 @@ private:
 
     int indexOfNewline() const
     {
-        const auto* bytes = static_cast<const char*> (lineBytes.getData());
-        const auto size = (int) lineBytes.getSize();
+        const auto size = (int) lineBytes.size();
 
         for (int i = 0; i < size; ++i)
-            if (bytes[i] == '\n')
+            if (lineBytes[(size_t) i] == '\n')
                 return i;
 
         return -1;
@@ -412,7 +414,7 @@ private:
     juce::String pairingCode, token;
     juce::CriticalSection queueLock;
     juce::StringArray pending;
-    juce::MemoryBlock lineBytes;
+    std::vector<char> lineBytes;
     bool authenticated = false;
     int zeroReads = 0;
     int failedAttempts = 0;
