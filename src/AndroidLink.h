@@ -177,7 +177,6 @@ private:
     void run() override
     {
         juce::StreamingSocket server;
-
         if (! server.createListener (port, "0.0.0.0"))
         {
             juce::Logger::writeToLog ("[surface] android link could not listen on "
@@ -209,6 +208,7 @@ private:
                 if (client != nullptr)
                 {
                     lastTraffic = juce::Time::getMillisecondCounterHiRes();
+                    connectTime = lastTraffic;
                     lineBytes.clear();
 
                     {
@@ -273,6 +273,18 @@ private:
             if (juce::Time::getMillisecondCounterHiRes() - lastTraffic > 15000.0)
             {
                 juce::Logger::writeToLog ("[surface] android link: heartbeat timeout");
+                client.reset();
+                lineBytes.clear();
+                clientConnected.store (false);
+                continue;
+            }
+
+            // an unpaired socket gets five seconds to say hello, then it is gone:
+            // otherwise one stray client could hold the single slot forever
+            if (! authenticated
+                && juce::Time::getMillisecondCounterHiRes() - connectTime > 5000.0)
+            {
+                juce::Logger::writeToLog ("[surface] android link: unpaired client dropped");
                 client.reset();
                 lineBytes.clear();
                 clientConnected.store (false);
@@ -455,6 +467,7 @@ private:
     int failedAttempts = 0;
     double failedWindowStart = 0.0;
     double lockedOutUntil = 0.0;
+    double connectTime = 0.0;
 };
 
 } // namespace surface
