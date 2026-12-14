@@ -4582,11 +4582,15 @@ void SettingsView::paint (juce::Graphics& g)
         juce::String address = "127.0.0.1";
 
         for (const auto& candidate : juce::IPAddress::getAllAddresses())
-            if (! candidate.isLoopback)
+        {
+            const auto text = candidate.toString();
+
+            if (! text.startsWith ("127.") && text != "0.0.0.0")
             {
-                address = candidate.toString();
+                address = text;
                 break;
             }
+        }
 
         g.drawText ("Phone link  " + address + ":45901",
                     left, top + lineHeight * 5, area.getWidth(), lineHeight,

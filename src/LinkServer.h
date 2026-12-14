@@ -66,11 +66,13 @@ public:
 
     juce::String getLocalAddress() const
     {
-        auto addresses = juce::IPAddress::getAllAddresses();
+        for (const auto& address : juce::IPAddress::getAllAddresses())
+        {
+            const auto text = address.toString();
 
-        for (const auto& address : addresses)
-            if (! address.isLoopback)
-                return address.toString();
+            if (! text.startsWith ("127.") && text != "0.0.0.0")
+                return text;
+        }
 
         return "127.0.0.1";
     }
@@ -167,8 +169,7 @@ private:
 
     static void writeLine (juce::StreamingSocket& socket, const juce::String& text)
     {
-        const auto utf8 = text.toUTF8();
-        socket.write (utf8.getAddress(), (int) utf8.size());
+        socket.write (text.toRawUTF8(), (int) text.getNumBytesAsUTF8());
     }
 
     Sink sink;

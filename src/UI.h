@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine.h"
+#include "LinkServer.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_data_structures/juce_data_structures.h>
