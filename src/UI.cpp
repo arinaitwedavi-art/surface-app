@@ -4835,6 +4835,36 @@ MainComponent::MainComponent (Engine& e)
 
     engine.onGraphChanged = [this] { refreshAll(); };
 
+    // diagnostic hook: SURFACE_OPEN_EDITOR=<nodeId|first> opens a plugin editor
+    // a few seconds after launch, so the freeze can be reproduced from a log
+    const auto openEditor = juce::SystemStats::getEnvironmentVariable ("SURFACE_OPEN_EDITOR", {});
+
+    if (openEditor.isNotEmpty())
+    {
+        juce::Component::SafePointer<MainComponent> safe (this);
+        const int wanted = openEditor == "first" ? -1 : openEditor.getIntValue();
+
+        juce::Timer::callAfterDelay (3000, [safe, wanted]
+        {
+            if (safe == nullptr)
+                return;
+
+            for (auto* node : safe->engine.getNodes())
+            {
+                if (dynamic_cast<PluginNode*> (node) == nullptr)
+                    continue;
+
+                if (wanted < 0 || node->getId() == wanted)
+                {
+                    juce::Logger::writeToLog ("[surface] auto-opening editor for node "
+                                              + juce::String (node->getId()));
+                    safe->openPluginEditor (node->getId());
+                    return;
+                }
+            }
+        });
+    }
+
     if (engine.lastExitWasCrash() && engine.getAutosaveFile().existsAsFile())
     {
         juce::String error;
