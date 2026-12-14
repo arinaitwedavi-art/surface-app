@@ -13,6 +13,7 @@ import android.os.Looper
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import java.io.BufferedReader
@@ -454,7 +455,7 @@ class MainActivity : AppCompatActivity() {
             midiPort = port
 
             port.connect(object : MidiReceiver() {
-                override fun onSend(data: ByteArray, offset: Int, count: Int) {
+                override fun onSend(data: ByteArray, offset: Int, count: Int, timestamp: Long) {
                     var i = offset
                     while (i + 2 < offset + count) {
                         val status = data[i].toInt() and 0xFF
