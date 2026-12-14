@@ -187,9 +187,9 @@ class Engine : private juce::AudioIODeviceCallback,
 public:
     Engine();
     ~Engine() override;
+
     void startAudio();
     void stopAudio();
-    void saveAudioSettings();
 
     juce::AudioDeviceManager& deviceManager() noexcept { return devices; }
     juce::MidiKeyboardState& keyboardState() noexcept { return keyboard; }

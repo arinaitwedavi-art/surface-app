@@ -32,9 +32,6 @@
   scratch/double hit at the end of the bar); the bar is now appended so grains
   read through it, and the bed re-joins the bar after a stop instead of resuming
   mid-bar out of phase with the click.
-- The audio device, rate and MIDI inputs are restored from `audio_settings.xml`
-  on launch and written back on exit, so an ASIO device no longer has to be
-  re-selected every time.
 - Android link: `set` now requires a paired client, five wrong codes lock pairing for
   a minute, the outgoing queue is cleared per connection, reads assemble bytes
   before decoding, the layout is cached on the message thread, values are sent
