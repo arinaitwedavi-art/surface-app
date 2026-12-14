@@ -498,18 +498,21 @@ void Engine::pumpMidiEvents()
     if (midiMapDirty.exchange (false))
         saveMidiMap();
 
+    // hardware feedback: the audio thread writes, this thread sends. A lock-free
+    // fifo means no message is dropped when the other thread is busy.
+    for (;;)
     {
-        std::vector<juce::MidiMessage> pending;
+        const auto scope = midiOutFifo.read (1);
 
-        {
-            const juce::SpinLock::ScopedLockType lock (midiOutLock);
-            pending.swap (midiOutQueue);
-        }
+        if (scope.blockSize1 == 0 && scope.blockSize2 == 0)
+            break;
+
+        const int index = scope.blockSize1 > 0 ? scope.startIndex1 : scope.startIndex2;
 
         if (midiOut != nullptr)
-            for (const auto& message : pending)
-                midiOut->sendMessageNow (message);
+            midiOut->sendMessageNow (midiOutMessages[(size_t) index]);
     }
+
     auto read = midiReadIndex.load (std::memory_order_relaxed);
     const auto write = midiWriteIndex.load (std::memory_order_acquire);
 
@@ -1228,11 +1231,13 @@ juce::String Engine::getMidiOutputDevice() const
 
 void Engine::sendMidiOut (const juce::MidiMessage& message)
 {
-    // never block or do device I/O here: the audio thread calls this too
-    const juce::SpinLock::ScopedTryLockType lock (midiOutLock);
+    // never block or do device I/O here: the audio thread calls this
+    const auto scope = midiOutFifo.write (1);
 
-    if (lock.isLocked() && midiOutQueue.size() < 512)
-        midiOutQueue.push_back (message);
+    if (scope.blockSize1 > 0)
+        midiOutMessages[(size_t) scope.startIndex1] = message;
+    else if (scope.blockSize2 > 0)
+        midiOutMessages[(size_t) scope.startIndex2] = message;
 }
 
 int Engine::addPlugin (const juce::PluginDescription& description, juce::String& error)

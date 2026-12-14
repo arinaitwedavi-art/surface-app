@@ -47,8 +47,8 @@
 - Mix strips overflow below about 680 px width.
 - Window placement mixes logical and physical pixels; verify at 150 % scaling.
 - Scan thread is not waited for on quit.
-- `sendMidiOut` still drops hardware feedback when the audio thread holds the lock.
-- MIDI output is still sent from the audio thread (`sendMessageNow`).
+- `sendMidiOut` now queues into a lock-free fifo, so hardware feedback (LEDs,
+  motorised faders) is never dropped when the other thread holds a lock.
 - Parameter learn is a heuristic: a parameter driven by the plugin's own
   modulation can still win if nothing else moves more.
 - Not compiled or run here; build on Windows and test before release.

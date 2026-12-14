@@ -427,8 +427,8 @@ private:
     juce::String midiOutIdentifier;
     juce::String audioError;
 
-    juce::SpinLock midiOutLock;
-    std::vector<juce::MidiMessage> midiOutQueue;
+    juce::AbstractFifo midiOutFifo { 2048 };
+    std::array<juce::MidiMessage, 2048> midiOutMessages;
 
     juce::String lastLoadWarnings;
 
