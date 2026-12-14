@@ -597,8 +597,10 @@ void HeaderBar::paint (juce::Graphics& g)
 
     if (logo.isValid())
     {
+        // draw at the source resolution, never upscaled: a 32 px logo stays sharp
+        const int size = juce::jmin (24, logo.getWidth());
         g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-        g.drawImage (logo, 12, (getHeight() - 24) / 2, 24, 24,
+        g.drawImage (logo, 14, (getHeight() - size) / 2, size, size,
                      0, 0, logo.getWidth(), logo.getHeight());
     }
     else

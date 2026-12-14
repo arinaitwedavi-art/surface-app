@@ -184,7 +184,7 @@ juce::AudioProcessorParameter* PluginNode::getParameter (int index) const
 
 int PluginNode::getNumParameters() const
 {
-    return plugin != nullptr ? juce::jmin (8, plugin->getParameters().size()) : 0;
+    return plugin != nullptr ? plugin->getParameters().size() : 0;
 }
 
 int PluginNode::getParameterCount() const

@@ -27,7 +27,7 @@ FetchContent_MakeAvailable(JUCE)
 # the icon is optional: a build without the asset still configures.
 # juceaide builds the Windows .ico from a PNG/JPEG source; a bare 32px .ico
 # gives it nothing to work with, so a PNG is what we feed it.
-set(SURFACE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host.png")
+set(SURFACE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host-big.png")
 set(SURFACE_ICON_ARGS "")
 
 if (EXISTS "${SURFACE_ICON}")
@@ -65,7 +65,6 @@ target_compile_definitions(Surface PRIVATE
     JUCE_APPLICATION_VERSION_STRING="0.1.0"
 )
 
-# the logo is embedded so the app can draw it in the header
 if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host.png")
     juce_add_binary_data(SurfaceAssets SOURCES assets/ivory-host.png)
 endif()

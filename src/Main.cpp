@@ -54,6 +54,12 @@ public:
         setResizeLimits (690, 360, 8000, 6000);
         setDropShadowEnabled (true);
 
+        // our zoom is applied to the content only. Using a global scale factor
+        // scales hosted plugin windows too, and a JUCE 8 plugin such as KORG
+        // TRITON deadlocks when its editor peer is created at a non-1.0 scale.
+        zoom = juce::jlimit (0.75f, 1.75f, AppConfig::get().zoom);
+        applyZoomToContent();
+
         auto area = workingArea();
         juce::Logger::writeToLog ("[surface] logical work area " + area.toString());
 
@@ -157,13 +163,13 @@ public:
             app->systemRequestedQuit();
     }
 
-    void setUiZoom (float zoom) override
+    void setUiZoom (float newZoom) override
     {
-        zoom = juce::jlimit (0.75f, 1.75f, zoom);
+        zoom = juce::jlimit (0.75f, 1.75f, newZoom);
         AppConfig::get().zoom = zoom;
         AppConfig::get().save();
 
-        juce::Desktop::getInstance().setGlobalScaleFactor (zoom);
+        applyZoomToContent();
 
         // keep the window fully on screen after the interface changes size
         const auto area = workingArea();
@@ -174,6 +180,12 @@ public:
                                          area.getY() + (area.getHeight() - height) / 2,
                                          width, height));
         clampToWorkArea();
+    }
+
+    void resized() override
+    {
+        DocumentWindow::resized();
+        applyZoomToContent();
     }
 
     void closeButtonPressed() override
@@ -226,6 +238,21 @@ public:
     }
 
 private:
+    void applyZoomToContent()
+    {
+        auto* content = getContentComponent();
+
+        if (content == nullptr)
+            return;
+
+        const float scale = zoom > 0.01f ? zoom : 1.0f;
+
+        content->setTransform (juce::AffineTransform::scale (scale));
+        content->setBounds (0, 0,
+                            juce::jmax (1, juce::roundToInt ((float) getWidth() / scale)),
+                            juce::jmax (1, juce::roundToInt ((float) getHeight() / scale)));
+    }
+
     // logical pixels, excluding the taskbar
     juce::Rectangle<int> workingArea() const
     {
@@ -301,6 +328,7 @@ private:
     }
 
     Engine& engine;
+    float zoom = 1.0f;
     juce::Rectangle<int> restoreBounds;
     bool maximised = false;
 };
@@ -332,7 +360,10 @@ public:
         juce::LookAndFeel::setDefaultLookAndFeel (look.get());
 
         applyAccent (config.accent);
-        juce::Desktop::getInstance().setGlobalScaleFactor (config.zoom);
+
+        // deliberately NOT Desktop::setGlobalScaleFactor: our zoom must not
+        // reach hosted plugin windows, or JUCE 8 plugins such as KORG TRITON
+        // deadlock while creating their editor peer.
 
         engine = std::make_unique<Engine>();
         engine->setAutoEnableMidiInputs (config.autoEnableMidiInputs);
