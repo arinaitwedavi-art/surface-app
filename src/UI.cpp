@@ -5089,7 +5089,13 @@ MainComponent::MainComponent (Engine& e)
                     return;
 
                 if (! safe->visualView->beginAndroidLearn (id))
+                {
                     juce::Logger::writeToLog ("[surface] link: cannot learn " + id);
+
+                    if (safe->link != nullptr)
+                        safe->link->send ("{\"type\":\"error\",\"code\":\"learn_failed\","
+                                          "\"message\":\"That widget is not a plugin parameter\"}");
+                }
             });
         };
         sink.onCc = [safe] (int channel, int cc, int value)
