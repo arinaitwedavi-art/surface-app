@@ -4176,6 +4176,9 @@ SettingsView::SettingsView (Engine& e)
                            "  Space           Click on / off\n",
                            juce::dontSendNotification);
     addChildComponent (shortcutsInfo);
+
+    routing = std::make_unique<PartsView> (engine);
+    addChildComponent (*routing);
     panicButton.onClick = [this] { engine.panic(); };
     clearMidiMappings.onClick = [this]
     {
@@ -4605,30 +4608,37 @@ void SettingsView::paint (juce::Graphics& g)
     }
     else if (section == aboutSection)
     {
+        const int left = area.getX();
+        const int top = area.getY() + 52;
+        const int lineHeight = 22;
+        const int labelWidth = 92;
+
         g.setColour (SCol::dim);
         g.setFont (uiFont (11.5f));
-
-        const int left = area.getX();
-        const int top = area.getY() + 56;
-        const int lineHeight = 20;
 
         g.drawText ("Surface 0.1.0  ·  JUCE 8  ·  AGPLv3", left, top, area.getWidth(), lineHeight,
                     juce::Justification::centredLeft);
         g.drawText ("Pre-fader meters · fan-out graph · VST3 hosting · ASIO",
                     left, top + lineHeight, area.getWidth(), lineHeight,
                     juce::Justification::centredLeft);
-        g.drawText ("Log", left, top + lineHeight * 3, 60, lineHeight,
+
+        int y = top + lineHeight * 3;
+
+        g.drawText ("Phone", left, y, labelWidth, lineHeight, juce::Justification::centredLeft);
+
+        g.setColour (SCol::text);
+        g.drawText (LinkServer::localAddress() + ":45901",
+                    left + labelWidth, y, area.getWidth() - labelWidth, lineHeight,
                     juce::Justification::centredLeft);
 
-        juce::String address = LinkServer::localAddress();
+        y += lineHeight;
 
-        g.drawText ("Phone link  " + address + ":45901",
-                    left, top + lineHeight * 5, area.getWidth(), lineHeight,
-                    juce::Justification::centredLeft);
+        g.setColour (SCol::dim);
+        g.drawText ("Log", left, y, labelWidth, lineHeight, juce::Justification::centredLeft);
 
         g.setColour (SCol::text);
         g.drawFittedText (engine.getLogFile().getFullPathName(),
-                          left + 46, top + lineHeight * 3, area.getWidth() - 46, lineHeight,
+                          left + labelWidth, y, area.getWidth() - labelWidth, lineHeight,
                           juce::Justification::centredLeft, 1);
     }
 }
