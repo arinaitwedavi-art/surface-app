@@ -350,6 +350,8 @@ private:
     int draggingWidget = -1;
     bool resizingWidget = false;
     int pressedWidget = -1;
+    int guideX = -1;
+    int guideY = -1;
     float pressGlow = 0.0f;
     int learnTarget = -1;
     int learnNodeId = -1;

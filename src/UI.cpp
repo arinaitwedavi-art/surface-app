@@ -3057,6 +3057,18 @@ void VisualView::paint (juce::Graphics& g)
 
         for (const auto& widget : widgets)
             paintWidget (g, widget, editMode && widget.id == selectedWidget);
+
+        // alignment guides while dragging in edit mode
+        if (editMode && (guideX >= 0 || guideY >= 0))
+        {
+            g.setColour (SCol::accent.withAlpha (0.55f));
+
+            if (guideX >= 0)
+                g.fillRect (guideX, 0, 1, canvasArea.getHeight());
+
+            if (guideY >= 0)
+                g.fillRect (0, guideY, canvasArea.getWidth(), 1);
+        }
     }
 
     // perform strip
@@ -3450,6 +3462,33 @@ void VisualView::mouseDrag (const juce::MouseEvent& e)
                 position.y = snap (juce::jlimit (0, juce::jmax (0, canvasArea.getHeight() - widget->bounds.getHeight()),
                                                  position.y));
 
+                // alignment guides: snap to another widget's edges or centre
+                guideX = -1;
+                guideY = -1;
+
+                const int width = widget->bounds.getWidth();
+                const int height = widget->bounds.getHeight();
+
+                for (const auto& other : widgets)
+                {
+                    if (other.id == widget->id)
+                        continue;
+
+                    const auto& b = other.bounds;
+
+                    if (std::abs (position.x - b.getX()) <= 6)              { position.x = b.getX(); guideX = b.getX(); }
+                    else if (std::abs ((position.x + width / 2) - b.getCentreX()) <= 6)
+                                                                            { position.x = b.getCentreX() - width / 2; guideX = b.getCentreX(); }
+                    else if (std::abs ((position.x + width) - b.getRight()) <= 6)
+                                                                            { position.x = b.getRight() - width; guideX = b.getRight(); }
+
+                    if (std::abs (position.y - b.getY()) <= 6)              { position.y = b.getY(); guideY = b.getY(); }
+                    else if (std::abs ((position.y + height / 2) - b.getCentreY()) <= 6)
+                                                                            { position.y = b.getCentreY() - height / 2; guideY = b.getCentreY(); }
+                    else if (std::abs ((position.y + height) - b.getBottom()) <= 6)
+                                                                            { position.y = b.getBottom() - height; guideY = b.getBottom(); }
+                }
+
                 widget->bounds.setPosition (position);
             }
 
@@ -3485,6 +3524,8 @@ void VisualView::mouseDrag (const juce::MouseEvent& e)
 
 void VisualView::mouseUp (const juce::MouseEvent&)
 {
+    guideX = -1;
+    guideY = -1;
     if (editMode)
     {
         if (auto* widget = findWidget (draggingWidget))
@@ -4579,18 +4620,7 @@ void SettingsView::paint (juce::Graphics& g)
         g.drawText ("Log", left, top + lineHeight * 3, 60, lineHeight,
                     juce::Justification::centredLeft);
 
-        juce::String address = "127.0.0.1";
-
-        for (const auto& candidate : juce::IPAddress::getAllAddresses())
-        {
-            const auto text = candidate.toString();
-
-            if (! text.startsWith ("127.") && text != "0.0.0.0")
-            {
-                address = text;
-                break;
-            }
-        }
+        juce::String address = LinkServer::localAddress();
 
         g.drawText ("Phone link  " + address + ":45901",
                     left, top + lineHeight * 5, area.getWidth(), lineHeight,

@@ -64,17 +64,25 @@ public:
             pending.add (line);
     }
 
-    juce::String getLocalAddress() const
+    static juce::String localAddress()
     {
+        juce::String best;
+
         for (const auto& address : juce::IPAddress::getAllAddresses())
         {
             const auto text = address.toString();
 
-            if (! text.startsWith ("127.") && text != "0.0.0.0")
+            if (text.startsWith ("127.") || text == "0.0.0.0" || text.startsWith ("169.254."))
+                continue;
+
+            if (text.startsWith ("192.168."))
                 return text;
+
+            if (best.isEmpty())
+                best = text;
         }
 
-        return "127.0.0.1";
+        return best.isEmpty() ? juce::String ("127.0.0.1") : best;
     }
 
 private:
@@ -91,7 +99,7 @@ private:
 
         listening.store (true);
         juce::Logger::writeToLog ("[surface] link server listening on "
-                                  + getLocalAddress() + ":" + juce::String (port));
+                                  + localAddress() + ":" + juce::String (port));
 
         std::unique_ptr<juce::StreamingSocket> client;
 
