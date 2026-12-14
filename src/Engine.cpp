@@ -517,7 +517,11 @@ void Engine::pumpMidiEvents()
             }
             else
             {
-                applyCc (event.data1, event.channel, event.data2);
+                // the MIDI thread can rewrite the mapping list (learn), so guard it
+                const juce::SpinLock::ScopedTryLockType lock (midiInLock);
+
+                if (lock.isLocked())
+                    applyCc (event.data1, event.channel, event.data2);
             }
         }
     }
