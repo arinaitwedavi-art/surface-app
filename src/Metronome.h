@@ -97,6 +97,15 @@ public:
             }
 
             bedFrames_ = bedOut;
+
+            // append one grain of the start so a grain that runs past the bar
+            // line reads the next bar's opening instead of splicing mid-window
+            const int extension = juce::jmin (bedOut, kGrain);
+            bed_.resize ((size_t) (bedOut + extension) * 2);
+
+            for (int i = 0; i < extension; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    bed_[(size_t) (bedOut + i) * 2 + (size_t) ch] = bed_[(size_t) i * 2 + (size_t) ch];
         }
         else
         {
@@ -260,19 +269,29 @@ private:
     void renderBed (float* left, float* right, int numSamples, bool on, double samplesPerBeat)
     {
         const float target = on ? 1.0f : 0.0f;
-
-        if (! on && bedGain_ <= 0.0f)
-            return;
-
         const int frames = bedFrames_;
 
         if (frames <= 0)
+            return;
+
+        // starting after a stop: re-join the bar where the metronome clock is,
+        // otherwise the bed resumes mid-bar and its hits drift against the click
+        if (on && bedGain_ <= 0.0f)
+        {
+            for (auto& grain : grains_)
+                grain.age = kGrain;
+
+            bedPos_ = -1.0;
+        }
+
+        if (! on && bedGain_ <= 0.0f)
             return;
 
         // how much bed material one output sample consumes: 1.0 at the tempo the
         // bar was recorded at, more when the tempo is faster. Grains read at
         // rate 1.0, so pitch stays put and only the timing follows the tempo.
         const double framesPerBeat = frames / kBedBeats;
+        const int total = (int) (bed_.size() / 2);
         double inc = 1.0;
 
         if (samplesPerBeat > 0.0)
@@ -320,10 +339,11 @@ private:
                         continue;
 
                     const double readPos = grain.start + grain.age;
-                    const int i0 = (int) readPos;
-                    const float frac = (float) (readPos - i0);
-                    const int a = ((i0 % frames) + frames) % frames;
-                    const int b = (a + 1) % frames;
+                    const int i0 = juce::jlimit (0, total - 1, (int) readPos);
+                    const int i1 = juce::jmin (i0 + 1, total - 1);
+                    const float frac = (float) (readPos - (double) i0);
+                    const int a = i0;
+                    const int b = i1;
                     const float w = window_[(size_t) grain.age];
 
                     l += (bed_[(size_t) a * 2] + (bed_[(size_t) b * 2] - bed_[(size_t) a * 2]) * frac) * w;

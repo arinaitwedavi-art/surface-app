@@ -157,13 +157,17 @@ public:
     }
 
 
-    // queue a line for the phone
-    void send (const juce::String& line)
+    // queue a line for the phone; false means the queue is full and the line
+    // was not taken, so the caller can retry instead of losing the update
+    bool send (const juce::String& line)
     {
         const juce::ScopedLock lock (queueLock);
 
-        if (pending.size() < 400)
-            pending.add (line);
+        if (pending.size() >= 400)
+            return false;
+
+        pending.add (line);
+        return true;
     }
 
     // confirm a learn to the phone (additive extension: v1 phones ignore it)

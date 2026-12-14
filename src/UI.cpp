@@ -2823,9 +2823,9 @@ juce::String VisualView::buildAndroidLayout (int revision) const
     return juce::JSON::toString (juce::var (root), true);
 }
 
-juce::StringArray VisualView::buildAndroidValues() const
+std::vector<VisualView::AndroidValue> VisualView::buildAndroidValues() const
 {
-    juce::StringArray lines;
+    std::vector<AndroidValue> values;
     const auto now = juce::Time::currentTimeMillis();
 
     for (const auto& widget : widgets)
@@ -2845,13 +2845,22 @@ juce::StringArray VisualView::buildAndroidValues() const
             && std::abs (previous->second - widget.value) < 0.001f)
             continue;   // unchanged: nothing to send
 
-        lastSentValues[widget.id] = widget.value;
-
-        lines.add ("{\"type\":\"value\",\"id\":\"w" + juce::String (widget.id)
-                   + "\",\"v\":" + juce::String (widget.value, 3) + "}");
+        // recorded only after the link accepts the line, so a full queue
+        // retries the value next tick instead of losing it
+        AndroidValue entry;
+        entry.id = widget.id;
+        entry.value = widget.value;
+        entry.line = "{\"type\":\"value\",\"id\":\"w" + juce::String (widget.id)
+                     + "\",\"v\":" + juce::String (widget.value, 3) + "}";
+        values.push_back (std::move (entry));
     }
 
-    return lines;
+    return values;
+}
+
+void VisualView::markAndroidValueSent (int id, float value)
+{
+    lastSentValues[id] = value;
 }
 
 void VisualView::applyAndroidSet (const juce::String& id, float value)
@@ -2905,6 +2914,23 @@ void VisualView::setWidgetValue (int index, float newValue)
 
     auto& widget = widgets[(size_t) index];
     widget.value = juce::jlimit (0.0f, 1.0f, newValue);
+
+    // a muted fader keeps the level you set for unmute, but its output stays at
+    // zero; without this, moving a muted fader would play, and unmute would
+    // restore the position from before the move
+    if (widget.type == Widget::Type::fader && widget.value > 0.0f)
+    {
+        for (auto& other : widgets)
+        {
+            if (other.type != Widget::Type::button || other.pairId != widget.id
+                || other.value <= 0.5f)
+                continue;
+
+            other.storedValue = widget.value;
+            widget.value = 0.0f;
+            break;
+        }
+    }
 
     if (widget.nodeId >= 0 && widget.paramIndex >= 0)
         if (auto* node = dynamic_cast<PluginNode*> (engine.findNode (widget.nodeId)))
@@ -5573,6 +5599,7 @@ void MainComponent::newSession()
 
 void MainComponent::timerCallback()
 {
+    engine.checkDeviceRate();
     engine.pumpMidiEvents();
     engine.writeAutosaveIfDirty();
 
@@ -5585,8 +5612,9 @@ void MainComponent::timerCallback()
 
     // value sync for the phone (TCP only; USB CC is not available out of Windows)
     if (link != nullptr && link->hasClient() && visualView != nullptr)
-        for (const auto& line : visualView->buildAndroidValues())
-            link->send (line);
+        for (const auto& value : visualView->buildAndroidValues())
+            if (link->send (value.line))
+                visualView->markAndroidValueSent (value.id, value.value);
 
     // keep the cached layout's v fields current for the next pairing
     if (link != nullptr && link->hasClient())

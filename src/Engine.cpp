@@ -316,8 +316,16 @@ void Engine::stopAudio()
 
 void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 {
+    applyDeviceFormat (device);
+}
+
+void Engine::applyDeviceFormat (juce::AudioIODevice* device)
+{
     const double newSampleRate = device != nullptr ? device->getCurrentSampleRate() : 44100.0;
     int newBlockSize = device != nullptr ? device->getCurrentBufferSizeSamples() : 512;
+
+    if (newSampleRate <= 0.0)
+        return;
 
     if (newBlockSize <= 0)
         newBlockSize = 512;
@@ -326,6 +334,11 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
         const juce::SpinLock::ScopedLockType lock (graphLock);
         sampleRate = newSampleRate;
         blockSize = newBlockSize;
+
+        inputBuffer.setSize (2, blockSize, false, true, true);
+        outputBuffer.setSize (2, blockSize, false, true, true);
+        lastOutput.setSize (2, blockSize, false, true, true);
+        lastOutput.clear();
     }
 
     if (metronome != nullptr && ! activeMetronomeStyle.isEmpty())
@@ -335,16 +348,39 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
     uiMidi.reset (newSampleRate);
     keyboard.reset();
 
-    inputBuffer.setSize (2, blockSize, false, true, true);
-    outputBuffer.setSize (2, blockSize, false, true, true);
-    lastOutput.setSize (2, blockSize, false, true, true);
-    lastOutput.clear();
-
     prepareAllNodes();
 
     juce::Logger::writeToLog ("[surface] prepared " + juce::String ((int) entries.size())
                               + " nodes at " + juce::String (sampleRate.load()) + " Hz / "
                               + juce::String (blockSize.load()) + " samples");
+}
+
+void Engine::checkDeviceRate()
+{
+    auto* device = devices.getCurrentAudioDevice();
+
+    if (device == nullptr)
+        return;
+
+    const double rate = device->getCurrentSampleRate();
+    int samples = device->getCurrentBufferSizeSamples();
+
+    if (rate <= 0.0)
+        return;
+
+    if (samples <= 0)
+        samples = blockSize.load();
+
+    if (std::abs (rate - sampleRate.load()) < 0.5 && samples == blockSize.load())
+        return;
+
+    // the ASIO control panel can change the rate without telling the app, which
+    // leaves every plugin running at the old rate and therefore off pitch
+    juce::Logger::writeToLog ("[surface] device changed to " + juce::String (rate, 0)
+                              + " Hz / " + juce::String (samples)
+                              + " samples; re-preparing plugins");
+
+    applyDeviceFormat (device);
 }
 
 void Engine::prepareAllNodes()

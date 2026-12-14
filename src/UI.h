@@ -8,6 +8,7 @@
 
 #include <map>
 #include <memory>
+#include <vector>
 
 namespace surface
 {
@@ -287,8 +288,16 @@ public:
     bool isEditing() const noexcept { return editMode; }
 
     // MIDI Surface link (LINK-PROTOCOL v1)
+    struct AndroidValue
+    {
+        int id = -1;
+        float value = 0.0f;
+        juce::String line;
+    };
+
     juce::String buildAndroidLayout (int revision) const;
-    juce::StringArray buildAndroidValues() const;
+    std::vector<AndroidValue> buildAndroidValues() const;
+    void markAndroidValueSent (int id, float value);
     void applyAndroidSet (const juce::String& id, float value);
     bool beginAndroidLearn (const juce::String& id);
     void paint (juce::Graphics&) override;

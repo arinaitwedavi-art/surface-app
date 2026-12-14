@@ -239,6 +239,7 @@ public:
     void setSelectedNode (int nodeId) noexcept { selectedNode.store (nodeId); }
 
     double getCurrentSampleRate() const noexcept { return sampleRate; }
+    void checkDeviceRate();
     juce::String getAudioStatus() const;
 
     void saveSession (const juce::File&, bool includePluginState = true);
@@ -359,6 +360,7 @@ private:
     void rebuildOrder();
     bool wouldCreateCycle (int from, int to) const;
     void prepareAllNodes();
+    void applyDeviceFormat (juce::AudioIODevice* device);
     juce::Point<int> defaultPositionForNewNode() const;
     juce::Colour colourForNode (int index) const;
     void notifyGraphChanged();

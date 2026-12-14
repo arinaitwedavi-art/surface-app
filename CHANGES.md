@@ -20,6 +20,18 @@
 - Learn fixes from the previous build (device box, parameter and MIDI learn, quick learn, timeout).
 
 ## Fixed in this round
+- Link: a value is recorded as sent only after the queue accepts it, so a full
+  queue retries next tick instead of losing the update until the widget moves again.
+- A muted fader keeps the level you set for unmute but stays at zero: moving it
+  while muted no longer plays, and unmute no longer restores the old position.
+- The device sample rate can be changed in the ASIO panel without the app being
+  told, which left every plugin running at the old rate and therefore off pitch.
+  The engine now watches the device and re-prepares the plugins when rate or
+  buffer size changes.
+- Metronome bed: a grain that crossed the bar line spliced mid-window (the
+  scratch/double hit at the end of the bar); the bar is now appended so grains
+  read through it, and the bed re-joins the bar after a stop instead of resuming
+  mid-bar out of phase with the click.
 - Android link: `set` now requires a paired client, five wrong codes lock pairing for
   a minute, the outgoing queue is cleared per connection, reads assemble bytes
   before decoding, the layout is cached on the message thread, values are sent
