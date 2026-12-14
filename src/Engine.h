@@ -244,7 +244,7 @@ public:
     int getCurrentBlockSize() const noexcept { return blockSize; }
     juce::String getAudioStatus() const;
 
-    void saveSession (const juce::File&);
+    void saveSession (const juce::File&, bool includePluginState = true);
     bool loadSession (const juce::File&, juce::String& error);
     juce::String getLastLoadWarnings() const { return lastLoadWarnings; }
     void newSession();
@@ -294,6 +294,7 @@ public:
     void saveMetronomeStyles();
 
     // MIDI input shaping
+    void setAutoEnableMidiInputs (bool shouldEnable) noexcept { autoEnableMidi.store (shouldEnable); }
     void setMidiChannelFilter (int channel) noexcept { midiChannelFilter.store (channel); }
     int getMidiChannelFilter() const noexcept { return midiChannelFilter.load(); }
     void setMidiTranspose (int semitones) noexcept { midiTranspose.store (semitones); }
@@ -420,6 +421,7 @@ private:
 
     std::atomic<int> midiChannelFilter { 0 };
     std::atomic<int> midiTranspose { 0 };
+    std::atomic<bool> autoEnableMidi { true };
     std::atomic<int> velocityCurve { 0 };
 
     std::atomic<float> masterGain { 1.0f };
@@ -466,7 +468,7 @@ private:
     };
 
     std::vector<MetronomeStyleData> metronomeStyles;
-    juce::String activeMetronomeStyle { "Simple" };
+    juce::String activeMetronomeStyle { "Worship 50" };
     std::unique_ptr<MetronomeEngine> metronome;
 
     std::array<std::atomic<int>, numParts> partNode;

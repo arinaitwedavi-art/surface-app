@@ -335,6 +335,7 @@ public:
         juce::Desktop::getInstance().setGlobalScaleFactor (config.zoom);
 
         engine = std::make_unique<Engine>();
+        engine->setAutoEnableMidiInputs (config.autoEnableMidiInputs);
         mainWindow = std::make_unique<MainWindow> (*engine);
         engine->startAudio();
 

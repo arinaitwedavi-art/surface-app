@@ -281,8 +281,8 @@ void Engine::startAudio()
         if (devices.isMidiInputDeviceEnabled (device.identifier))
             anyEnabled = true;
 
-    // first run: listen to every keyboard, later runs keep the user's choices
-    if (! anyEnabled)
+    // first run: listen to every keyboard, unless the user turned that off
+    if (! anyEnabled && autoEnableMidi.load())
         for (const auto& device : midiDevices)
             devices.setMidiInputDeviceEnabled (device.identifier, true);
 
@@ -1590,7 +1590,7 @@ void Engine::writeAutosaveIfDirty()
     lastAutosaveMs = now;
     dirty.store (false, std::memory_order_relaxed);
 
-    saveSession (getAutosaveFile());
+    saveSession (getAutosaveFile(), false);
 }
 
 void Engine::markCleanExit()
@@ -1612,7 +1612,7 @@ bool Engine::lastExitWasCrash() const
 }
 
 //==============================================================================
-void Engine::saveSession (const juce::File& file)
+void Engine::saveSession (const juce::File& file, bool includePluginState)
 {
     struct SavedNode
     {
@@ -1689,19 +1689,23 @@ void Engine::saveSession (const juce::File& file)
         savedConnections = connections;
     }
 
-    // reading plugin state under the graph lock stalls the audio thread on every
-    // autosave, so it happens here with the plugin briefly suspended instead
-    for (auto& saved : savedNodes)
+    // Reading plugin state can block or deadlock: some plugins marshal it back to
+    // the message thread, which is exactly where this runs. Autosave therefore
+    // stores structure only, and state is captured on an explicit Save.
+    if (includePluginState)
     {
-        if (saved.plugin == nullptr || saved.plugin->getInstance() == nullptr)
-            continue;
+        for (auto& saved : savedNodes)
+        {
+            if (saved.plugin == nullptr || saved.plugin->getInstance() == nullptr)
+                continue;
 
-        auto* instance = saved.plugin->getInstance();
-        instance->suspendProcessing (true);
-        juce::MemoryBlock state;
-        instance->getStateInformation (state);
-        instance->suspendProcessing (false);
-        saved.state = state.toBase64Encoding();
+            auto* instance = saved.plugin->getInstance();
+            instance->suspendProcessing (true);
+            juce::MemoryBlock state;
+            instance->getStateInformation (state);
+            instance->suspendProcessing (false);
+            saved.state = state.toBase64Encoding();
+        }
     }
 
     juce::ValueTree tree ("SurfaceSession");
@@ -2188,12 +2192,6 @@ void Engine::loadMetronomeStyles()
 {
     metronomeStyles.clear();
 
-    MetronomeStyleData simple;
-    simple.name = "Simple";
-    simple.builtIn = true;
-    simple.click = makeSimpleClick();
-    metronomeStyles.push_back (std::move (simple));
-
     // the worship loop from the hand-off: real click, real hi-hat and bell bed
     MetronomeStyleData worship;
     worship.name = "Worship 50";
@@ -2343,8 +2341,8 @@ bool Engine::deleteMetronomeStyle (const juce::String& name)
         metronomeStyles.erase (it);
         saveMetronomeStyles();
 
-        if (activeMetronomeStyle == name)
-            setMetronomeStyle ("Simple");
+        if (activeMetronomeStyle == name && ! metronomeStyles.empty())
+            setMetronomeStyle (metronomeStyles.front().name);
 
         return true;
     }

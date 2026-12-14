@@ -60,6 +60,8 @@ struct AppConfig
     bool pluginWindowsOnTop = false;
     bool fitPluginWindows = true;
     int sensitivity = 1;   // 0 fine, 1 normal, 2 coarse
+    bool autoEnableMidiInputs = true;
+    int lastTab = 0;
 };
 
 class WindowHost
@@ -140,7 +142,7 @@ public:
 private:
     void timerCallback() override;
 
-    juce::TextButton tabs[4];
+    juce::TextButton tabs[5];
     juce::TextButton panicButton { "PANIC" };
     WindowButton minimiseButton { WindowButton::Kind::minimise };
     WindowButton maximiseButton { WindowButton::Kind::maximise };
@@ -497,7 +499,7 @@ public:
     void resized() override;
 
 private:
-    enum Section { audioSection, midiSection, metroSection, routingSection, pluginsSection,
+    enum Section { audioSection, midiSection, routingSection, pluginsSection,
                    appearanceSection, sessionSection, shortcutsSection, aboutSection };
 
     void timerCallback() override;
@@ -505,12 +507,10 @@ private:
     void applyAppearance();
     void rebuildMidiInputs();
     void rebuildPluginPaths();
-    void rebuildMetronomeStyles();
-    void promptForNewMetronomeStyle();
     juce::Rectangle<int> contentArea() const;
 
     Engine& engine;
-    juce::TextButton nav[9];
+    juce::TextButton nav[8];
     int section = audioSection;
 
     std::unique_ptr<PartsView> routing;
@@ -532,19 +532,8 @@ private:
     juce::ComboBox midiVelocity;
     juce::ComboBox midiOutput;
     juce::StringArray midiOutputIds;
-
-    juce::ComboBox metroStyleBox;
-    juce::TextButton metroAdd { "Add style..." };
-    juce::TextButton metroDelete { "Delete style" };
-    juce::ToggleButton metroPatternToggle { "Hats and bell" };
-    juce::ComboBox metroSpacing;
-    juce::Slider metroClickVolume;
-    juce::Slider metroPatternVolume;
-    std::shared_ptr<juce::FileChooser> metroClickChooser;
-    std::shared_ptr<juce::FileChooser> metroPatternChooser;
-    juce::String pendingStyleName;
-    juce::File pendingClickFile;
     juce::TextButton midiRefresh { "Rescan" };
+    juce::ToggleButton autoMidiInputs { "Enable every MIDI input at launch" };
     juce::TextButton panicButton { "Panic" };
     juce::TextButton clearMidiMappings { "Clear mappings" };
 
@@ -577,6 +566,35 @@ private:
     juce::File sessionFile;
 };
 
+class MetronomeView : public juce::Component
+{
+public:
+    explicit MetronomeView (Engine&);
+
+    void refresh();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void rebuildStyles();
+    void promptAddStyle();
+
+    Engine& engine;
+    juce::ComboBox styleBox;
+    juce::TextButton addStyle { "Add style..." };
+    juce::TextButton deleteStyle { "Delete" };
+    juce::ToggleButton clickOn { "Click" };
+    juce::ToggleButton patternOn { "Hats and bell" };
+    juce::ComboBox spacing;
+    juce::Slider bpm;
+    juce::Slider clickVolume;
+    juce::Slider patternVolume;
+    std::shared_ptr<juce::FileChooser> clickChooser;
+    std::shared_ptr<juce::FileChooser> patternChooser;
+    juce::String pendingName;
+    juce::File pendingClick;
+};
+
 class MainComponent : public juce::Component,
                       private juce::Timer
 {
@@ -589,7 +607,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
 private:
-    enum Tab { wiring = 0, mix = 1, visual = 2, settings = 3 };
+    enum Tab { wiring = 0, mix = 1, visual = 2, metronome = 3, settings = 4 };
 
     void setTab (int index);
     void refreshAll();
@@ -606,6 +624,7 @@ private:
     std::unique_ptr<GraphView> graphView;
     std::unique_ptr<MixView> mixView;
     std::unique_ptr<VisualView> visualView;
+    std::unique_ptr<MetronomeView> metronomeView;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;

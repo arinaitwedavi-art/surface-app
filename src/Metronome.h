@@ -71,8 +71,45 @@ public:
             clickFrames_ = 0;
         }
 
-        bed_ = std::move (bed48);
-        bedFrames_ = (int) (bed_.size() / 2);
+        // the bed is resampled to the host rate so pitch does not depend on the
+        // device rate; tempo is handled separately by the granular reader below
+        const int bedFramesIn = (int) (bed48.size() / 2);
+
+        if (bedFramesIn > 0)
+        {
+            const double bedRatio = 48000.0 / sr_;
+            const int bedOut = (int) std::ceil ((bedFramesIn - 1) / bedRatio) + 1;
+            bed_.assign ((size_t) bedOut * 2, 0.0f);
+
+            for (int i = 0; i < bedOut; ++i)
+            {
+                const double src = i * bedRatio;
+                const int i0 = (int) src;
+                const int i1 = std::min (i0 + 1, bedFramesIn - 1);
+                const float fr = (float) (src - i0);
+
+                for (int ch = 0; ch < 2; ++ch)
+                {
+                    const float a = bed48[(size_t) i0 * 2 + (size_t) ch];
+                    const float b = bed48[(size_t) i1 * 2 + (size_t) ch];
+                    bed_[(size_t) i * 2 + (size_t) ch] = a + (b - a) * fr;
+                }
+            }
+
+            bedFrames_ = bedOut;
+        }
+        else
+        {
+            bed_.clear();
+            bedFrames_ = 0;
+        }
+
+        // Hann window for the granular reader: two grains at 50% overlap sum to 1
+        window_.resize ((size_t) kGrain);
+        for (int i = 0; i < kGrain; ++i)
+            window_[(size_t) i] = 0.5f - 0.5f * std::cos (2.0f * juce::MathConstants<float>::pi
+                                                          * (float) i / (float) kGrain);
+
         rampStep_ = (float) (1.0 / std::max (1.0, 0.005 * sr_));
         reset();
     }
@@ -85,6 +122,15 @@ public:
         for (auto& voice : voices_)
             voice.active = false;
 
+        for (auto& grain : grains_)
+        {
+            grain.start = 0.0;
+            grain.age = kGrain;
+        }
+
+        nextGrain_ = 0;
+        hopCounter_ = 0;
+        bedPos_ = -1.0;
         freeRunPpq_ = 0.0;
         bedGain_ = 0.0f;
     }
@@ -136,6 +182,7 @@ public:
 private:
     static constexpr int kMaxVoices = 8;
     static constexpr double kBedBeats = 4.0;   // the bed is exactly one 4-beat bar
+    static constexpr int kGrain = 2048;        // ~43 ms at 48 kHz
 
     struct Voice
     {
@@ -218,18 +265,26 @@ private:
             return;
 
         const int frames = bedFrames_;
-        double pos = 0.0;
+
+        if (frames <= 0)
+            return;
+
+        // how much bed material one output sample consumes: 1.0 at the tempo the
+        // bar was recorded at, more when the tempo is faster. Grains read at
+        // rate 1.0, so pitch stays put and only the timing follows the tempo.
+        const double framesPerBeat = frames / kBedBeats;
         double inc = 1.0;
 
         if (samplesPerBeat > 0.0)
+            inc = framesPerBeat / samplesPerBeat;
+
+        if (bedPos_ < 0.0 || bedPos_ >= frames)
         {
-            const double framesPerBeat = frames / kBedBeats;
             double ppqInBar = std::fmod (freeRunPpq_, kBedBeats);
             if (ppqInBar < 0.0)
                 ppqInBar += kBedBeats;
 
-            pos = ppqInBar * framesPerBeat;
-            inc = framesPerBeat / samplesPerBeat;
+            bedPos_ = ppqInBar * framesPerBeat;
         }
 
         const float volume = params.patternVolume;
@@ -243,32 +298,66 @@ private:
 
             if (bedGain_ > 0.0f)
             {
-                const int i1 = (int) pos;
-                const float f = (float) (pos - i1);
-                const int a = (i1 - 1 + frames) % frames;
-                const int b = i1 % frames;
-                const int c = (i1 + 1) % frames;
-                const int d = (i1 + 2) % frames;
-                const float g = bedGain_ * volume;
+                // start a new grain every half window
+                if (hopCounter_ == 0)
+                {
+                    auto& grain = grains_[nextGrain_];
+                    grain.start = bedPos_;
+                    grain.age = 0;
+                    nextGrain_ = (nextGrain_ + 1) % 2;
+                    bedPos_ += inc * (kGrain / 2);
 
-                left[i] += cubic (bed_[(size_t) a * 2], bed_[(size_t) b * 2],
-                                  bed_[(size_t) c * 2], bed_[(size_t) d * 2], f) * g;
-                right[i] += cubic (bed_[(size_t) a * 2 + 1], bed_[(size_t) b * 2 + 1],
-                                   bed_[(size_t) c * 2 + 1], bed_[(size_t) d * 2 + 1], f) * g;
+                    if (bedPos_ >= frames)
+                        bedPos_ -= frames * std::floor (bedPos_ / frames);
+                }
+
+                float l = 0.0f;
+                float r = 0.0f;
+
+                for (auto& grain : grains_)
+                {
+                    if (grain.age < 0 || grain.age >= kGrain)
+                        continue;
+
+                    const double readPos = grain.start + grain.age;
+                    const int i0 = (int) readPos;
+                    const float frac = (float) (readPos - i0);
+                    const int a = ((i0 % frames) + frames) % frames;
+                    const int b = (a + 1) % frames;
+                    const float w = window_[(size_t) grain.age];
+
+                    l += (bed_[(size_t) a * 2] + (bed_[(size_t) b * 2] - bed_[(size_t) a * 2]) * frac) * w;
+                    r += (bed_[(size_t) a * 2 + 1] + (bed_[(size_t) b * 2 + 1] - bed_[(size_t) a * 2 + 1]) * frac) * w;
+
+                    ++grain.age;
+                }
+
+                left[i] += l * bedGain_ * volume;
+                right[i] += r * bedGain_ * volume;
             }
 
-            pos += inc;
-
-            if (pos >= frames)
-                pos -= frames;
+            if (++hopCounter_ >= kGrain / 2)
+                hopCounter_ = 0;
         }
     }
 
     double sr_ = 48000.0;
-    std::vector<float> click_, bed_;
+    std::vector<float> click_, bed_, window_;
     int clickFrames_ = 0;
     int bedFrames_ = 0;
     Voice voices_[kMaxVoices];
+
+    struct Grain
+    {
+        double start = 0.0;
+        int age = kGrain;   // inactive until first spawned
+    };
+
+    Grain grains_[2];
+    int nextGrain_ = 0;
+    int hopCounter_ = 0;
+    double bedPos_ = -1.0;
+
     double freeRunPpq_ = 0.0;
     float bedGain_ = 0.0f;
     float rampStep_ = 0.01f;

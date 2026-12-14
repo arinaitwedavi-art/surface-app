@@ -186,6 +186,8 @@ void AppConfig::load()
     pluginWindowsOnTop = file.getBoolValue ("pluginOnTop", false);
     fitPluginWindows = file.getBoolValue ("fitPluginWindows", true);
     sensitivity = file.getIntValue ("sensitivity", 1);
+    autoEnableMidiInputs = file.getBoolValue ("autoEnableMidiInputs", true);
+    lastTab = file.getIntValue ("lastTab", 0);
 }
 
 void AppConfig::save()
@@ -204,6 +206,8 @@ void AppConfig::save()
     file.setValue ("pluginOnTop", pluginWindowsOnTop);
     file.setValue ("fitPluginWindows", fitPluginWindows);
     file.setValue ("sensitivity", sensitivity);
+    file.setValue ("autoEnableMidiInputs", autoEnableMidiInputs);
+    file.setValue ("lastTab", lastTab);
     file.saveIfNeeded();
 }
 
@@ -480,9 +484,9 @@ void SurfaceLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int width, 
 //==============================================================================
 HeaderBar::HeaderBar()
 {
-    const juce::StringArray names { "Wiring", "Mix", "Visual", "Settings" };
+    const juce::StringArray names { "Wiring", "Mix", "Visual", "Metronome", "Settings" };
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         tabs[i].setButtonText (names[i]);
         tabs[i].setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
@@ -548,7 +552,7 @@ void HeaderBar::setActiveTab (int index)
 {
     activeTab = index;
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
         tabs[i].setToggleState (i == index, juce::dontSendNotification);
 
     indicatorTarget = (float) (tabs[0].getX() + index * (tabs[0].getWidth() + 2));
@@ -607,26 +611,23 @@ void HeaderBar::paint (juce::Graphics& g)
     g.setColour (SCol::accent);
     g.fillRoundedRectangle (indicatorX, (float) getHeight() - 5.0f,
                             (float) tabs[0].getWidth(), 2.5f, 1.2f);
-
-    g.setColour (SCol::dim);
-    g.setFont (uiFont (10.5f));
-
-    const int statusX = panicButton.getRight() + 16;
-    const int statusW = juce::jmax (0, getWidth() - statusX - 146);
-
-    if (statusW > 60)
-        g.drawFittedText (statusText, statusX, 0, statusW, getHeight(),
-                          juce::Justification::centredRight, 1);
 }
 
 void HeaderBar::resized()
 {
-    // left to right: logo and name | tabs | PANIC | status | window buttons
-    // the window is never narrower than this, so nothing overlaps
+    // left to right: logo and name | centred tabs | PANIC | window buttons.
+    // The audio status is not drawn here any more: it lives in Settings, so the
+    // header stays symmetrical at every width.
     const int tabHeight = 28;
-    const int tabWidth = 74;
+    const int tabWidth = 84;
+    const int count = (int) (sizeof (tabs) / sizeof (tabs[0]));
+    const int totalWidth = count * tabWidth + (count - 1) * 2;
 
-    int x = 156;   // clear of the logo and the name
+    const int panicWidth = 84;
+    const int rightEdge = getWidth() - 3 * 42 - 6 - panicWidth - 16;
+    const int leftEdge = 156;
+
+    int x = juce::jmax (leftEdge, leftEdge + (rightEdge - leftEdge - totalWidth) / 2);
 
     for (auto& tab : tabs)
     {
@@ -639,7 +640,7 @@ void HeaderBar::resized()
     if (indicatorX <= 0.0f)
         indicatorX = indicatorTarget;
 
-    panicButton.setBounds (x + 12, (getHeight() - 30) / 2, 84, 30);
+    panicButton.setBounds (x + 12, (getHeight() - 30) / 2, panicWidth, 30);
 
     int buttonX = getWidth() - 3 * 42 - 6;
 
@@ -1122,17 +1123,17 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
                               .withTrimmedTop (26).withHeight (18),
                 juce::Justification::centredLeft, true);
 
-    // stereo meters, pre-fader
-    const auto meterArea = juce::Rectangle<int> (bounds.getRight() - 30, bounds.getBottom() - 32, 18, 24);
+    // stereo meters, pre-fader, large enough to read at a glance
+    const auto meterArea = juce::Rectangle<int> (bounds.getRight() - 34, bounds.getBottom() - 38, 24, 32);
     const auto peakL = juce::jlimit (0.0f, 1.0f, node.getPeak (0));
     const auto peakR = juce::jlimit (0.0f, 1.0f, node.getPeak (1));
 
     for (int ch = 0; ch < 2; ++ch)
     {
         const auto peak = ch == 0 ? peakL : peakR;
-        const auto bar = juce::Rectangle<int> (meterArea.getX() + ch * 8, meterArea.getY(), 5,
+        const auto bar = juce::Rectangle<int> (meterArea.getX() + ch * 12, meterArea.getY(), 8,
                                                meterArea.getHeight());
-        g.setColour (SCol::line);
+        g.setColour (SCol::panelAlt);
         g.fillRect (bar);
         g.setColour (peak > 0.9f ? SCol::warn : SCol::accent);
         const int h = (int) std::round ((float) bar.getHeight() * std::sqrt (peak));
@@ -2305,7 +2306,7 @@ void VisualView::makeDefaultWidgets()
     constexpr int buttonHeight = 34;
 
     const int faderWidth = juce::jlimit (40, 84, (width - 2 * margin - (count - 1) * gap) / count);
-    const int faderHeight = juce::jlimit (120, 260, height - top - buttonHeight - 40);
+    const int faderHeight = juce::jlimit (140, 300, height - top - buttonHeight - 24);
 
     for (int i = 0; i < count; ++i)
     {
@@ -2446,7 +2447,7 @@ void VisualView::bindToNode (int nodeId)
     const int faderWidth = juce::jlimit (46, 72, width / 14);
     const int faderGap = 10;
     const int knobSize = 64;
-    const int faderHeight = juce::jlimit (120, 230, canvasHeight - 110);
+    const int faderHeight = juce::jlimit (140, 280, canvasHeight - 90);
     int x = 16;
     int y = 20;
     int inRow = 0;
@@ -2635,7 +2636,7 @@ void VisualView::updateInspector()
     for (auto& button : colourButtons)
         button.setVisible (styleTab);
 
-    inspectorStatus.setVisible (visible);
+    inspectorStatus.setVisible (visible && inspectorStatus.getText().isNotEmpty());
 
     rebuildDeviceList();
     rebuildParameterList();
@@ -3917,22 +3918,13 @@ void PluginWindow::fitToWorkArea (bool centreIfUnplaced)
     const int maxWidth = juce::jmax (280, area.getWidth() - 40);
     const int maxHeight = juce::jmax (220, area.getHeight() - 90);
 
-    int width = getWidth();
-    int height = getHeight();
+    const int width = getWidth();
+    const int height = getHeight();
 
-    if (auto* editor = dynamic_cast<juce::AudioProcessorEditor*> (getContentComponent()))
-    {
-        if (width > maxWidth || height > maxHeight)
-        {
-            const float scale = juce::jmin (1.0f,
-                                            juce::jmin ((float) maxWidth / (float) juce::jmax (1, width),
-                                                        (float) maxHeight / (float) juce::jmax (1, height)));
-
-            editor->setScaleFactor (juce::jmax (0.55f, scale));
-            width = editor->getWidth();
-            height = editor->getHeight();
-        }
-    }
+    // Never resize or rescale the editor here. Some editors (KORG's among them)
+    // rebuild native windows inside setScaleFactor and can block forever when it
+    // is called during construction. Oversized editors keep their natural size;
+    // the title bar is placed on screen so the window can be moved or maximised.
 
     const int windowWidth = juce::jmin (width, maxWidth);
     const int windowHeight = juce::jmin (height, maxHeight);
@@ -3960,10 +3952,10 @@ SettingsView::SettingsView (Engine& e)
 {
     setOpaque (true);
 
-    const juce::StringArray names { "Audio", "MIDI", "Metronome", "Routing", "Plugins",
+    const juce::StringArray names { "Audio", "MIDI", "Routing", "Plugins",
                                     "Appearance", "Session", "Shortcuts", "About" };
 
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 8; ++i)
     {
         nav[i].setButtonText (names[i]);
         nav[i].setClickingTogglesState (true);
@@ -4067,6 +4059,16 @@ SettingsView::SettingsView (Engine& e)
     addChildComponent (midiOutput);
 
     midiRefresh.onClick = [this] { rebuildMidiInputs(); };
+
+    autoMidiInputs.setClickingTogglesState (true);
+    autoMidiInputs.setToggleState (AppConfig::get().autoEnableMidiInputs, juce::dontSendNotification);
+    autoMidiInputs.onClick = [this]
+    {
+        AppConfig::get().autoEnableMidiInputs = autoMidiInputs.getToggleState();
+        AppConfig::get().save();
+        engine.setAutoEnableMidiInputs (autoMidiInputs.getToggleState());
+    };
+    addChildComponent (autoMidiInputs);
     panicButton.onClick = [this] { engine.panic(); };
     clearMidiMappings.onClick = [this]
     {
@@ -4155,280 +4157,10 @@ SettingsView::SettingsView (Engine& e)
     };
     addChildComponent (pluginOnTop);
 
-    // metronome styles
-    addChildComponent (metroStyleBox);
-    addChildComponent (metroAdd);
-    addChildComponent (metroDelete);
-    addChildComponent (metroPatternToggle);
-    addChildComponent (metroSpacing);
-    addChildComponent (metroClickVolume);
-    addChildComponent (metroPatternVolume);
-
-    metroStyleBox.onChange = [this]
-    {
-        const auto names = engine.getMetronomeStyles();
-        const int index = metroStyleBox.getSelectedId() - 1;
-
-        if (juce::isPositiveAndBelow (index, names.size()))
-            engine.setMetronomeStyle (names[index]);
-
-        metroDelete.setEnabled (index >= 0 && index < 2 ? false : index >= 2);
-    };
-
-    metroAdd.onClick = [this] { promptForNewMetronomeStyle(); };
-
-    metroDelete.onClick = [this]
-    {
-        const auto names = engine.getMetronomeStyles();
-        const int index = metroStyleBox.getSelectedId() - 1;
-
-        if (! juce::isPositiveAndBelow (index, names.size()))
-            return;
-
-        if (! engine.deleteMetronomeStyle (names[index]))
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
-                                                    "Built-in style",
-                                                    "The built-in styles cannot be deleted.");
-
-        rebuildMetronomeStyles();
-    };
-
-    metroPatternToggle.setClickingTogglesState (true);
-    metroPatternToggle.setToggleState (engine.isPatternEnabled(), juce::dontSendNotification);
-    metroPatternToggle.onClick = [this]
-    {
-        engine.setPatternEnabled (metroPatternToggle.getToggleState());
-    };
-
-    metroSpacing.addItem ("Every beat", 1);
-    metroSpacing.addItem ("Every 2 beats", 2);
-    metroSpacing.addItem ("Every 4 beats", 3);
-    metroSpacing.setSelectedId (engine.getClickEveryNBeats() == 1 ? 1
-                                 : engine.getClickEveryNBeats() == 4 ? 3 : 2,
-                                juce::dontSendNotification);
-    metroSpacing.onChange = [this]
-    {
-        static const int beats[] { 1, 2, 4 };
-        engine.setClickEveryNBeats (beats[juce::jlimit (0, 2, metroSpacing.getSelectedId() - 1)]);
-    };
-
-    metroClickVolume.setSliderStyle (juce::Slider::LinearHorizontal);
-    metroClickVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 20);
-    metroClickVolume.setRange (0.0, 1.5, 0.01);
-    metroClickVolume.setValue ((double) engine.getClickVolume(), juce::dontSendNotification);
-    metroClickVolume.onValueChange = [this]
-    {
-        engine.setClickVolume ((float) metroClickVolume.getValue());
-    };
-
-    metroPatternVolume.setSliderStyle (juce::Slider::LinearHorizontal);
-    metroPatternVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 44, 20);
-    metroPatternVolume.setRange (0.0, 1.5, 0.01);
-    metroPatternVolume.setValue ((double) engine.getPatternVolume(), juce::dontSendNotification);
-    metroPatternVolume.onValueChange = [this]
-    {
-        engine.setPatternVolume ((float) metroPatternVolume.getValue());
-    };
-
-    rebuildMetronomeStyles();
-
-    fitPluginWindows.setClickingTogglesState (true);
-    fitPluginWindows.setToggleState (AppConfig::get().fitPluginWindows, juce::dontSendNotification);
-    fitPluginWindows.onClick = [this]
-    {
-        AppConfig::get().fitPluginWindows = fitPluginWindows.getToggleState();
-        AppConfig::get().save();
-    };
-    addChildComponent (fitPluginWindows);
-
-    sensitivityBox.addItem ("Fine", 1);
-    sensitivityBox.addItem ("Normal", 2);
-    sensitivityBox.addItem ("Coarse", 3);
-    sensitivityBox.setSelectedId (AppConfig::get().sensitivity + 1, juce::dontSendNotification);
-    sensitivityBox.onChange = [this]
-    {
-        AppConfig::get().sensitivity = sensitivityBox.getSelectedId() - 1;
-        AppConfig::get().save();
-    };
-    addChildComponent (sensitivityBox);
-
-    addPluginPath.onClick = [this]
-    {
-        pathChooser = std::make_unique<juce::FileChooser> ("Add a folder VST3 devices live in");
-
-        pathChooser->launchAsync (juce::FileBrowserComponent::openMode
-                                      | juce::FileBrowserComponent::canSelectDirectories,
-                                  [this] (const juce::FileChooser& chooser)
-        {
-            const auto folder = chooser.getResult();
-
-            if (folder.isDirectory())
-            {
-                engine.addPluginSearchPath (folder);
-                rebuildPluginPaths();
-                refresh();
-            }
-        });
-    };
-
-    removePluginPath.onClick = [this]
-    {
-        engine.removePluginSearchPath (pluginPathBox.getSelectedId() - 1);
-        rebuildPluginPaths();
-        refresh();
-    };
-
-    rebuildPluginPaths();
-
-    routing = std::make_unique<PartsView> (engine);
-    addChildComponent (*routing);
-
-    shortcutsInfo.setFont (uiFont (12.5f));
-    shortcutsInfo.setColour (juce::Label::textColourId, SCol::text);
-    shortcutsInfo.setJustificationType (juce::Justification::topLeft);
-    shortcutsInfo.setText ("Transport and session\n"
-                           "  Ctrl+S            Save session\n"
-                           "  Ctrl+Shift+S      Save as\n"
-                           "  Ctrl+O            Open session\n"
-                           "  Ctrl+N            New session\n"
-                           "\n"
-                           "Wiring\n"
-                           "  Ctrl+D            Duplicate selected device\n"
-                           "  Delete            Remove selected device\n"
-                           "  B                 Bypass selected device\n"
-                           "  Esc               Deselect\n"
-                           "  Double-click      Add a device\n"
-                           "  Right-click       Device or canvas menu\n"
-                           "\n"
-                           "Visual\n"
-                           "  Delete            Remove selected widget\n"
-                           "  Ctrl+D            Duplicate selected widget\n"
-                           "  Drag corner       Resize widget\n",
-                           juce::dontSendNotification);
-    addChildComponent (shortcutsInfo);
-
-    rememberWindow.setClickingTogglesState (true);
-    rememberWindow.setToggleState (AppConfig::get().rememberWindow, juce::dontSendNotification);
-    rememberWindow.onClick = [this]
-    {
-        AppConfig::get().rememberWindow = rememberWindow.getToggleState();
-        AppConfig::get().save();
-    };
-
-    scan.onClick = [this]
-    {
-        scan.setEnabled (false);
-        juce::Component::SafePointer<SettingsView> safe (this);
-
-        engine.scanPlugins ([safe]
-        {
-            if (safe != nullptr)
-            {
-                safe->scan.setEnabled (true);
-                safe->refresh();
-            }
-        });
-    };
-
-    clearPlugins.onClick = [this]
-    {
-        engine.knownPlugins().clear();
-        engine.saveKnownPlugins();
-        refresh();
-    };
-
-    save.onClick = [this] { if (onSaveSession) onSaveSession (false); };
-    saveAs.onClick = [this] { if (onSaveSession) onSaveSession (true); };
-    load.onClick = [this] { if (onLoadSession) onLoadSession(); };
-    fresh.onClick = [this] { if (onNewSession) onNewSession(); };
-
-    openDataFolder.onClick = [this] { engine.getAppDir().revealToUser(); };
-    openLog.onClick = [this] { engine.getLogFile().revealToUser(); };
-
     rebuildMidiInputs();
     showSection (audioSection);
     refresh();
     startTimerHz (2);
-}
-
-void SettingsView::rebuildMetronomeStyles()
-{
-    metroStyleBox.clear (juce::dontSendNotification);
-
-    const auto names = engine.getMetronomeStyles();
-
-    for (int i = 0; i < names.size(); ++i)
-        metroStyleBox.addItem (names[i], i + 1);
-
-    const int index = juce::jmax (0, names.indexOf (engine.getMetronomeStyle()));
-    metroStyleBox.setSelectedId (index + 1, juce::dontSendNotification);
-    metroDelete.setEnabled (index >= 2);
-}
-
-void SettingsView::promptForNewMetronomeStyle()
-{
-    auto* alert = new juce::AlertWindow ("New metronome style", "Name this style, then pick its WAVs.",
-                                         juce::MessageBoxIconType::NoIcon);
-    alert->addTextEditor ("name", {}, "Name");
-    alert->addButton ("Next", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-
-    juce::Component::SafePointer<SettingsView> safe (this);
-
-    alert->enterModalState (true, juce::ModalCallbackFunction::create (
-                                [safe, alert] (int result)
-    {
-        if (safe == nullptr || result != 1)
-            return;
-
-        const auto name = alert->getTextEditorContents ("name").trim();
-
-        if (name.isEmpty())
-            return;
-
-        safe->pendingStyleName = name;
-
-        safe->metroClickChooser = std::make_shared<juce::FileChooser> (
-            "Select the click WAV", juce::File(), "*.wav;*.aif;*.aiff");
-
-        safe->metroClickChooser->launchAsync (juce::FileBrowserComponent::openMode
-                                                  | juce::FileBrowserComponent::canSelectFiles,
-                                              [safe] (const juce::FileChooser& fc)
-        {
-            if (safe == nullptr)
-                return;
-
-            const auto clickFile = fc.getResult();
-
-            if (! clickFile.existsAsFile())
-                return;
-
-            safe->pendingClickFile = clickFile;
-            safe->metroPatternChooser = std::make_shared<juce::FileChooser> (
-                "Select the pattern WAV (cancel for click only)", juce::File(), "*.wav;*.aif;*.aiff");
-
-            safe->metroPatternChooser->launchAsync (juce::FileBrowserComponent::openMode
-                                                         | juce::FileBrowserComponent::canSelectFiles,
-                                                     [safe] (const juce::FileChooser& patternFc)
-            {
-                if (safe == nullptr)
-                    return;
-
-                juce::String error;
-
-                if (! safe->engine.addMetronomeStyle (safe->pendingStyleName,
-                                                       safe->pendingClickFile,
-                                                       patternFc.getResult(), error))
-                {
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
-                                                            "Could not add the style", error);
-                    return;
-                }
-
-                safe->rebuildMetronomeStyles();
-            });
-        });
-    }), true);
 }
 
 void SettingsView::rebuildMidiInputs()
@@ -4506,9 +4238,9 @@ void SettingsView::rebuildPluginPaths()
 
 void SettingsView::showSection (int index)
 {
-    section = juce::jlimit (0, 8, index);
+    section = juce::jlimit (0, 7, index);
 
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 8; ++i)
         nav[i].setToggleState (i == section, juce::dontSendNotification);
 
     audio.setVisible (section == audioSection);
@@ -4519,6 +4251,7 @@ void SettingsView::showSection (int index)
                              (juce::Component*) &midiTranspose, (juce::Component*) &midiVelocity,
                              (juce::Component*) &midiOutput,
                              (juce::Component*) &midiRefresh, (juce::Component*) &panicButton,
+                             (juce::Component*) &autoMidiInputs,
                              (juce::Component*) &clearMidiMappings })
         component->setVisible (section == midiSection);
 
@@ -4550,12 +4283,6 @@ void SettingsView::showSection (int index)
     versionInfo.setVisible (section == aboutSection);
     openDataFolder.setVisible (section == aboutSection);
     openLog.setVisible (section == aboutSection);
-
-    for (auto* component : { (juce::Component*) &metroStyleBox, (juce::Component*) &metroAdd,
-                             (juce::Component*) &metroDelete, (juce::Component*) &metroPatternToggle,
-                             (juce::Component*) &metroSpacing, (juce::Component*) &metroClickVolume,
-                             (juce::Component*) &metroPatternVolume })
-        component->setVisible (section == metroSection);
 
     if (routing != nullptr)
     {
@@ -4697,8 +4424,6 @@ void SettingsView::paint (juce::Graphics& g)
             break;
         case midiSection:
             title = "MIDI";
-            break;        case metroSection:
-            title = "Metronome";
             break;
         case routingSection:
             title = "Routing";
@@ -4798,26 +4523,15 @@ void SettingsView::paint (juce::Graphics& g)
 void SettingsView::resized()
 {
     auto navArea = juce::Rectangle<int> (18, 18, 120, getHeight() - 36);
-    const int navHeight = juce::jlimit (18, 30, (navArea.getHeight() - 32) / 9);
+    const int navHeight = juce::jlimit (20, 32, (navArea.getHeight() - 28) / 8);
 
-    for (int i = 0; i < 9; ++i)
+    for (int i = 0; i < 8; ++i)
     {
         nav[i].setBounds (navArea.getX(), navArea.getY() + i * (navHeight + 4),
                           navArea.getWidth(), navHeight);
     }
 
     const auto area = contentArea();
-
-    // metronome section
-    metroStyleBox.setBounds (area.getX(), area.getY() + 60, 240, 26);
-    metroAdd.setBounds (area.getX() + 250, area.getY() + 60, 118, 26);
-    metroDelete.setBounds (area.getX() + 376, area.getY() + 60, 110, 26);
-
-    metroPatternToggle.setBounds (area.getX(), area.getY() + 104, 240, 24);
-    metroSpacing.setBounds (area.getX(), area.getY() + 148, 160, 26);
-
-    metroClickVolume.setBounds (area.getX(), area.getY() + 200, 260, 24);
-    metroPatternVolume.setBounds (area.getX(), area.getY() + 244, 260, 24);
 
     if (routing != nullptr)
         routing->setBounds (area.getX(), area.getY() + 44, area.getWidth(),
@@ -4839,6 +4553,8 @@ void SettingsView::resized()
 
     midiRefresh.setBounds (area.getX(), area.getY() + 80 + midiInputButtons.size() * 24,
                            84, 24);
+    autoMidiInputs.setBounds (area.getX() + 94, area.getY() + 80 + midiInputButtons.size() * 24,
+                              260, 24);
     midiHint.setBounds (area.getX(), area.getBottom() - 20, area.getWidth(), 18);
 
     midiChannel.setBounds (rightX, area.getY() + 72, 180, 26);
@@ -4890,6 +4606,221 @@ void SettingsView::timerCallback()
 }
 
 //==============================================================================
+MetronomeView::MetronomeView (Engine& e)
+    : engine (e)
+{
+    setOpaque (true);
+
+    styleBox.onChange = [this]
+    {
+        const auto names = engine.getMetronomeStyles();
+        const int index = styleBox.getSelectedId() - 1;
+
+        if (juce::isPositiveAndBelow (index, names.size()))
+            engine.setMetronomeStyle (names[index]);
+
+        deleteStyle.setEnabled (index >= 1);
+    };
+    addAndMakeVisible (styleBox);
+
+    addStyle.onClick = [this] { promptAddStyle(); };
+    addAndMakeVisible (addStyle);
+
+    deleteStyle.onClick = [this]
+    {
+        const auto names = engine.getMetronomeStyles();
+        const int index = styleBox.getSelectedId() - 1;
+
+        if (! juce::isPositiveAndBelow (index, names.size()))
+            return;
+
+        if (! engine.deleteMetronomeStyle (names[index]))
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                    "Built-in style",
+                                                    "The built-in style cannot be deleted.");
+
+        rebuildStyles();
+    };
+    addAndMakeVisible (deleteStyle);
+
+    clickOn.setClickingTogglesState (true);
+    clickOn.onClick = [this] { engine.setMetronomeOn (clickOn.getToggleState()); };
+    addAndMakeVisible (clickOn);
+
+    patternOn.setClickingTogglesState (true);
+    patternOn.onClick = [this] { engine.setPatternEnabled (patternOn.getToggleState()); };
+    addAndMakeVisible (patternOn);
+
+    spacing.addItem ("Every beat", 1);
+    spacing.addItem ("Every 2 beats", 2);
+    spacing.addItem ("Every 4 beats", 3);
+    spacing.onChange = [this]
+    {
+        static const int beats[] { 1, 2, 4 };
+        engine.setClickEveryNBeats (beats[juce::jlimit (0, 2, spacing.getSelectedId() - 1)]);
+    };
+    addAndMakeVisible (spacing);
+
+    bpm.setSliderStyle (juce::Slider::LinearHorizontal);
+    bpm.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
+    bpm.setRange (30.0, 300.0, 1.0);
+    bpm.onValueChange = [this] { engine.setBpm (bpm.getValue()); };
+    addAndMakeVisible (bpm);
+
+    clickVolume.setSliderStyle (juce::Slider::LinearHorizontal);
+    clickVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
+    clickVolume.setRange (0.0, 1.5, 0.01);
+    clickVolume.onValueChange = [this] { engine.setClickVolume ((float) clickVolume.getValue()); };
+    addAndMakeVisible (clickVolume);
+
+    patternVolume.setSliderStyle (juce::Slider::LinearHorizontal);
+    patternVolume.setTextBoxStyle (juce::Slider::TextBoxRight, false, 56, 22);
+    patternVolume.setRange (0.0, 1.5, 0.01);
+    patternVolume.onValueChange = [this] { engine.setPatternVolume ((float) patternVolume.getValue()); };
+    addAndMakeVisible (patternVolume);
+
+    rebuildStyles();
+    refresh();
+}
+
+void MetronomeView::rebuildStyles()
+{
+    styleBox.clear (juce::dontSendNotification);
+
+    const auto names = engine.getMetronomeStyles();
+
+    for (int i = 0; i < names.size(); ++i)
+        styleBox.addItem (names[i], i + 1);
+
+    const int index = juce::jmax (0, names.indexOf (engine.getMetronomeStyle()));
+    styleBox.setSelectedId (index + 1, juce::dontSendNotification);
+    deleteStyle.setEnabled (index >= 1);
+}
+
+void MetronomeView::refresh()
+{
+    clickOn.setToggleState (engine.isMetronomeOn(), juce::dontSendNotification);
+    patternOn.setToggleState (engine.isPatternEnabled(), juce::dontSendNotification);
+    bpm.setValue (engine.getBpm(), juce::dontSendNotification);
+    clickVolume.setValue ((double) engine.getClickVolume(), juce::dontSendNotification);
+    patternVolume.setValue ((double) engine.getPatternVolume(), juce::dontSendNotification);
+
+    const int beats = engine.getClickEveryNBeats();
+    spacing.setSelectedId (beats == 1 ? 1 : beats == 4 ? 3 : 2, juce::dontSendNotification);
+}
+
+void MetronomeView::promptAddStyle()
+{
+    auto* alert = new juce::AlertWindow ("New metronome style", "Name it, then pick its WAV files.",
+                                         juce::MessageBoxIconType::NoIcon);
+    alert->addTextEditor ("name", {}, "Name");
+    alert->addButton ("Next", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    alert->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<MetronomeView> safe (this);
+
+    alert->enterModalState (true, juce::ModalCallbackFunction::create (
+                                [safe, alert] (int result)
+    {
+        if (safe == nullptr || result != 1)
+            return;
+
+        const auto name = alert->getTextEditorContents ("name").trim();
+
+        if (name.isEmpty())
+            return;
+
+        safe->pendingName = name;
+        safe->clickChooser = std::make_shared<juce::FileChooser> (
+            "Select the click WAV", juce::File(), "*.wav;*.aif;*.aiff");
+
+        safe->clickChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                             | juce::FileBrowserComponent::canSelectFiles,
+                                         [safe] (const juce::FileChooser& fc)
+        {
+            if (safe == nullptr)
+                return;
+
+            const auto clickFile = fc.getResult();
+
+            if (! clickFile.existsAsFile())
+                return;
+
+            safe->pendingClick = clickFile;
+            safe->patternChooser = std::make_shared<juce::FileChooser> (
+                "Select the pattern WAV (cancel for click only)", juce::File(), "*.wav;*.aif;*.aiff");
+
+            safe->patternChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                                   | juce::FileBrowserComponent::canSelectFiles,
+                                               [safe] (const juce::FileChooser& patternFc)
+            {
+                if (safe == nullptr)
+                    return;
+
+                juce::String error;
+
+                if (! safe->engine.addMetronomeStyle (safe->pendingName, safe->pendingClick,
+                                                       patternFc.getResult(), error))
+                {
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                            "Could not add the style", error);
+                    return;
+                }
+
+                safe->rebuildStyles();
+            });
+        });
+    }), true);
+}
+
+void MetronomeView::paint (juce::Graphics& g)
+{
+    g.fillAll (SCol::bg);
+
+    g.setColour (SCol::text);
+    g.setFont (uiFont (13.0f, true));
+    g.drawText ("METRONOME", 24, 8, 200, 18, juce::Justification::centredLeft);
+
+    static const char* labels[] { "STYLE", "CLICK", "PATTERN", "SPACING", "TEMPO",
+                                  "CLICK VOLUME", "PATTERN VOLUME" };
+
+    const int labelX = 24;
+    const int top = 48;
+    const int rowHeight = 44;
+
+    g.setFont (uiFont (10.0f, true));
+
+    for (int i = 0; i < 7; ++i)
+    {
+        g.setColour (SCol::dim);
+        g.drawText (labels[i], labelX, top + i * rowHeight, 150, rowHeight,
+                    juce::Justification::centredLeft);
+    }
+}
+
+void MetronomeView::resized()
+{
+    const int labelX = 24;
+    const int controlX = labelX + 160;
+    const int controlW = juce::jmin (420, juce::jmax (200, getWidth() - controlX - 40));
+    const int top = 48;
+    const int rowHeight = 44;
+    const int controlHeight = 28;
+
+    styleBox.setBounds (controlX, top, controlW - 220, controlHeight);
+    addStyle.setBounds (controlX + controlW - 212, top, 118, controlHeight);
+    deleteStyle.setBounds (controlX + controlW - 88, top, 88, controlHeight);
+
+    clickOn.setBounds (controlX, top + rowHeight, 120, controlHeight);
+    patternOn.setBounds (controlX + 140, top + rowHeight, 160, controlHeight);
+
+    spacing.setBounds (controlX, top + rowHeight * 2, 160, controlHeight);
+    bpm.setBounds (controlX, top + rowHeight * 3, controlW, controlHeight);
+    clickVolume.setBounds (controlX, top + rowHeight * 4, controlW, controlHeight);
+    patternVolume.setBounds (controlX, top + rowHeight * 5, controlW, controlHeight);
+}
+
+//==============================================================================
 MainComponent::MainComponent (Engine& e)
     : engine (e)
 {
@@ -4925,6 +4856,9 @@ MainComponent::MainComponent (Engine& e)
     visualView->onOpenEditor = [this] (int nodeId) { openPluginEditor (nodeId); };
     addChildComponent (*visualView);
 
+    metronomeView = std::make_unique<MetronomeView> (engine);
+    addChildComponent (*metronomeView);
+
     settingsView = std::make_unique<SettingsView> (engine);
     settingsView->onSaveSession = [this] (bool saveAs) { saveSession (saveAs); };
     settingsView->onLoadSession = [this] { loadSession(); };
@@ -4952,7 +4886,7 @@ MainComponent::MainComponent (Engine& e)
 
     restyleTree (*this);
 
-    setTab (0);
+    setTab (juce::jlimit (0, 4, AppConfig::get().lastTab));
     setWantsKeyboardFocus (true);
     startTimerHz (4);
     timerCallback();
@@ -4966,7 +4900,8 @@ MainComponent::~MainComponent()
 
 void MainComponent::setTab (int index)
 {
-    currentTab = juce::jlimit (0, 3, index);
+    currentTab = juce::jlimit (0, 4, index);
+    AppConfig::get().lastTab = currentTab;
 
     if (deviceBrowser != nullptr)
         deviceBrowser->setVisible (false);
@@ -4974,12 +4909,19 @@ void MainComponent::setTab (int index)
     graphView->setVisible (currentTab == wiring);
     mixView->setVisible (currentTab == mix);
     visualView->setVisible (currentTab == visual);
+    metronomeView->setVisible (currentTab == metronome);
     settingsView->setVisible (currentTab == settings);
 
     header.setActiveTab (currentTab);
 
     if (currentTab == mix)
         mixView->rebuild();
+
+    if (currentTab == metronome)
+    {
+        metronomeView->rebuildStyles();
+        metronomeView->refresh();
+    }
 
     if (currentTab == visual)
         visualView->refresh();
@@ -5032,22 +4974,46 @@ void MainComponent::openPluginEditor (int nodeId)
         return;
     }
 
-    auto* editor = pluginNode->getInstance()->createEditorIfNeeded();
+    // Build the editor after the click handler has returned. Several editors
+    // create native child windows and wait on the message loop while doing so;
+    // doing that inside a mouse callback is a classic freeze.
+    juce::Component::SafePointer<MainComponent> safe (this);
+    const auto name = pluginNode->getName();
 
-    if (editor == nullptr)
+    juce::MessageManager::callAsync ([safe, nodeId, name]
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
-                                                "No editor",
-                                                pluginNode->getName()
-                                                    + " does not provide a custom editor.");
-        return;
-    }
+        if (safe == nullptr)
+            return;
 
-    auto window = std::make_unique<PluginWindow> (pluginNode->getName(), editor,
-                                                  AppConfig::get().fitPluginWindows);
-    window->setAlwaysOnTop (AppConfig::get().pluginWindowsOnTop);
-    window->setVisible (true);
-    pluginWindows[nodeId] = std::move (window);
+        auto* nodeNow = safe->engine.findNode (nodeId);
+        auto* pluginNow = dynamic_cast<PluginNode*> (nodeNow);
+
+        if (pluginNow == nullptr || pluginNow->getInstance() == nullptr)
+            return;
+
+        juce::Logger::writeToLog ("[surface] creating editor for " + name);
+
+        auto* editor = pluginNow->getInstance()->createEditorIfNeeded();
+
+        if (editor == nullptr)
+        {
+            juce::Logger::writeToLog ("[surface] no editor for " + name);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+                                                    "No editor",
+                                                    name + " does not provide a custom editor.");
+            return;
+        }
+
+        juce::Logger::writeToLog ("[surface] editor created for " + name + " at "
+                                  + juce::String (editor->getWidth()) + "x"
+                                  + juce::String (editor->getHeight()));
+
+        auto window = std::make_unique<PluginWindow> (name, editor,
+                                                      AppConfig::get().fitPluginWindows);
+        window->setAlwaysOnTop (AppConfig::get().pluginWindowsOnTop);
+        window->setVisible (true);
+        safe->pluginWindows[nodeId] = std::move (window);
+    });
 }
 
 void MainComponent::closePluginEditor (int nodeId)
@@ -5068,6 +5034,7 @@ void MainComponent::resized()
     graphView->setBounds (content);
     mixView->setBounds (content);
     visualView->setBounds (content);
+    metronomeView->setBounds (content);
     settingsView->setBounds (content);
 
     if (deviceBrowser != nullptr)
@@ -5110,7 +5077,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             }
         }
 
-        if (code >= '1' && code <= '4')
+        if (code >= '1' && code <= '5')
         {
             setTab (code - '1');
             return true;
