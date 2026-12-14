@@ -2874,6 +2874,29 @@ void VisualView::applyAndroidSet (const juce::String& id, float value)
         applyPairMute (widgets[(size_t) index]);
 }
 
+bool VisualView::beginAndroidLearn (const juce::String& id)
+{
+    if (! id.startsWith ("w"))
+        return false;
+
+    auto* widget = findWidget (id.substring (1).getIntValue());
+
+    if (widget == nullptr || widget->nodeId < 0 || widget->paramIndex < 0)
+        return false;
+
+    if (! engine.beginCcLearn (widget->nodeId, widget->paramIndex))
+        return false;
+
+    learnTarget = widget->id;
+    learnNodeId = widget->nodeId;
+    phoneLearnId = id;
+    quickLearning = false;
+    learnStartedMs = juce::Time::getMillisecondCounterHiRes();
+    inspectorStatus.setText ("Learning from the phone: move a control", juce::dontSendNotification);
+    juce::Logger::writeToLog ("[surface] link: learn armed for " + id);
+    return true;
+}
+
 
 void VisualView::setWidgetValue (int index, float newValue)
 {
@@ -2967,6 +2990,7 @@ void VisualView::timerCallback()
         engine.cancelParameterLearn();
         engine.cancelCcLearn();
         learnTarget = -1;
+        phoneLearnId.clear();
         quickLearning = false;
         inspectorStatus.setText ("Learn timed out. Press Learn again and move the control within 30 seconds.",
                                  juce::dontSendNotification);
@@ -2987,6 +3011,14 @@ void VisualView::timerCallback()
             inspectorStatus.setText ("Learned CC " + juce::String (learnedCc)
                                          + " on channel " + juce::String (channel),
                                      juce::dontSendNotification);
+
+            if (phoneLearnId.isNotEmpty())
+            {
+                if (onPhoneLearned)
+                    onPhoneLearned (phoneLearnId, widget->channel, learnedCc);
+
+                phoneLearnId.clear();
+            }
         }
 
         learnTarget = -1;
@@ -4997,6 +5029,17 @@ MainComponent::MainComponent (Engine& e)
         link->bumpRevision();
         refreshAndroidLayout();
     };
+
+    visualView->onPhoneLearned = [this] (const juce::String& id, int ch, int cc)
+    {
+        if (link == nullptr)
+            return;
+
+        // the layout changed (widget now has a CC), so push that first
+        link->bumpRevision();
+        refreshAndroidLayout();
+        link->sendLearned (id, ch, cc);
+    };
     addChildComponent (*visualView);
 
     metronomeView = std::make_unique<MetronomeView> (engine);
@@ -5036,6 +5079,25 @@ MainComponent::MainComponent (Engine& e)
             {
                 if (safe != nullptr)
                     safe->visualView->applyAndroidSet (id, value);
+            });
+        };
+        sink.onLearn = [safe] (const juce::String& id)
+        {
+            juce::MessageManager::callAsync ([safe, id]
+            {
+                if (safe == nullptr)
+                    return;
+
+                if (! safe->visualView->beginAndroidLearn (id))
+                    juce::Logger::writeToLog ("[surface] link: cannot learn " + id);
+            });
+        };
+        sink.onCc = [safe] (int channel, int cc, int value)
+        {
+            juce::MessageManager::callAsync ([safe, channel, cc, value]
+            {
+                if (safe != nullptr)
+                    safe->engine.injectCc (channel, cc, value);
             });
         };
 

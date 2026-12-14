@@ -278,6 +278,7 @@ public:
 
     std::function<void (int)> onOpenEditor;
     std::function<void()> onLayoutChanged;
+    std::function<void (const juce::String& id, int ch, int cc)> onPhoneLearned;
 
     void refresh();
     void bindToNode (int nodeId);
@@ -289,7 +290,7 @@ public:
     juce::String buildAndroidLayout (int revision) const;
     juce::StringArray buildAndroidValues() const;
     void applyAndroidSet (const juce::String& id, float value);
-
+    bool beginAndroidLearn (const juce::String& id);
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -358,6 +359,7 @@ private:
     mutable std::map<int, juce::int64> phoneTouchMs;
     float pressGlow = 0.0f;
     int learnTarget = -1;
+    juce::String phoneLearnId;   // set when the phone asked to learn
     int learnNodeId = -1;
     bool quickLearning = false;
     double learnStartedMs = 0.0;   // for the 30 second learn timeout

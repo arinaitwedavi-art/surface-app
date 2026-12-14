@@ -303,8 +303,7 @@ public:
     int getVelocityCurve() const noexcept { return velocityCurve.load(); }
 
     // MIDI learn: a hardware CC drives a plugin parameter
-    bool beginCcLearn (int nodeId, int paramIndex);
-    void cancelCcLearn();
+    bool beginCcLearn (int nodeId, int paramIndex);    void cancelCcLearn();
     bool isCcLearning() const noexcept { return ccLearning.load(); }
     int getParameterLearnNode() const noexcept { return parameterLearnNode.load(); }
     int getLearnedCc() const noexcept { return learnedCc.load(); }
@@ -312,6 +311,8 @@ public:
     int findCcForParameter (int nodeId, int paramIndex, int& channel) const;
     void clearCcMapping (int nodeId, int paramIndex);
     void setCcMapping (int cc, int channel, int nodeId, int paramIndex);
+    // a controller move that did not come from a MIDI device (phone over TCP)
+    void injectCc (int channel, int cc, int value);
     int takeLearnedCc (int& channel);
     void clearAllCcMappings();
     int getNumCcMappings() const noexcept { return (int) ccMappings.size(); }
@@ -418,6 +419,8 @@ private:
     std::atomic<int> learnedParameter { -1 };
     std::vector<float> parameterSnapshot;
     int parameterLearnCount = 0;
+    int parameterLearnCandidate = -1;
+    int parameterLearnStable = 0;
 
     std::atomic<int> midiChannelFilter { 0 };
     std::atomic<int> midiTranspose { 0 };

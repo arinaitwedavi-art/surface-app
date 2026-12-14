@@ -30,6 +30,8 @@ public:
     {
         std::function<juce::String()> buildLayout;                  // full layout JSON object
         std::function<void (const juce::String& id, float v)> onSet; // phone moved a no-CC widget
+        std::function<void (const juce::String& id)> onLearn;       // phone wants to learn a widget
+        std::function<void (int ch, int cc, int v)> onCc;           // phone sent a controller move
     };
 
     AndroidLink() : juce::Thread ("Surface android link") {}
@@ -162,6 +164,13 @@ public:
 
         if (pending.size() < 400)
             pending.add (line);
+    }
+
+    // confirm a learn to the phone (additive extension: v1 phones ignore it)
+    void sendLearned (const juce::String& id, int ch, int cc)
+    {
+        send ("{\"type\":\"learned\",\"id\":\"" + id + "\",\"ch\":" + juce::String (ch)
+              + ",\"cc\":" + juce::String (cc) + "}");
     }
 
 private:
@@ -386,6 +395,32 @@ private:
 
         if (type == "layoutAck" || type == "bye")
             return;
+
+        if (type == "learn" && sink.onLearn)
+        {
+            if (! authenticated)
+                return;
+
+            const auto id = parsed.getProperty ("id", {}).toString();
+
+            if (id.isNotEmpty())
+                sink.onLearn (id);
+
+            return;
+        }
+
+        if (type == "cc" && sink.onCc)
+        {
+            if (! authenticated)
+                return;
+
+            const int channel = juce::jlimit (1, 16, (int) parsed.getProperty ("ch", 1));
+            const int cc = juce::jlimit (0, 127, (int) parsed.getProperty ("cc", 0));
+            const int value = juce::jlimit (0, 127, (int) parsed.getProperty ("v", 0));
+
+            sink.onCc (channel, cc, value);
+            return;
+        }
     }
 
     int indexOfNewline() const

@@ -401,6 +401,32 @@ void Engine::sendMidiMessage (const juce::MidiMessage& message)
     uiMidi.addMessageToQueue (message);
 }
 
+void Engine::injectCc (int channel, int cc, int value)
+{
+    if (ccLearning.load())
+    {
+        const int nodeId = ccLearnNode.load();
+        const int paramIndex = ccLearnParam.load();
+
+        if (nodeId >= 0 && paramIndex >= 0)
+        {
+            {
+                const juce::SpinLock::ScopedLockType lock (midiInLock);
+                setCcMapping (cc, channel, nodeId, paramIndex);
+            }
+
+            learnedCc.store (cc);
+            learnedChannel.store (channel);
+            ccLearning.store (false);
+        }
+
+        return;
+    }
+
+    const juce::SpinLock::ScopedLockType lock (midiInLock);
+    applyCc (cc, channel, value);
+}
+
 void Engine::panic()
 {
     for (int channel = 1; channel <= 16; ++channel)
@@ -533,19 +559,49 @@ void Engine::pumpMidiEvents()
 
     const int count = juce::jmin (parameterLearnCount, pluginNode->getParameterCount());
 
+    // take the parameter that moved the most, and only after it has held that
+    // lead for a few passes: automation and LFOs drift, a hand turns one knob
+    int best = -1;
+    float bestMove = 0.0f;
+
     for (int i = 0; i < count; ++i)
     {
-        const float value = pluginNode->getParameterValue (i);
+        if (! juce::isPositiveAndBelow (i, (int) parameterSnapshot.size()))
+            continue;
 
-        if (juce::isPositiveAndBelow (i, (int) parameterSnapshot.size())
-            && std::abs (value - parameterSnapshot[(size_t) i]) > 0.01f)
+        const float move = std::abs (pluginNode->getParameterValue (i) - parameterSnapshot[(size_t) i]);
+
+        if (move > bestMove)
         {
-            learnedParameter.store (i);
-            parameterLearnNode.store (-1);
-            parameterSnapshot.clear();
-            return;
+            bestMove = move;
+            best = i;
         }
     }
+
+    if (best < 0 || bestMove < 0.02f)
+    {
+        parameterLearnCandidate = -1;
+        return;
+    }
+
+    if (best == parameterLearnCandidate)
+        ++parameterLearnStable;
+    else
+    {
+        parameterLearnCandidate = best;
+        parameterLearnStable = 0;
+    }
+
+    if (parameterLearnStable < 3)
+        return;
+
+    learnedParameter.store (best);
+    parameterLearnNode.store (-1);
+    parameterLearnCandidate = -1;
+    parameterLearnStable = 0;
+    parameterSnapshot.clear();
+    juce::Logger::writeToLog ("[surface] parameter learn: " + juce::String (best)
+                              + " moved " + juce::String (bestMove, 3));
 }
 
 bool Engine::beginCcLearn (int nodeId, int paramIndex)
@@ -670,6 +726,8 @@ bool Engine::beginParameterLearn (int nodeId)
         parameterSnapshot[(size_t) i] = pluginNode->getParameterValue (i);
 
     learnedParameter.store (-1);
+    parameterLearnCandidate = -1;
+    parameterLearnStable = 0;
     parameterLearnNode.store (nodeId);
     juce::Logger::writeToLog ("[surface] parameter learn armed on node " + juce::String (nodeId));
     return true;
@@ -680,6 +738,8 @@ void Engine::cancelParameterLearn()
     parameterLearnNode.store (-1);
     parameterSnapshot.clear();
     parameterLearnCount = 0;
+    parameterLearnCandidate = -1;
+    parameterLearnStable = 0;
 }
 
 int Engine::takeLearnedParameter()
