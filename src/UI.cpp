@@ -1,5 +1,4 @@
 #include "UI.h"
-#include "LinkServer.h"
 
 #if SURFACE_HAS_LOGO
  #include <BinaryData.h>
@@ -2198,6 +2197,9 @@ void VisualView::saveLayout()
     if (! layoutLoaded)
         return;
 
+    if (onLayoutChanged)
+        onLayoutChanged();
+
     juce::XmlElement root ("VisualLayout");
     root.setAttribute ("version", 3);
 
@@ -2769,6 +2771,82 @@ void VisualView::removeSelectedWidget()
     saveLayout();
     updateInspector();
     repaint();
+}
+
+juce::String VisualView::buildAndroidLayout (int revision) const
+{
+    static const juce::uint32 palette[10] { 0xff2dd4bf, 0xff60a5fa, 0xffa78bfa,
+                                            0xfffbbf24, 0xfff472b6, 0xff94a3b8,
+                                            0xff4ade80, 0xff22d3ee, 0xfffb923c,
+                                            0xfff87171 };
+
+    juce::Array<juce::var> items;
+    int order = 0;
+
+    for (const auto& widget : widgets)
+    {
+        if (! widget.showOnPhone || widget.type == Widget::Type::label)
+            continue;
+
+        auto* entry = new juce::DynamicObject();
+        entry->setProperty ("id", "w" + juce::String (widget.id));
+        entry->setProperty ("kind", widget.type == Widget::Type::knob ? "knob"
+                                : widget.type == Widget::Type::button ? "button" : "fader");
+        entry->setProperty ("label", widget.label);
+        entry->setProperty ("ch", juce::jlimit (1, 16, widget.channel));
+        entry->setProperty ("cc", widget.cc < 0 ? 0 : juce::jlimit (0, 127, widget.cc));
+        entry->setProperty ("v", (double) juce::jlimit (0.0f, 1.0f, widget.value));
+
+        const auto rgb = juce::String::toHexString ((int) (palette[(size_t) juce::jlimit (0, 9, widget.colour)] & 0xffffff))
+                             .paddedLeft ('0', 6);
+        entry->setProperty ("color", "#" + rgb);
+        entry->setProperty ("order", order++);
+        entry->setProperty ("showOnPhone", true);
+        items.add (juce::var (entry));
+    }
+
+    auto* root = new juce::DynamicObject();
+    root->setProperty ("type", "layout");
+    root->setProperty ("protocol", 1);
+    root->setProperty ("revision", revision);
+    root->setProperty ("rig", juce::String());
+    root->setProperty ("pageName", "Live");
+    root->setProperty ("widgets", items);
+
+    return juce::JSON::toString (juce::var (root), true);
+}
+
+juce::StringArray VisualView::buildAndroidValues() const
+{
+    juce::StringArray lines;
+
+    for (const auto& widget : widgets)
+    {
+        if (! widget.showOnPhone || widget.type == Widget::Type::label)
+            continue;
+
+        lines.add ("{\"type\":\"value\",\"id\":\"w" + juce::String (widget.id)
+                   + "\",\"v\":" + juce::String (widget.value, 3) + "}");
+    }
+
+    return lines;
+}
+
+void VisualView::applyAndroidSet (const juce::String& id, float value)
+{
+    if (! id.startsWith ("w"))
+        return;
+
+    const int widgetId = id.substring (1).getIntValue();
+    const int index = widgetIndex (widgetId);
+
+    if (index < 0)
+        return;
+
+    setWidgetValue (index, juce::jlimit (0.0f, 1.0f, value));
+
+    if (widgets[(size_t) index].pairId >= 0)
+        applyPairMute (widgets[(size_t) index]);
 }
 
 juce::String VisualView::buildPhoneSnapshot() const
@@ -4636,10 +4714,11 @@ void SettingsView::paint (juce::Graphics& g)
 
         int y = top + lineHeight * 3;
 
-        g.drawText ("Phone", left, y, labelWidth, lineHeight, juce::Justification::centredLeft);
+        g.drawText ("Android", left, y, labelWidth, lineHeight, juce::Justification::centredLeft);
 
         g.setColour (SCol::text);
-        g.drawText (LinkServer::localAddress() + ":45901",
+        g.drawText (AndroidLink::localAddress() + ":47832   code "
+                        + AndroidLink::lastPairingCode(),
                     left + labelWidth, y, area.getWidth() - labelWidth, lineHeight,
                     juce::Justification::centredLeft);
 
@@ -4990,6 +5069,16 @@ MainComponent::MainComponent (Engine& e)
 
     visualView = std::make_unique<VisualView> (engine);
     visualView->onOpenEditor = [this] (int nodeId) { openPluginEditor (nodeId); };
+    visualView->onLayoutChanged = [this]
+    {
+        if (link == nullptr)
+            return;
+
+        link->bumpRevision();
+
+        if (link->hasClient())
+            link->send (visualView->buildAndroidLayout (link->getRevision()));
+    };
     addChildComponent (*visualView);
 
     metronomeView = std::make_unique<MetronomeView> (engine);
@@ -5010,20 +5099,19 @@ MainComponent::MainComponent (Engine& e)
 
     engine.onGraphChanged = [this] { refreshAll(); };
 
-    // LAN link for the phone app
-    link = std::make_unique<LinkServer>();
+    // MIDI Surface link (LINK-PROTOCOL v1)
+    link = std::make_unique<AndroidLink>();
     {
-        LinkServer::Sink sink;
+        AndroidLink::Sink sink;
         juce::Component::SafePointer<MainComponent> safe (this);
 
-        sink.buildSnapshot = [this] { return visualView->buildPhoneSnapshot(); };
-        sink.buildUpdate = [] { return juce::String(); };
-        sink.onCommand = [safe] (const juce::String& line)
+        sink.buildLayout = [this] { return visualView->buildAndroidLayout (link->getRevision()); };
+        sink.onSet = [safe] (const juce::String& id, float value)
         {
-            juce::MessageManager::callAsync ([safe, line]
+            juce::MessageManager::callAsync ([safe, id, value]
             {
                 if (safe != nullptr)
-                    safe->visualView->applyPhoneCommand (line);
+                    safe->visualView->applyAndroidSet (id, value);
             });
         };
 
@@ -5095,7 +5183,7 @@ MainComponent::MainComponent (Engine& e)
 
     setTab (juce::jlimit (0, 4, AppConfig::get().lastTab));
     setWantsKeyboardFocus (true);
-    startTimerHz (4);
+    startTimerHz (12);
     timerCallback();
 }
 
@@ -5441,8 +5529,10 @@ void MainComponent::timerCallback()
         status += "    · Click " + engine.getMetronomeStyle() + "  "
                       + juce::String (engine.getBpm(), 0) + " BPM";
 
-    if (link != nullptr && visualView != nullptr)
-        link->send (visualView->buildPhoneUpdate());
+    // value sync for the phone (TCP only; USB CC is not available out of Windows)
+    if (link != nullptr && link->hasClient() && visualView != nullptr)
+        for (const auto& line : visualView->buildAndroidValues())
+            link->send (line);
 
     header.setStatus (status);
 }

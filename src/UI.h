@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Engine.h"
-#include "LinkServer.h"
+#include "AndroidLink.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_data_structures/juce_data_structures.h>
@@ -277,6 +277,7 @@ public:
     ~VisualView() override;
 
     std::function<void (int)> onOpenEditor;
+    std::function<void()> onLayoutChanged;
 
     void refresh();
     void bindToNode (int nodeId);
@@ -288,6 +289,11 @@ public:
     juce::String buildPhoneSnapshot() const;
     juce::String buildPhoneUpdate() const;
     void applyPhoneCommand (const juce::String& line);
+
+    // MIDI Surface link (LINK-PROTOCOL v1)
+    juce::String buildAndroidLayout (int revision) const;
+    juce::StringArray buildAndroidValues() const;
+    void applyAndroidSet (const juce::String& id, float value);
 
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -628,7 +634,7 @@ private:
     std::unique_ptr<MixView> mixView;
     std::unique_ptr<VisualView> visualView;
     std::unique_ptr<MetronomeView> metronomeView;
-    std::unique_ptr<LinkServer> link;
+    std::unique_ptr<AndroidLink> link;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;
