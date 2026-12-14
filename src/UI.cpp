@@ -5588,7 +5588,12 @@ void MainComponent::timerCallback()
         for (const auto& line : visualView->buildAndroidValues())
             link->send (line);
 
-    flushAndroidLayout();
+    // keep the cached layout's v fields current for the next pairing
+    if (link != nullptr && link->hasClient())
+    {
+        refreshAndroidLayout();
+        flushAndroidLayout();
+    }
 
     header.setStatus (status);
 }
