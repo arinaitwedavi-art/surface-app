@@ -364,6 +364,29 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
 {
     midiCollector.addMessageToQueue (message);
 
+    // MIDI learn must not depend on the audio callback: if processing is
+    // suspended (plugin editor open, device change) the CC would never be seen.
+    if (message.isController() && ccLearning.load())
+    {
+        const int nodeId = ccLearnNode.load();
+        const int paramIndex = ccLearnParam.load();
+
+        if (nodeId >= 0 && paramIndex >= 0)
+        {
+            const int cc = message.getControllerNumber();
+            const int channel = message.getChannel();
+
+            {
+                const juce::SpinLock::ScopedLockType lock (midiInLock);
+                setCcMapping (cc, channel, nodeId, paramIndex);
+            }
+
+            learnedCc.store (cc);
+            learnedChannel.store (channel);
+            ccLearning.store (false);
+        }
+    }
+
     if (source == nullptr)
         return;
 
@@ -1755,6 +1778,17 @@ void Engine::saveSession (const juce::File& file, bool includePluginState)
         tree.appendChild (partTree, nullptr);
     }
 
+    // learned CC mappings travel with the session, not only in midi-map.xml
+    for (const auto& mapping : ccMappings)
+    {
+        juce::ValueTree ccTree ("Cc");
+        ccTree.setProperty ("cc", mapping.cc, nullptr);
+        ccTree.setProperty ("channel", mapping.channel, nullptr);
+        ccTree.setProperty ("node", mapping.nodeId, nullptr);
+        ccTree.setProperty ("param", mapping.paramIndex, nullptr);
+        tree.appendChild (ccTree, nullptr);
+    }
+
     if (auto xml = tree.createXml())
     {
         // write beside the target and swap, so a crash mid-write cannot corrupt it
@@ -1795,6 +1829,7 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
     std::vector<Pending> pending;
     std::vector<std::pair<int, int>> savedConnections;
     std::vector<std::pair<int, std::pair<int, int>>> savedParts;   // index, {node, channel}
+    std::vector<std::array<int, 4>> savedCcs;                       // cc, channel, node, param
     juce::StringArray missing;
     int highestId = 1;
 
@@ -1890,6 +1925,13 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
                 savedParts.push_back ({ index, { child->getIntAttribute ("node", -1),
                                                  child->getIntAttribute ("channel", 0) } });
         }
+        else if (child->hasTagName ("Cc"))
+        {
+            savedCcs.push_back ({ child->getIntAttribute ("cc", -1),
+                                  child->getIntAttribute ("channel", 0),
+                                  child->getIntAttribute ("node", -1),
+                                  child->getIntAttribute ("param", -1) });
+        }
     }
 
     lastLoadWarnings = missing.joinIntoString (", ");
@@ -1940,6 +1982,28 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
         }
 
         rebuildOrder();
+    }
+
+    if (! savedCcs.empty())
+    {
+        ccMappings.clear();
+
+        for (const auto& entry : savedCcs)
+        {
+            if (entry[0] < 0 || entry[2] < 2 || entry[3] < 0)
+                continue;
+
+            CcMapping mapping;
+            mapping.cc = entry[0];
+            mapping.channel = entry[1];
+            mapping.nodeId = entry[2];
+            mapping.paramIndex = entry[3];
+            ccMappings.push_back (mapping);
+        }
+
+        saveMidiMap();
+        juce::Logger::writeToLog ("[surface] restored " + juce::String ((int) ccMappings.size())
+                                  + " CC mappings from the session");
     }
 
     notifyGraphChanged();
