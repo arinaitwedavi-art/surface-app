@@ -25,8 +25,7 @@ New-Item -ItemType Directory -Force -Path $installDir | Out-Null
 # stop a running copy so the file can be replaced
 Get-Process Surface -ErrorAction SilentlyContinue | ForEach-Object {
     $_.CloseMainWindow() | Out-Null
-    Start-Sleep -Milliseconds 400
-    if (-not $_.HasExited) { $_.Kill() }
+    if (-not $_.WaitForExit(8000)) { $_.Kill() }   # give a save time to finish
 }
 
 Copy-Item $ExePath $exeTarget -Force

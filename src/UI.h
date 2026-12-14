@@ -285,11 +285,6 @@ public:
     void setEditMode (bool shouldEdit);
     bool isEditing() const noexcept { return editMode; }
 
-    // phone link: the widget list and values the Android app mirrors
-    juce::String buildPhoneSnapshot() const;
-    juce::String buildPhoneUpdate() const;
-    void applyPhoneCommand (const juce::String& line);
-
     // MIDI Surface link (LINK-PROTOCOL v1)
     juce::String buildAndroidLayout (int revision) const;
     juce::StringArray buildAndroidValues() const;
@@ -359,6 +354,8 @@ private:
     int pressedWidget = -1;
     int guideX = -1;
     int guideY = -1;
+    mutable std::map<int, float> lastSentValues;
+    mutable std::map<int, juce::int64> phoneTouchMs;
     float pressGlow = 0.0f;
     int learnTarget = -1;
     int learnNodeId = -1;
@@ -620,6 +617,7 @@ private:
 
     void setTab (int index);
     void refreshAll();
+    void refreshAndroidLayout();
     void openPluginEditor (int nodeId);
     void closePluginEditor (int nodeId);
     void openDeviceBrowser();
@@ -635,6 +633,8 @@ private:
     std::unique_ptr<VisualView> visualView;
     std::unique_ptr<MetronomeView> metronomeView;
     std::unique_ptr<AndroidLink> link;
+    juce::String androidLayoutCache;
+    juce::CriticalSection androidCacheLock;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;

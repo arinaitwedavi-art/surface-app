@@ -294,8 +294,8 @@ void Engine::startAudio()
         sampleRate = device->getCurrentSampleRate();
         blockSize = device->getCurrentBufferSizeSamples();
         juce::Logger::writeToLog ("[surface] device " + device->getName()
-                                  + " " + juce::String (sampleRate) + " Hz / "
-                                  + juce::String (blockSize) + " samples");
+                                  + " " + juce::String (sampleRate.load()) + " Hz / "
+                                  + juce::String (blockSize.load()) + " samples");
     }
     else
     {
@@ -337,12 +337,14 @@ void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
 
     inputBuffer.setSize (2, blockSize, false, true, true);
     outputBuffer.setSize (2, blockSize, false, true, true);
+    lastOutput.setSize (2, blockSize, false, true, true);
+    lastOutput.clear();
 
     prepareAllNodes();
 
     juce::Logger::writeToLog ("[surface] prepared " + juce::String ((int) entries.size())
-                              + " nodes at " + juce::String (sampleRate) + " Hz / "
-                              + juce::String (blockSize) + " samples");
+                              + " nodes at " + juce::String (sampleRate.load()) + " Hz / "
+                              + juce::String (blockSize.load()) + " samples");
 }
 
 void Engine::prepareAllNodes()
@@ -467,6 +469,9 @@ void Engine::applyCc (int cc, int channel, int value)
 
 void Engine::pumpMidiEvents()
 {
+    if (midiMapDirty.exchange (false))
+        saveMidiMap();
+
     {
         std::vector<juce::MidiMessage> pending;
 
@@ -502,27 +507,12 @@ void Engine::pumpMidiEvents()
 
         if (event.type == 0)
         {
-            if (ccLearning.load())
-            {
-                const int nodeId = ccLearnNode.load();
-                const int paramIndex = ccLearnParam.load();
+            // learn happens on the MIDI thread now, so the ring only replays
+            // mappings for hardware CC (UI CC is never pushed into the ring)
+            const juce::SpinLock::ScopedTryLockType lock (midiInLock);
 
-                if (nodeId >= 0 && paramIndex >= 0)
-                {
-                    setCcMapping (event.data1, event.channel, nodeId, paramIndex);
-                    learnedCc.store (event.data1);
-                    learnedChannel.store (event.channel);
-                    ccLearning.store (false);
-                }
-            }
-            else
-            {
-                // the MIDI thread can rewrite the mapping list (learn), so guard it
-                const juce::SpinLock::ScopedTryLockType lock (midiInLock);
-
-                if (lock.isLocked())
-                    applyCc (event.data1, event.channel, event.data2);
-            }
+            if (lock.isLocked())
+                applyCc (event.data1, event.channel, event.data2);
         }
     }
 
@@ -621,7 +611,7 @@ void Engine::setCcMapping (int cc, int channel, int nodeId, int paramIndex)
     mapping.nodeId = nodeId;
     mapping.paramIndex = paramIndex;
     ccMappings.push_back (mapping);
-    saveMidiMap();
+    midiMapDirty.store (true);   // written from the message thread, never here
 
     juce::Logger::writeToLog ("[surface] MIDI learn: CC " + juce::String (cc) + " ch "
                               + juce::String (channel) + " -> node " + juce::String (nodeId)
@@ -752,8 +742,19 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
             juce::FloatVectorOperations::clear (outputChannelData[ch], numSamples);
 
     const juce::SpinLock::ScopedTryLockType lock (graphLock);
+
     if (! lock.isLocked())
+    {
+        // the message thread is editing the graph: repeat the last block instead
+        // of dropping to silence, which was audible as a click
+        if (lastOutput.getNumSamples() >= numSamples)
+            for (int ch = 0; ch < juce::jmin (2, numOutputChannels); ++ch)
+                if (outputChannelData[ch] != nullptr)
+                    juce::FloatVectorOperations::copy (outputChannelData[ch],
+                                                       lastOutput.getReadPointer (ch), numSamples);
+
         return;
+    }
 
     if (numSamples <= 0 || inputBuffer.getNumSamples() < numSamples || outputBuffer.getNumSamples() < numSamples)
         return;
@@ -802,8 +803,8 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
     uiMidiBuffer.clear();
     uiMidi.removeNextBlockOfMessages (uiMidiBuffer, numSamples);
 
-    for (const auto metadata : uiMidiBuffer)
-        pushMidiEvent (metadata.getMessage());
+    // deliberately not pushed into the learn/monitor ring: a widget's own CC
+    // must not be learned by itself, nor re-applied through the mappings
 
     inputBuffer.clear();
     for (int ch = 0; ch < juce::jmin (2, numInputChannels); ++ch)
@@ -830,6 +831,10 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
     }
 
     masterPeakL.store (outputBuffer.getMagnitude (0, 0, numSamples), std::memory_order_relaxed);
+
+    if (lastOutput.getNumSamples() >= numSamples)
+        for (int ch = 0; ch < juce::jmin (2, outputBuffer.getNumChannels()); ++ch)
+            lastOutput.copyFrom (ch, 0, outputBuffer, ch, 0, numSamples);
     masterPeakR.store (outputBuffer.getMagnitude (juce::jmin (1, outputBuffer.getNumChannels() - 1), 0, numSamples),
                        std::memory_order_relaxed);
 
@@ -2340,7 +2345,7 @@ void Engine::setMetronomeStyle (const juce::String& name)
     juce::Logger::writeToLog ("[surface] metronome style '" + chosen->name + "' prepared: click frames "
                               + juce::String ((int) (chosen->click.size() / 2))
                               + ", bed frames " + juce::String ((int) (chosen->bed.size() / 2))
-                              + " at " + juce::String (sampleRate, 0) + " Hz");
+                              + " at " + juce::String (sampleRate.load(), 0) + " Hz");
 
     {
         const juce::SpinLock::ScopedLockType lock (graphLock);

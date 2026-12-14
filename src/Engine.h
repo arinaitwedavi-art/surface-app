@@ -409,7 +409,7 @@ private:
     std::vector<juce::String> midiMonitor;
 
     std::atomic<bool> ccLearning { false };
-    std::atomic<int> ccLearnNode { -1 };
+    std::atomic<bool> midiMapDirty { false };    std::atomic<int> ccLearnNode { -1 };
     std::atomic<int> ccLearnParam { -1 };
     std::atomic<int> learnedCc { -1 };
     std::atomic<int> learnedChannel { 0 };
@@ -486,9 +486,11 @@ private:
 
     juce::AudioBuffer<float> inputBuffer;
     juce::AudioBuffer<float> outputBuffer;
+    juce::AudioBuffer<float> lastOutput;   // repeated while the graph is locked
 
-    double sampleRate = 44100.0;
-    int blockSize = 512;
+    // written on the device thread, read from UI and message code
+    std::atomic<double> sampleRate { 44100.0 };
+    std::atomic<int> blockSize { 512 };
 
     juce::SpinLock graphLock;
     std::atomic<int> selectedNode { 0 };

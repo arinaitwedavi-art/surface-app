@@ -185,13 +185,24 @@ private:
         {
             if (client == nullptr)
             {
-                client.reset (server.waitForNextConnection());
+                if (threadShouldExit())
+                    break;
+
+                // bounded wait so stop() is never stuck in accept
+                client.reset (server.waitForNextConnection (200));
                 zeroReads = 0;
                 authenticated = false;
 
                 if (client != nullptr)
                 {
                     lastTraffic = juce::Time::getMillisecondCounterHiRes();
+                    lineBytes.clear();
+
+                    {
+                        const juce::ScopedLock lock (queueLock);
+                        pending.clear();   // never send the previous phone's backlog
+                    }
+
                     juce::Logger::writeToLog ("[surface] android link: client connected");
                 }
             }
@@ -210,13 +221,28 @@ private:
                 {
                     zeroReads = 0;
                     lastTraffic = juce::Time::getMillisecondCounterHiRes();
-                    buffer[numRead] = 0;
-                    incoming += juce::String::fromUTF8 (buffer, numRead);
 
-                    while (incoming.contains ("\n"))
+                    // accumulate raw bytes and split on '\n' before decoding,
+                    // so a multi-byte character split across reads survives
+                    lineBytes.append (buffer, (size_t) numRead);
+
+                    for (;;)
                     {
-                        const auto line = incoming.upToFirstOccurrenceOf ("\n", false, false).trim();
-                        incoming = incoming.fromFirstOccurrenceOf ("\n", false, false);
+                        const int newline = indexOfNewline();
+
+                        if (newline < 0)
+                        {
+                            if (lineBytes.getSize() > 65536)
+                                lineBytes.clear();   // malformed: drop
+
+                            break;
+                        }
+
+                        const auto text = juce::String::fromUTF8 (static_cast<const char*> (lineBytes.getData()),
+                                                                  newline);
+                        lineBytes.removeRange (0, newline + 1);
+
+                        const auto line = text.trim();
 
                         if (line.isNotEmpty())
                             handleLine (*client, line);
@@ -226,7 +252,7 @@ private:
                 {
                     juce::Logger::writeToLog ("[surface] android link: client disconnected");
                     client.reset();
-                    incoming.clear();
+                    lineBytes.clear();
                     clientConnected.store (false);
                     continue;
                 }
@@ -236,13 +262,14 @@ private:
             {
                 juce::Logger::writeToLog ("[surface] android link: heartbeat timeout");
                 client.reset();
-                incoming.clear();
+                lineBytes.clear();
                 clientConnected.store (false);
                 continue;
             }
 
             juce::StringArray lines;
 
+            if (authenticated)
             {
                 const juce::ScopedLock lock (queueLock);
                 lines.swapWith (pending);
@@ -278,6 +305,15 @@ private:
                 return;
             }
 
+            // rate limit: five wrong codes per minute, then refuse for a minute
+            const double now = juce::Time::getMillisecondCounterHiRes();
+
+            if (now < lockedOutUntil)
+            {
+                writeLine (socket, R"({"type":"error","code":"bad_code","message":"Too many attempts"})");
+                return;
+            }
+
             const auto code = parsed.getProperty ("code", {}).toString();
             const auto sentToken = parsed.getProperty ("token", {}).toString();
 
@@ -285,10 +321,21 @@ private:
 
             if (! ok)
             {
+                if (now - failedWindowStart > 60000.0)
+                {
+                    failedWindowStart = now;
+                    failedAttempts = 0;
+                }
+
+                if (++failedAttempts >= 5)
+                    lockedOutUntil = now + 60000.0;
+
                 writeLine (socket, R"({"type":"error","code":"bad_code","message":"Wrong pairing code"})");
                 juce::Logger::writeToLog ("[surface] android link: bad pairing code");
                 return;
             }
+
+            failedAttempts = 0;
 
             authenticated = true;
             clientConnected.store (true);
@@ -321,6 +368,10 @@ private:
 
         if (type == "set" && sink.onSet)
         {
+            // only a paired client may touch the rig
+            if (! authenticated)
+                return;
+
             const auto id = parsed.getProperty ("id", {}).toString();
             const double value = (double) parsed.getProperty ("v", 0.0);
 
@@ -332,6 +383,18 @@ private:
 
         if (type == "layoutAck" || type == "bye")
             return;
+    }
+
+    int indexOfNewline() const
+    {
+        const auto* bytes = static_cast<const char*> (lineBytes.getData());
+        const auto size = (int) lineBytes.getSize();
+
+        for (int i = 0; i < size; ++i)
+            if (bytes[i] == '\n')
+                return i;
+
+        return -1;
     }
 
     static void writeLine (juce::StreamingSocket& socket, const juce::String& line)
@@ -349,9 +412,12 @@ private:
     juce::String pairingCode, token;
     juce::CriticalSection queueLock;
     juce::StringArray pending;
-    juce::String incoming;
+    juce::MemoryBlock lineBytes;
     bool authenticated = false;
     int zeroReads = 0;
+    int failedAttempts = 0;
+    double failedWindowStart = 0.0;
+    double lockedOutUntil = 0.0;
 };
 
 } // namespace surface

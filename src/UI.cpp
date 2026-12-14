@@ -2520,13 +2520,16 @@ void VisualView::applyPairMute (Widget& button)
 
     if (button.value > 0.5f)
     {
-        // muted: remember where the fader was, then drop it to zero
-        button.storedValue = fader->value;
+        // capture the position only on the transition from unmuted to muted
+        if (button.storedValue < 0.0f)
+            button.storedValue = fader->value;
+
         setWidgetValue (index, 0.0f);
     }
     else if (button.storedValue >= 0.0f)
     {
         setWidgetValue (index, button.storedValue);
+        button.storedValue = -1.0f;   // ready for the next mute
     }
 
     saveLayout();
@@ -2794,7 +2797,11 @@ juce::String VisualView::buildAndroidLayout (int revision) const
                                 : widget.type == Widget::Type::button ? "button" : "fader");
         entry->setProperty ("label", widget.label);
         entry->setProperty ("ch", juce::jlimit (1, 16, widget.channel));
-        entry->setProperty ("cc", widget.cc < 0 ? 0 : juce::jlimit (0, 127, widget.cc));
+
+        // no CC means "no CC": omit the field instead of advertising CC 0
+        if (widget.cc >= 0)
+            entry->setProperty ("cc", juce::jlimit (0, 127, widget.cc));
+
         entry->setProperty ("v", (double) juce::jlimit (0.0f, 1.0f, widget.value));
 
         const auto rgb = juce::String::toHexString ((int) (palette[(size_t) juce::jlimit (0, 9, widget.colour)] & 0xffffff))
@@ -2819,11 +2826,26 @@ juce::String VisualView::buildAndroidLayout (int revision) const
 juce::StringArray VisualView::buildAndroidValues() const
 {
     juce::StringArray lines;
+    const auto now = juce::Time::currentTimeMillis();
 
     for (const auto& widget : widgets)
     {
         if (! widget.showOnPhone || widget.type == Widget::Type::label)
             continue;
+
+        // never echo the widget the phone is currently touching
+        const auto touched = phoneTouchMs.find (widget.id);
+
+        if (touched != phoneTouchMs.end() && now - touched->second < 600)
+            continue;
+
+        const auto previous = lastSentValues.find (widget.id);
+
+        if (previous != lastSentValues.end()
+            && std::abs (previous->second - widget.value) < 0.001f)
+            continue;   // unchanged: nothing to send
+
+        lastSentValues[widget.id] = widget.value;
 
         lines.add ("{\"type\":\"value\",\"id\":\"w" + juce::String (widget.id)
                    + "\",\"v\":" + juce::String (widget.value, 3) + "}");
@@ -2843,126 +2865,18 @@ void VisualView::applyAndroidSet (const juce::String& id, float value)
     if (index < 0)
         return;
 
+    phoneTouchMs[widgetId] = juce::Time::currentTimeMillis();
+    lastSentValues[widgetId] = value;   // don't echo it straight back
+
     setWidgetValue (index, juce::jlimit (0.0f, 1.0f, value));
 
     if (widgets[(size_t) index].pairId >= 0)
         applyPairMute (widgets[(size_t) index]);
 }
 
-juce::String VisualView::buildPhoneSnapshot() const
+
+void VisualView::setWidgetValue (int index, float newValue)
 {
-    juce::String out;
-    out << "m " << (engine.isMetronomeOn() ? 1 : 0) << " " << (int) engine.getBpm()
-        << " " << juce::jmax (0, engine.getMetronomeStyles().indexOf (engine.getMetronomeStyle()))
-        << " " << juce::String (engine.getClickVolume(), 2)
-        << " " << juce::String (engine.getPatternVolume(), 2) << "\r\n";
-
-    const auto styles = engine.getMetronomeStyles();
-
-    for (int i = 0; i < styles.size(); ++i)
-        out << "s " << i << " " << styles[i] << "\r\n";
-
-    for (const auto& widget : widgets)
-    {
-        const auto type = widget.type == Widget::Type::knob ? "knob"
-                        : widget.type == Widget::Type::button ? "button"
-                        : widget.type == Widget::Type::label ? "label" : "fader";
-
-        out << "w " << widget.id << " " << type << " " << widget.label << "\r\n";
-        out << "v " << widget.id << " " << juce::String (widget.value, 3) << "\r\n";
-    }
-
-    return out;
-}
-
-juce::String VisualView::buildPhoneUpdate() const
-{
-    juce::String out;
-
-    out << "m " << (engine.isMetronomeOn() ? 1 : 0) << " " << (int) engine.getBpm()
-        << " " << juce::jmax (0, engine.getMetronomeStyles().indexOf (engine.getMetronomeStyle()))
-        << " " << juce::String (engine.getClickVolume(), 2)
-        << " " << juce::String (engine.getPatternVolume(), 2) << "\r\n";
-
-    for (const auto& widget : widgets)
-        if (widget.type != Widget::Type::label)
-            out << "v " << widget.id << " " << juce::String (widget.value, 3) << "\r\n";
-
-    return out;
-}
-
-void VisualView::applyPhoneCommand (const juce::String& line)
-{
-    auto tokens = juce::StringArray::fromTokens (line, " ", "");
-    tokens.removeEmptyStrings();
-
-    if (tokens.size() < 2)
-        return;
-
-    const auto command = tokens[0];
-
-    if (command == "click")
-    {
-        engine.setMetronomeOn (tokens[1].getIntValue() != 0);
-        return;
-    }
-
-    if (command == "bpm")
-    {
-        engine.setBpm (tokens[1].getDoubleValue());
-        return;
-    }
-
-    if (command == "style")
-    {
-        const auto styles = engine.getMetronomeStyles();
-        const int index = tokens[1].getIntValue();
-
-        if (juce::isPositiveAndBelow (index, styles.size()))
-            engine.setMetronomeStyle (styles[index]);
-
-        return;
-    }
-
-    if (command == "cv")
-    {
-        engine.setClickVolume (juce::jlimit (0.0f, 1.5f, tokens[1].getFloatValue()));
-        return;
-    }
-
-    if (command == "pv")
-    {
-        engine.setPatternVolume (juce::jlimit (0.0f, 1.5f, tokens[1].getFloatValue()));
-        return;
-    }
-
-    if (command == "cc" && tokens.size() >= 4)
-    {
-        // a CC from the phone's USB MIDI device, fed through the normal mappings
-        engine.sendMidiMessage (juce::MidiMessage::controllerEvent (
-            juce::jlimit (1, 16, tokens[1].getIntValue()),
-            juce::jlimit (0, 127, tokens[2].getIntValue()),
-            juce::jlimit (0, 127, tokens[3].getIntValue())));
-
-        return;
-    }
-
-    if (command == "set" && tokens.size() >= 3)    {
-        const int id = tokens[1].getIntValue();
-        const float value = juce::jlimit (0.0f, 1.0f, tokens[2].getFloatValue());
-        const int index = widgetIndex (id);
-
-        if (index >= 0)
-        {
-            setWidgetValue (index, value);
-
-            if (widgets[(size_t) index].pairId >= 0)
-                applyPairMute (widgets[(size_t) index]);
-        }
-    }
-}
-
-void VisualView::setWidgetValue (int index, float newValue){
     if (! juce::isPositiveAndBelow (index, (int) widgets.size()))
         return;
 
@@ -3759,6 +3673,12 @@ DeviceBrowser::DeviceBrowser (Engine& e)
 
         if (row >= 0 || ! filtered.empty())
             addRow (row >= 0 ? row : 0);
+    };
+    search.onEscapeKey = [this]
+    {
+        // Escape must close the browser even while the search box has focus
+        if (onClose)
+            onClose();
     };
     addAndMakeVisible (search);
 
@@ -5075,9 +4995,7 @@ MainComponent::MainComponent (Engine& e)
             return;
 
         link->bumpRevision();
-
-        if (link->hasClient())
-            link->send (visualView->buildAndroidLayout (link->getRevision()));
+        refreshAndroidLayout();
     };
     addChildComponent (*visualView);
 
@@ -5105,7 +5023,13 @@ MainComponent::MainComponent (Engine& e)
         AndroidLink::Sink sink;
         juce::Component::SafePointer<MainComponent> safe (this);
 
-        sink.buildLayout = [this] { return visualView->buildAndroidLayout (link->getRevision()); };
+        sink.buildLayout = [this]
+        {
+            // served from a cache built on the message thread: the link thread
+            // must never walk the widget list
+            const juce::ScopedLock lock (androidCacheLock);
+            return androidLayoutCache;
+        };
         sink.onSet = [safe] (const juce::String& id, float value)
         {
             juce::MessageManager::callAsync ([safe, id, value]
@@ -5117,6 +5041,8 @@ MainComponent::MainComponent (Engine& e)
 
         link->start (std::move (sink));
     }
+
+    refreshAndroidLayout();
 
     // diagnostic hook: SURFACE_OPEN_EDITOR=<nodeId|first> opens a plugin editor
     // a few seconds after launch, so the freeze can be reproduced from a log
@@ -5242,6 +5168,12 @@ void MainComponent::refreshAll()
     graphView->repaint();
     mixView->rebuild();
 
+    if (link != nullptr)
+    {
+        link->bumpRevision();
+        refreshAndroidLayout();
+    }
+
     if (currentTab == visual)
         visualView->refresh();
 
@@ -5249,21 +5181,46 @@ void MainComponent::refreshAll()
         settingsView->refresh();
 }
 
+void MainComponent::refreshAndroidLayout()
+{
+    if (visualView == nullptr)
+        return;
+
+    const auto layout = visualView->buildAndroidLayout (link != nullptr ? link->getRevision() : 1);
+
+    {
+        const juce::ScopedLock lock (androidCacheLock);
+        androidLayoutCache = layout;
+    }
+
+    if (link != nullptr && link->hasClient())
+        link->send (layout);
+}
+
 void MainComponent::openPluginEditor (int nodeId)
 {
-    if (pluginWindows.count (nodeId) > 0)
+    auto pending = pluginWindows.find (nodeId);
+
+    if (pending != pluginWindows.end())
     {
-        auto& window = pluginWindows[nodeId];
-        window->setVisible (true);
-        window->toFront (true);
-        return;
+        if (pending->second != nullptr)
+        {
+            pending->second->setVisible (true);
+            pending->second->toFront (true);
+        }
+
+        return;   // a window is either visible or already being built
     }
+
+    // reserve the slot so a double-click cannot build two editors
+    pluginWindows[nodeId] = nullptr;
 
     auto* node = engine.findNode (nodeId);
     auto* pluginNode = dynamic_cast<PluginNode*> (node);
 
     if (pluginNode == nullptr || pluginNode->getInstance() == nullptr)
     {
+        pluginWindows.erase (nodeId);
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
                                                 "No editor", "This node has no plugin editor.");
         return;
@@ -5284,7 +5241,10 @@ void MainComponent::openPluginEditor (int nodeId)
         auto* pluginNow = dynamic_cast<PluginNode*> (nodeNow);
 
         if (pluginNow == nullptr || pluginNow->getInstance() == nullptr)
+        {
+            safe->pluginWindows.erase (nodeId);
             return;
+        }
 
         juce::Logger::writeToLog ("[surface] creating editor for " + name);
 
@@ -5292,6 +5252,7 @@ void MainComponent::openPluginEditor (int nodeId)
 
         if (editor == nullptr)
         {
+            safe->pluginWindows.erase (nodeId);
             juce::Logger::writeToLog ("[surface] no editor for " + name);
             juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
                                                     "No editor",
@@ -5480,6 +5441,10 @@ void MainComponent::loadSession()
 
                               if (file == juce::File())
                                   return;
+
+                              // editors belong to the plugins being replaced: close
+                              // them before loadSession destroys those processors
+                              pluginWindows.clear();
 
                               juce::String error;
 
