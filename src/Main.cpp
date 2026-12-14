@@ -39,6 +39,46 @@ void setSquareWindowCorners (HWND hwnd)
 namespace surface
 {
 
+// The window content. It exists so the interface can be scaled without using
+// Desktop::setGlobalScaleFactor, which would also scale hosted plugin windows
+// (and deadlock JUCE 8 editors such as KORG TRITON). A plain Component is used
+// rather than DocumentWindow content because ResizableWindow re-fits its content
+// whenever the content resizes, which would fight the scaling.
+class ZoomHost : public juce::Component
+{
+public:
+    explicit ZoomHost (Engine& engine)
+        : inner (engine)
+    {
+        setOpaque (true);
+        addAndMakeVisible (inner);
+    }
+
+    void setZoom (float newZoom)
+    {
+        zoom = juce::jlimit (0.75f, 1.75f, newZoom);
+        resized();
+    }
+
+    void paint (juce::Graphics& g) override { g.fillAll (SCol::bg); }
+
+    void resized() override
+    {
+        const float scale = zoom > 0.01f ? zoom : 1.0f;
+
+        inner.setTransform (juce::AffineTransform::scale (scale));
+        inner.setBounds (0, 0,
+                         juce::jmax (1, juce::roundToInt ((float) getWidth() / scale)),
+                         juce::jmax (1, juce::roundToInt ((float) getHeight() / scale)));
+    }
+
+    MainComponent& getInner() noexcept { return inner; }
+
+private:
+    MainComponent inner;
+    float zoom = 1.0f;
+};
+
 class MainWindow : public juce::DocumentWindow,
                    public WindowHost
 {
@@ -49,7 +89,11 @@ public:
     {
         setUsingNativeTitleBar (false);
         setTitleBarHeight (0);
-        setContentOwned (new MainComponent (engine), true);
+
+        auto host = std::make_unique<ZoomHost> (engine);
+        zoomHost = host.get();
+        setContentOwned (host.release(), true);
+
         setResizable (true, false);
         setResizeLimits (690, 360, 8000, 6000);
         setDropShadowEnabled (true);
@@ -58,7 +102,7 @@ public:
         // scales hosted plugin windows too, and a JUCE 8 plugin such as KORG
         // TRITON deadlocks when its editor peer is created at a non-1.0 scale.
         zoom = juce::jlimit (0.75f, 1.75f, AppConfig::get().zoom);
-        applyZoomToContent();
+        zoomHost->setZoom (zoom);
 
         auto area = workingArea();
         juce::Logger::writeToLog ("[surface] logical work area " + area.toString());
@@ -169,7 +213,8 @@ public:
         AppConfig::get().zoom = zoom;
         AppConfig::get().save();
 
-        applyZoomToContent();
+        if (zoomHost != nullptr)
+            zoomHost->setZoom (zoom);
 
         // keep the window fully on screen after the interface changes size
         const auto area = workingArea();
@@ -180,12 +225,6 @@ public:
                                          area.getY() + (area.getHeight() - height) / 2,
                                          width, height));
         clampToWorkArea();
-    }
-
-    void resized() override
-    {
-        DocumentWindow::resized();
-        applyZoomToContent();
     }
 
     void closeButtonPressed() override
@@ -238,21 +277,6 @@ public:
     }
 
 private:
-    void applyZoomToContent()
-    {
-        auto* content = getContentComponent();
-
-        if (content == nullptr)
-            return;
-
-        const float scale = zoom > 0.01f ? zoom : 1.0f;
-
-        content->setTransform (juce::AffineTransform::scale (scale));
-        content->setBounds (0, 0,
-                            juce::jmax (1, juce::roundToInt ((float) getWidth() / scale)),
-                            juce::jmax (1, juce::roundToInt ((float) getHeight() / scale)));
-    }
-
     // logical pixels, excluding the taskbar
     juce::Rectangle<int> workingArea() const
     {
@@ -329,6 +353,7 @@ private:
 
     Engine& engine;
     float zoom = 1.0f;
+    ZoomHost* zoomHost = nullptr;
     juce::Rectangle<int> restoreBounds;
     bool maximised = false;
 };
