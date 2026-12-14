@@ -55,6 +55,27 @@ public:
 
     void bumpRevision() noexcept { revision.fetch_add (1); }
 
+    static juce::StringArray allAddresses()
+    {
+        juce::StringArray result;
+
+        for (const auto& address : juce::IPAddress::getAllAddresses())
+        {
+            const auto text = address.toString();
+            const int first = text.upToFirstOccurrenceOf (".", false, false).getIntValue();
+
+            if (first == 0 || first == 127 || first >= 224 || text.startsWith ("169.254."))
+                continue;
+
+            result.addIfNotAlreadyThere (text);
+        }
+
+        if (result.isEmpty())
+            result.add ("127.0.0.1");
+
+        return result;
+    }
+
     static juce::String localAddress()
     {
         juce::String best192, best10, best172, fallback;
@@ -107,8 +128,8 @@ private:
             return;
         }
 
-        juce::Logger::writeToLog ("[surface] android link on " + localAddress() + ":"
-                                  + juce::String (port) + " code " + pairingCode);
+        juce::Logger::writeToLog ("[surface] android link on " + allAddresses().joinIntoString (" / ")
+                                  + " port " + juce::String (port) + " code " + pairingCode);
 
         std::unique_ptr<juce::StreamingSocket> client;
         double lastTraffic = juce::Time::getMillisecondCounterHiRes();

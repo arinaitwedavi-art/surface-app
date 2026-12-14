@@ -4717,7 +4717,7 @@ void SettingsView::paint (juce::Graphics& g)
         g.drawText ("Android", left, y, labelWidth, lineHeight, juce::Justification::centredLeft);
 
         g.setColour (SCol::text);
-        g.drawText (AndroidLink::localAddress() + ":47832   code "
+        g.drawText (AndroidLink::allAddresses().joinIntoString ("  ·  ") + "  :47832   code "
                         + AndroidLink::lastPairingCode(),
                     left + labelWidth, y, area.getWidth() - labelWidth, lineHeight,
                     juce::Justification::centredLeft);
