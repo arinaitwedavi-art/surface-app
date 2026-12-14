@@ -572,11 +572,11 @@ public:
     explicit MetronomeView (Engine&);
 
     void refresh();
+    void rebuildStyles();
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
-    void rebuildStyles();
     void promptAddStyle();
 
     Engine& engine;
