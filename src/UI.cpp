@@ -52,7 +52,7 @@ void applyTheme (bool lightMode)
 
     // the redesign is a fixed 1280 x 800 layout that scales as a whole, so the
     // old density multiplier is pinned to 1
-    SCol::uiScale = 1.0f;
+    SCol::uiScale = 1.18f;
 
     SCol::background = Theme::colour (Theme::Background);
     SCol::surface = Theme::colour (Theme::Surface);
@@ -2223,10 +2223,7 @@ VisualView::VisualView (Engine& e)
     };
     colourPickerButton.onClick = [this] { chooseWidgetColour(); };
 
-    addAndMakeVisible (addFaderButton);
-    addAndMakeVisible (addKnobButton);
-
-    for (auto* button : { &addButtonButton, &addLabelButton, &deleteWidget, &duplicateWidget,
+    for (auto* button : { &addFaderButton, &addKnobButton, &addButtonButton, &addLabelButton, &deleteWidget, &duplicateWidget,
                           &colourPickerButton })
         addChildComponent (*button);
 
@@ -2925,8 +2922,9 @@ void VisualView::updateInspector()
     const bool has = widget != nullptr;
 
     labelEditor.setVisible (has);
-    addButtonButton.setVisible (editMode);
-    addLabelButton.setVisible (editMode);
+
+    for (auto* b : { &addFaderButton, &addKnobButton, &addButtonButton, &addLabelButton })
+        b->setVisible (editMode);
 
     juce::Component* editOnly[] { &deleteWidget, &duplicateWidget, &colourPickerButton, &paramLearn, &paramClear,
                                    &midiLearn, &midiClear, &quickLearn, &toggleMode, &deviceBox, &parameterBox };
@@ -6243,16 +6241,11 @@ void MainComponent::setTab (int index)
     if (page != nullptr)
     {
         if (AppConfig::get().animationsOn)
-        {
-            page->setAlpha (0.0f);
-            juce::Desktop::getInstance().getAnimator()
-                .animateComponent (page, page->getBounds(), 1.0f, 120, false, 0.0, 0.0);
-        }
+            new PageFade (page, 120);
         else
-        {
             page->setAlpha (1.0f);
-        }
     }
+
 
     grabKeyboardFocus();
 }
@@ -6411,13 +6404,10 @@ void MainComponent::resized()
 {
     const float w = (float) juce::jmax (1, getWidth());
     const float h = (float) juce::jmax (1, getHeight());
-    const float scale = juce::jmin (w / 1280.0f, h / 800.0f);
-    const float offsetX = (w - 1280.0f * scale) * 0.5f;
-    const float offsetY = (h - 800.0f * scale) * 0.5f;
 
-    stage.setTransform (juce::AffineTransform::scale (scale).translated (offsetX, offsetY));
+    // fill the whole window: the 1280 x 800 design stretches to its aspect ratio
+    stage.setTransform (juce::AffineTransform::scale (w / 1280.0f, h / 800.0f));
     stage.setBounds (0, 0, 1280, 800);
-    juce::Logger::writeToLog ("[surface] layout " + juce::String (getWidth()) + "x" + juce::String (getHeight()) + " scale " + juce::String (scale, 3) + " stage " + stage.getBounds().toString());
 
     juce::String steps;
     header.setBounds (0, 0, 1280, 34); steps << " h";
