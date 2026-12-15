@@ -6159,7 +6159,37 @@ MainComponent::MainComponent (Engine& e)
     }
 
     timerCallback();
-}
+
+    // SURFACE_DIAG_SHOT=<file.png>: render the 1280 x 800 stage straight to a PNG
+    // (used to compare the screens with the design reference, no screen grab needed)
+    const auto shotPath = juce::SystemStats::getEnvironmentVariable ("SURFACE_DIAG_SHOT", {});
+
+    if (shotPath.isNotEmpty())
+    {
+        juce::Component::SafePointer<MainComponent> safeShot (this);
+        juce::Timer::callAfterDelay (1600, [safeShot, shotPath]
+        {
+            if (safeShot == nullptr)
+                return;
+
+            const auto image = safeShot->stage.createComponentSnapshot (safeShot->stage.getLocalBounds(), false, 1.0f);
+            const juce::File out (shotPath);
+            out.getParentDirectory().createDirectory();
+            out.deleteFile();
+
+            if (auto stream = std::unique_ptr<juce::FileOutputStream> (out.createOutputStream()))
+            {
+                juce::PNGImageFormat png;
+                png.writeImageToStream (image, *stream);
+            }
+
+            juce::Logger::writeToLog ("[surface] diag snapshot written: " + out.getFullPathName());
+
+            if (juce::SystemStats::getEnvironmentVariable ("SURFACE_DIAG_QUIT", {}) == "1")
+                if (auto* app = juce::JUCEApplication::getInstance())
+                    app->systemRequestedQuit();
+        });
+    }}
 
 MainComponent::~MainComponent()
 {

@@ -101,7 +101,9 @@ public:
         // our zoom is applied to the content only. Using a global scale factor
         // scales hosted plugin windows too, and a JUCE 8 plugin such as KORG
         // TRITON deadlocks when its editor peer is created at a non-1.0 scale.
-        zoom = juce::jlimit (0.75f, 1.75f, AppConfig::get().zoom);
+        // the 1.0 layout is a fixed 1280 x 800 stage scaled to the window, so the
+        // old whole-UI zoom is always 1.0 now
+        zoom = 1.0f;
         zoomHost->setZoom (zoom);
 
         auto area = workingArea();
@@ -209,7 +211,7 @@ public:
 
     void setUiZoom (float newZoom) override
     {
-        zoom = juce::jlimit (0.75f, 1.75f, newZoom);
+        zoom = 1.0f;
         AppConfig::get().zoom = zoom;
         AppConfig::get().save();
 
