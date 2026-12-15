@@ -95,7 +95,7 @@ public:
         setContentOwned (host.release(), true);
 
         setResizable (true, false);
-        setResizeLimits (690, 360, 8000, 6000);
+        setResizeLimits (1000, 620, 8000, 6000);
         setDropShadowEnabled (true);
 
         // our zoom is applied to the content only. Using a global scale factor

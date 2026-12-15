@@ -15,8 +15,9 @@ static const juce::String kBullet = juce::String::fromUTF8 ("\xe2\x80\xa2");
 
 juce::Font uiFont (float size, bool bold)
 {
-    return juce::Font (juce::FontOptions ("Segoe UI", size * SCol::uiScale,
-                                          bold ? juce::Font::bold : juce::Font::plain));
+    // two sizes only: body text and section titles. Bold changes the weight, not the size.
+    const float px = (size >= 15.0f ? 17.0f : 13.0f) * SCol::uiScale;
+    return juce::Font (juce::FontOptions ("Segoe UI", px, bold ? juce::Font::bold : juce::Font::plain));
 }
 
 //==============================================================================
@@ -97,7 +98,7 @@ void applyTheme (bool lightMode)
 
     // the redesign is a fixed 1280 x 800 layout that scales as a whole, so the
     // old density multiplier is pinned to 1
-    SCol::uiScale = 1.28f;
+    SCol::uiScale = 1.0f;
 
     SCol::background = Theme::colour (Theme::Background);
     SCol::surface = Theme::colour (Theme::Surface);
@@ -260,7 +261,8 @@ void AppConfig::load()
     lastSessionFile = file.getValue ("lastSessionFile", {});
     animationsOn = file.getBoolValue ("animationsOn", true);
     welcomeSeen = file.getBoolValue ("welcomeSeen", false);
-    keyboardVisible = file.getBoolValue ("keyboardVisible", false);
+    keyboardVisible = file.getBoolValue ("showKeyboard", true);
+    sidebarCollapsed = file.getBoolValue ("sidebarCollapsed", false);
     followClock = file.getBoolValue ("followClock", false);
     sendClock = file.getBoolValue ("sendClock", false);
     countInBars = file.getIntValue ("countInBars", 0);
@@ -289,6 +291,8 @@ void AppConfig::save()
     file.setValue ("animationsOn", animationsOn);
     file.setValue ("welcomeSeen", welcomeSeen);
     file.setValue ("keyboardVisible", keyboardVisible);
+    file.setValue ("showKeyboard", keyboardVisible);
+    file.setValue ("sidebarCollapsed", sidebarCollapsed);
     file.setValue ("followClock", followClock);
     file.setValue ("sendClock", sendClock);
     file.setValue ("countInBars", countInBars);
@@ -766,7 +770,12 @@ NavSidebar::NavSidebar()
 
 juce::Rectangle<int> NavSidebar::itemBounds (int i) const
 {
-    return { 6, 46 + i * 48, 44, 40 };
+    return { collapsed ? 6 : 8, 46 + i * 48, getWidth() - (collapsed ? 12 : 16), 40 };
+}
+
+juce::Rectangle<int> NavSidebar::toggleBounds() const
+{
+    return { collapsed ? 6 : 8, getHeight() - 46, getWidth() - (collapsed ? 12 : 16), 36 };
 }
 
 static void drawNavIcon (juce::Graphics& g, int i, juce::Rectangle<float> r, juce::Colour c)
@@ -833,6 +842,8 @@ void NavSidebar::paint (juce::Graphics& g)
     g.setColour (SCol::border);
     g.fillRect (getWidth() - 1, 0, 1, getHeight());
 
+    static const char* names[5] { "Visual", "Mix", "Wiring", "Plugins", "Settings" };
+
     for (int i = 0; i < 5; ++i)
     {
         const auto r = itemBounds (i);
@@ -850,7 +861,35 @@ void NavSidebar::paint (juce::Graphics& g)
             g.fillRoundedRectangle (r.toFloat(), 10.0f);
         }
 
-        drawNavIcon (g, i, r.toFloat(), sel ? SCol::primary : (hot ? SCol::text : SCol::muted));
+        const auto icon = collapsed ? juce::Rectangle<float> ((float) r.getCentreX() - 12.99f, (float) r.getCentreY() - 12.0f, 26.0f, 24.0f)
+                                     : juce::Rectangle<float> ((float) r.getX() + 8.0f, (float) r.getCentreY() - 12.0f, 24.0f, 24.0f);
+        drawNavIcon (g, i, icon.translated (i == 0 && collapsed ? -0.01f : 0.0f, 0.0f),
+                     sel ? SCol::primary : (hot ? SCol::text : SCol::muted));
+
+        if (! collapsed)
+        {
+            g.setColour (sel ? SCol::primary : (hot ? SCol::text : SCol::text));
+            g.setFont (uiFont (13.0f, sel));
+            g.drawText (names[i], r.getX() + 42, r.getY(), r.getWidth() - 48, r.getHeight(),
+                        juce::Justification::centredLeft);
+        }
+    }
+
+    const auto tb = toggleBounds();
+    g.setColour (SCol::muted);
+    const float cx = collapsed ? (float) tb.getCentreX() : (float) tb.getX() + 20.0f;
+    const float cy = (float) tb.getCentreY();
+    juce::Path chevron;
+    chevron.startNewSubPath (cx + (collapsed ? -3.0f : 3.0f), cy - 5.50f);
+    chevron.lineTo (cx + (collapsed ? 3.0f : -3.0f), cy);
+    chevron.lineTo (cx + (collapsed ? -3.0f : 3.0f), cy + 5.50f);
+    g.strokePath (chevron, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+    if (! collapsed)
+    {
+        g.setFont (uiFont (12.0f));
+        g.drawText ("Hide bar", tb.getX() + 42, tb.getY(), tb.getWidth() - 48, tb.getHeight(),
+                    juce::Justification::centredLeft);
     }
 }
 
@@ -880,6 +919,14 @@ void NavSidebar::mouseExit (const juce::MouseEvent&)
 
 void NavSidebar::mouseDown (const juce::MouseEvent& e)
 {
+    if (toggleBounds().contains (e.getPosition()))
+    {
+        if (onToggleCollapse)
+            onToggleCollapse();
+
+        return;
+    }
+
     for (int i = 0; i < 5; ++i)
     {
         if (itemBounds (i).contains (e.getPosition()))
@@ -2043,7 +2090,7 @@ void MixView::paint (juce::Graphics& g)
                 32, 48, 300, 18, juce::Justification::centredLeft);
 
     g.setColour (SCol::text);
-    g.setFont (uiFont (14.0f, true));
+    g.setFont (uiFont (16.0f, true));
     g.drawText ("Mixer", 32, 26, 200, 20, juce::Justification::centredLeft);
 }
 
@@ -2589,14 +2636,14 @@ VisualView::~VisualView()
 
 bool VisualView::loadLayout()
 {
-    const auto file = engine.getAppDir().getChildFile ("layout-v3.xml");
+    const auto file = engine.getAppDir().getChildFile ("layout-v4.xml");
 
     if (! file.existsAsFile())
         return false;
 
     auto xml = juce::XmlDocument::parse (file);
 
-    if (xml == nullptr || xml->getIntAttribute ("version", 1) < 4)
+    if (xml == nullptr || xml->getIntAttribute ("version", 1) < 5)
         return false;
 
     widgets.clear();
@@ -2667,7 +2714,7 @@ void VisualView::saveLayout()
         onLayoutChanged();
 
     juce::XmlElement root ("VisualLayout");
-    root.setAttribute ("version", 4);
+    root.setAttribute ("version", 5);
 
     for (const auto& widget : widgets)
     {
@@ -2713,7 +2760,7 @@ void VisualView::saveLayout()
         element->setAttribute ("values", values);
     }
 
-    root.writeTo (engine.getAppDir().getChildFile ("layout-v3.xml"));
+    root.writeTo (engine.getAppDir().getChildFile ("layout-v4.xml"));
 }
 
 void VisualView::makeDefaultWidgets()
@@ -2736,7 +2783,7 @@ void VisualView::makeDefaultWidgets()
         fader.channel = 1;
         fader.value = faderValues[i];
         fader.label = faderNames[i];
-        fader.bounds = { 8 + i * 98, 34, 84, 262 };
+        fader.bounds = { 8 + i * 98, 4, 84, 236 };
         widgets.push_back (fader);
     }
 
@@ -2749,7 +2796,7 @@ void VisualView::makeDefaultWidgets()
         knob.channel = 1;
         knob.value = knobValues[i];
         knob.label = knobNames[i];
-        knob.bounds = { 4 + i * 120, 364, 80, 86 };
+        knob.bounds = { 4 + i * 120, 276, 80, 76 };
         widgets.push_back (knob);
     }
 }
@@ -2948,7 +2995,7 @@ void VisualView::bindToNode (int nodeId)
 void VisualView::resetWidgets()
 {
     engine.getAppDir().getChildFile ("layout-v2.xml").deleteFile();
-    engine.getAppDir().getChildFile ("layout-v3.xml").deleteFile();
+    engine.getAppDir().getChildFile ("layout-v4.xml").deleteFile();
 
     widgets.clear();
     nextWidgetId = 1;
@@ -3620,7 +3667,7 @@ void VisualView::paintInspector (juce::Graphics& g)
     const int w = 254;
 
     g.setColour (SCol::text);
-    g.setFont (uiFont (14.0f, true));
+    g.setFont (uiFont (16.0f, true));
     g.drawText ("Inspector", x, 16, 240, 20, juce::Justification::centredLeft);
 
     auto* widget = findWidget (selectedWidget);
@@ -3731,12 +3778,12 @@ void VisualView::paint (juce::Graphics& g)
     g.drawRoundedRectangle (card.reduced (0.5f), 10.0f, editMode ? 1.5f : 1.0f);
 
     g.setColour (SCol::text);
-    g.setFont (uiFont (14.0f, true));
-    g.drawText ("Performance canvas", 32, 27, 240, 20, juce::Justification::centredLeft);
+    g.setFont (uiFont (16.0f, true));
+    g.drawText ("Performance canvas", cardArea.getX() + 16, cardArea.getY() + 5, 300, 26, juce::Justification::centredLeft);
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (13.0f, true));
-    g.drawText ("Sends", 40, 386, 200, 19, juce::Justification::centredLeft);
+    g.drawText ("Sends", canvasArea.getX() + 8, canvasArea.getY() + 244, 200, 20, juce::Justification::centredLeft);
 
     paintScenes (g);
 
@@ -3811,10 +3858,10 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
     }
     else if (widget.type == Widget::Type::knob)
     {
-        const float size = juce::jmin (60.0f, (float) area.getWidth() - 8.0f,
-                                       (float) area.getHeight() - 24.0f);
+        const float size = juce::jmin (56.0f, (float) area.getWidth() - 8.0f,
+                                       (float) area.getHeight() - 18.0f);
         const auto circle = juce::Rectangle<float> ((float) area.getCentreX() - size * 0.5f,
-                                                    (float) area.getY() + 4.0f, size, size);
+                                                    (float) area.getY() + 2.0f, size, size);
         const auto body = circle.reduced (1.0f);
 
         g.setColour (SCol::surface);
@@ -3972,18 +4019,16 @@ void VisualView::resized()
                                   : juce::Rectangle<int>();
 
     const int cardRight = (inspectorOpen ? inspectorArea.getX() : W) - 16;
-    cardArea = { 16, 16, juce::jmax (360, cardRight - 16), 706 };
+    cardArea = { 16, 10, juce::jmax (360, cardRight - 16), juce::jmax (360, H - 20) };
 
-    canvasArea = { 32, 62, juce::jmax (100, cardArea.getWidth() - 24), 640 };
-
-    // header buttons sit at the right end of the card
+    // all add buttons live together in the card header, visible only while editing
     {
         int bx = cardArea.getRight() - 8;
 
-        auto place = [&bx] (juce::Component& c, int w)
+        auto place = [&bx, this] (juce::Component& c, int w)
         {
             bx -= w;
-            c.setBounds (bx, 22, w, 26);
+            c.setBounds (bx, cardArea.getY() + 6, w, 26);
             bx -= 8;
         };
 
@@ -3993,20 +4038,48 @@ void VisualView::resized()
 
         if (editMode)
         {
-            place (addKnobButton, 88);
-            place (addFaderButton, 88);
+            place (addLabelButton, 84);
+            place (addButtonButton, 84);
+            place (addKnobButton, 84);
+            place (addFaderButton, 84);
         }
     }
 
     editButton.setToggleState (editMode, juce::dontSendNotification);
     inspectorButton.setToggleState (inspectorOpen, juce::dontSendNotification);
 
-    sceneRects[0] = { 40, 628, 96, 40 };
-    sceneRects[1] = { 150, 628, 96, 40 };
-    sceneRects[2] = { 260, 628, 96, 40 };
-    sceneRects[3] = { 370, 628, 96, 40 };
-    sceneRects[4] = { 480, 628, 96, 40 };
-    sceneRects[5] = { 590, 628, 96, 40 };
+    canvasArea = { cardArea.getX() + 16, cardArea.getY() + 42,
+                   juce::jmax (200, cardArea.getWidth() - 32), 356 };
+
+    {
+        const int sy = cardArea.getBottom() - 14 - 40;
+
+        for (int i = 0; i < 6; ++i)
+            sceneRects[i] = { canvasArea.getX() + 8 + i * 110, sy, 96, 40 };
+    }
+
+    // the on-screen keyboard, pitch and modulation strip sits between the
+    // canvas and the scene buttons
+    if (keyboard != nullptr && keyboard->isVisible())
+    {
+        const int kbTop = canvasArea.getBottom() + 6;
+        const int sceneTop = sceneRects[0].getY();
+        const int kbH = juce::jlimit (56, 110, sceneTop - 8 - kbTop);
+        const int x0 = canvasArea.getX() + 4;
+
+        pitchLabel.setBounds (x0 + 4, kbTop, 34, 16);
+        pitch.setBounds (x0 + 6, kbTop + 18, 24, kbH - 20);
+        modLabel.setBounds (x0 + 38, kbTop, 34, 16);
+        mod.setBounds (x0 + 40, kbTop + 18, 24, kbH - 20);
+
+        const int btnX = cardArea.getRight() - 16 - 96;
+        octaveDown.setBounds (btnX, kbTop + kbH / 2 - 30, 96, 26);
+        octaveUp.setBounds (btnX, kbTop + kbH / 2 + 2, 96, 26);
+
+        const int kbX = x0 + 74;
+        const int kbW = juce::jmax (120, btnX - 10 - kbX);
+        keyboard->setBounds (kbX, kbTop, kbW, kbH);
+    }
 
     const int ix = inspectorArea.isEmpty() ? 808 : inspectorArea.getX() + 18;
 
@@ -4025,8 +4098,6 @@ void VisualView::resized()
     quickLearn.setBounds (ix + 86, 412, 84, 26);
     midiClear.setBounds (ix + 176, 412, 78, 26);
     colourPickerButton.setBounds (ix, 446, 254, 26);
-    addButtonButton.setBounds (ix, 482, 122, 26);
-    addLabelButton.setBounds (ix + 132, 482, 122, 26);
     duplicateWidget.setBounds (ix, 514, 122, 26);
     deleteWidget.setBounds (ix + 132, 514, 122, 26);
     toggleMode.setBounds (ix, 548, 254, 24);
@@ -4035,17 +4106,6 @@ void VisualView::resized()
     {
         makeDefaultWidgets();
         layoutLoaded = true;
-    }
-
-    if (keyboard != nullptr && keyboard->isVisible())
-    {
-        pitchLabel.setBounds (40, 488, 28, 14);
-        modLabel.setBounds (74, 488, 28, 14);
-        pitch.setBounds (40, 506, 28, 120);
-        mod.setBounds (74, 506, 28, 120);
-        octaveDown.setBounds (120, 484, 60, 22);
-        octaveUp.setBounds (188, 484, 60, 22);
-        keyboard->setBounds (120, 510, 620, 120);
     }
 }
 void VisualView::mouseDown (const juce::MouseEvent& e)
@@ -5611,7 +5671,7 @@ void SettingsView::paint (juce::Graphics& g)
     g.fillAll (SCol::bg);
 
     // sub-navigation card
-    const juce::Rectangle<float> navCard (16.0f, 16.0f, 190.0f, 710.0f);
+    const juce::Rectangle<float> navCard (16.0f, 16.0f, 190.0f, (float) juce::jmax (240, getHeight() - 32));
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (navCard, 10.0f);
     g.setColour (SCol::border);
@@ -5645,7 +5705,7 @@ void SettingsView::paint (juce::Graphics& g)
     // content card
     if (section != metronomeSection && section != routingSection)
     {
-        const juce::Rectangle<float> card (226.0f, 96.0f, (float) juce::jmax (600, getWidth() - 266), 620.0f);
+        const juce::Rectangle<float> card (226.0f, 96.0f, (float) juce::jmax (600, getWidth() - 266), (float) juce::jmax (360, getHeight() - 112));
         g.setColour (SCol::panel);
         g.fillRoundedRectangle (card, 10.0f);
         g.setColour (SCol::border);
@@ -5688,7 +5748,7 @@ void SettingsView::paint (juce::Graphics& g)
 void SettingsView::resized()
 {
     // audio
-    audio.setBounds (244, 108, juce::jmax (500, getWidth() - 300), 540);
+    audio.setBounds (244, 108, juce::jmax (500, getWidth() - 300), juce::jlimit (220, 540, getHeight() - 150));
 
     // midi
     int y = 132;
@@ -5750,11 +5810,11 @@ void SettingsView::resized()
 
     // metronome
     if (metronome != nullptr)
-        metronome->setBounds (246, 140, 776, 560);
+        metronome->setBounds (246, 140, juce::jmax (300, getWidth() - 290), juce::jmax (280, getHeight() - 155));
 
     // routing
     if (routing != nullptr)
-        routing->setBounds (226, 96, 808, 620);
+        routing->setBounds (226, 96, juce::jmax (400, getWidth() - 256), juce::jmax (200, getHeight() - 112));
 
     // shortcuts / about
     shortcutsInfo.setBounds (250, 116, 740, 180);
@@ -6081,6 +6141,14 @@ MainComponent::MainComponent (Engine& e)
         }
 
         setTab (index);
+    };
+    sidebar.setCollapsed (AppConfig::get().sidebarCollapsed);
+    sidebar.onToggleCollapse = [this]
+    {
+        AppConfig::get().sidebarCollapsed = ! AppConfig::get().sidebarCollapsed;
+        AppConfig::get().save();
+        sidebar.setCollapsed (AppConfig::get().sidebarCollapsed);
+        resized();
     };
     stage.addAndMakeVisible (sidebar);
 
@@ -6549,36 +6617,33 @@ void MainComponent::paint (juce::Graphics& g)
 
 void MainComponent::resized()
 {
-    const float pw = (float) juce::jmax (1, getWidth());
-    const float ph = (float) juce::jmax (1, getHeight());
+    const int W = juce::jmax (1, getWidth());
+    const int H = juce::jmax (1, getHeight());
 
-    // uniform scale: the 1280 x 800 design keeps its proportions and simply
-    // grows wider on 16:9 screens instead of being stretched or letterboxed
-    float s = ph / 800.0f;
+    // resizing reflows the interface: nothing is scaled or zoomed
+    stage.setTransform (juce::AffineTransform());
+    stage.setBounds (0, 0, W, H);
 
-    if (pw / s < 1000.0f)
-        s = pw / 1000.0f;
+    header.setBounds (0, 0, W, 36);
 
-    const int stageW = juce::jmax (1000, juce::roundToInt (pw / s));
-    stage.setTransform (juce::AffineTransform::scale (s));
-    stage.setBounds (0, 0, stageW, 800);
+    const bool collapsed = AppConfig::get().sidebarCollapsed;
+    const int sidebarW = collapsed ? 56 : 180;
+    sidebar.setCollapsed (collapsed);
+    sidebar.setBounds (0, 36, sidebarW, juce::jmax (100, H - 64));
 
-    header.setBounds (0, 0, stageW, 36);
-    sidebar.setBounds (0, 36, 56, 736);
-
-    const juce::Rectangle<int> content (56, 36, stageW - 56, 736);
+    const juce::Rectangle<int> content (sidebarW, 36, juce::jmax (100, W - sidebarW), juce::jmax (100, H - 64));
     graphView->setBounds (content);
     mixView->setBounds (content);
     visualView->setBounds (content);
     settingsView->setBounds (content);
 
-    statusBar.setBounds (0, 772, stageW, 28);
+    statusBar.setBounds (0, juce::jmax (0, H - 28), W, 28);
 
     if (deviceBrowser != nullptr)
-        deviceBrowser->setBounds ((stageW - 1280) / 2, 0, 1280, 800);
+        deviceBrowser->setBounds ((W - 1280) / 2, (H - 800) / 2, 1280, 800);
 
     if (welcomeDialog != nullptr)
-        welcomeDialog->setBounds ((stageW - 1280) / 2, 0, 1280, 800);
+        welcomeDialog->setBounds ((W - 1280) / 2, (H - 800) / 2, 1280, 800);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)

@@ -87,7 +87,8 @@ struct AppConfig
     juce::String lastSessionFile;
     bool animationsOn = true;
     bool welcomeSeen = false;
-    bool keyboardVisible = false;
+    bool keyboardVisible = true;
+    bool sidebarCollapsed = false;
     bool followClock = false;
     bool sendClock = false;
     int countInBars = 0;
@@ -193,7 +194,10 @@ public:
     NavSidebar();
 
     std::function<void (int)> onSelect;   // 0 Visual, 1 Mix, 2 Wiring, 3 Plugins, 4 Settings
+    std::function<void()> onToggleCollapse;
     void setSelected (int index) { selected = index; repaint(); }
+    void setCollapsed (bool shouldCollapse) { collapsed = shouldCollapse; repaint(); }
+    bool isCollapsed() const noexcept { return collapsed; }
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -202,8 +206,11 @@ public:
 
 private:
     juce::Rectangle<int> itemBounds (int i) const;
+    juce::Rectangle<int> toggleBounds() const;
     int selected = 0;
     int hover = -1;
+    int hoverToggle = 0;
+    bool collapsed = false;
 };
 
 class StatusBar : public juce::Component
