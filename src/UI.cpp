@@ -654,9 +654,8 @@ HeaderBar::HeaderBar()
 
     minimiseButton.onClick = [findHost]
     {
-        if (auto* host = findHost()) { host->minimiseWindow(); return; }
-        if (auto* window = juce::TopLevelWindow::getActiveTopLevelWindow())
-            window->setMinimised (true);
+        if (auto* host = findHost())
+            host->minimiseWindow();
     };
     maximiseButton.onClick = [findHost]
     {
