@@ -489,28 +489,27 @@ void SurfaceLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
 
     if (vertical)
     {
-        // track 6 px radius 3, fill from the bottom, 26 x 14 thumb centred on the fill top
-        const float trackW = 6.0f;
-        const float thumbW = juce::jmin (26.0f, (float) width);
-        const float thumbH = 14.0f;
-        const auto track = juce::Rectangle<float> ((float) x + ((float) width - trackW) * 0.5f,
-                                                   (float) y + 7.0f,
-                                                   trackW, juce::jmax (1.0f, (float) height - 14.0f));
+        // wide liquid tank, the same style as the performance faders: no handle
+        const float pad = 6.0f;
+        const float tankW = juce::jmax (8.0f, (float) width - pad * 2.0f);
+        const auto tank = juce::Rectangle<float> ((float) x + pad, (float) y + 2.0f,
+                                                  tankW, juce::jmax (1.0f, (float) height - 4.0f));
+        const double range = slider.getMaximum() - slider.getMinimum();
+        const float v = range > 1.0e-9 ? (float) juce::jlimit (0.0, 1.0, (slider.getValue() - slider.getMinimum()) / range) : 0.0f;
 
         g.setColour (trackColour);
-        g.fillRoundedRectangle (track, 3.0f);
+        g.fillRoundedRectangle (tank, juce::jmin (8.0f, tankW * 0.5f));
 
-        auto filled = track.withTop (juce::jlimit (track.getY(), track.getBottom(), sliderPos));
-
-        if (filled.getHeight() > 0.5f)
+        if (v > 0.001f)
         {
+            juce::Graphics::ScopedSaveState state (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (tank, juce::jmin (8.0f, tankW * 0.5f));
+            g.reduceClipRegion (clip);
             g.setColour (fillColour);
-            g.fillRoundedRectangle (filled, 3.0f);
+            g.fillRect (juce::Rectangle<float> (tank.getX(), tank.getBottom() - v * tank.getHeight(),
+                                                tank.getWidth(), v * tank.getHeight()));
         }
-
-        g.setColour (SCol::text);
-        g.fillRoundedRectangle ((float) x + ((float) width - thumbW) * 0.5f,
-                                sliderPos - thumbH * 0.5f, thumbW, thumbH, 3.0f);
     }
     else
     {
@@ -1816,7 +1815,7 @@ void ChannelStrip::resized()
     soloButton.setBounds (buttonsX + buttonWidth + 6, 46, buttonWidth, 22);
 
     // fader on the left of the strip, meters on the right
-    fader.setBounds (2, 82, 46, juce::jmax (40, getHeight() - 112));
+    fader.setBounds (4, 82, juce::jmax (24, getWidth() - 42), juce::jmax (40, getHeight() - 112));
 }
 
 void ChannelStrip::refresh()
@@ -3805,10 +3804,6 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
             g.fillRect (filled);
         }
 
-        const float thumbY = tank.getBottom() - v * tank.getHeight();
-        g.setColour (SCol::text);
-        g.fillRoundedRectangle (tank.getCentreX() - 13.0f, thumbY - 5.0f, 26.0f, 10.0f, 3.0f);
-
         g.setColour (SCol::muted);
         g.setFont (uiFont (11.0f));
         g.drawText (widget.label, area.getX(), area.getBottom() - 40, area.getWidth(), 19,
@@ -3840,6 +3835,17 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
             g.setColour (colour);
             g.strokePath (arc, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved,
                                                      juce::PathStrokeType::rounded));
+        }
+
+        // straight indicator line inside the knob
+        {
+            const float r0 = radius * 0.30f;
+            const float r1 = juce::jmax (r0 + 4.0f, radius - 8.0f);
+            g.setColour (SCol::text);
+            g.drawLine (juce::Line<float> (body.getCentreX() + std::sin (angle) * r0,
+                                           body.getCentreY() - std::cos (angle) * r0,
+                                           body.getCentreX() + std::sin (angle) * r1,
+                                           body.getCentreY() - std::cos (angle) * r1), 2.0f);
         }
 
         g.setColour (SCol::muted);
