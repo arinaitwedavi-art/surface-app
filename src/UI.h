@@ -2,6 +2,7 @@
 
 #include "Engine.h"
 #include "AndroidLink.h"
+#include "Theme.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_data_structures/juce_data_structures.h>
@@ -16,15 +17,30 @@ namespace surface
 namespace SCol
 {
 inline float uiScale = 1.0f;   // density multiplier applied to every font
-inline juce::Colour bg { 0xff050709 };
-inline juce::Colour panel { 0xff0b0f12 };
-inline juce::Colour panelAlt { 0xff12181d };
-inline juce::Colour line { 0xff1a2228 };
-inline juce::Colour text { 0xffe7edf0 };
-inline juce::Colour dim { 0xff76838a };
-inline juce::Colour accent { 0xff2dd4bf };
-inline juce::Colour accentDim { 0xff1d6e66 };
-inline juce::Colour warn { 0xffef6b6b };
+// legacy names, filled from the Theme roles so older paint code keeps compiling
+inline juce::Colour bg { 0xff15181d };
+inline juce::Colour panel { 0xff1b2026 };
+inline juce::Colour panelAlt { 0xff232a32 };
+inline juce::Colour line { 0xff2e3640 };
+inline juce::Colour text { 0xffeef2f6 };
+inline juce::Colour dim { 0xff8d99a6 };
+inline juce::Colour accent { 0xff7aa2ff };
+inline juce::Colour accentDim { 0xff5a7ad0 };
+inline juce::Colour warn { 0xfff07178 };
+// roles
+inline juce::Colour primary { 0xff7aa2ff };
+inline juce::Colour secondary { 0xff2c343e };
+inline juce::Colour tertiary { 0xffffcb6b };
+inline juce::Colour background { 0xff15181d };
+inline juce::Colour surface { 0xff232a32 };
+inline juce::Colour border { 0xff2e3640 };
+inline juce::Colour muted { 0xff8d99a6 };
+inline juce::Colour success { 0xff4ade80 };
+inline juce::Colour danger { 0xfff07178 };
+inline juce::Colour mute { 0xffe0483f };
+inline juce::Colour solo { 0xffe08b2f };
+inline juce::Colour panic { 0xffdc2626 };
+inline juce::Colour panicPressed { 0xffb91c1c };
 } // namespace SCol
 
 void applyTheme (bool lightMode);
@@ -44,6 +60,9 @@ constexpr int numAccentPresets = 5;
 const AccentPreset& getAccentPreset (int index);
 void applyAccent (int index);
 
+// the file passed on the command line (.srf/.surface/.ivory), if any
+juce::String& pendingOpenFile();
+
 struct AppConfig
 {
     static AppConfig& get();
@@ -59,13 +78,20 @@ struct AppConfig
     int midiTranspose = 0;
     int velocityCurve = 0;
     bool lightMode = false;
-    int density = 1;   // 0 compact, 1 normal, 2 roomy
+    int density = 1;   // kept for the settings file; the redesign uses 1
     bool pluginWindowsOnTop = false;
     bool fitPluginWindows = true;
     int sensitivity = 1;   // 0 fine, 1 normal, 2 coarse
     bool autoEnableMidiInputs = true;
     int lastTab = 0;
     juce::String lastSessionFile;
+    bool animationsOn = true;
+    bool welcomeSeen = false;
+    bool keyboardVisible = false;
+    bool followClock = false;
+    bool sendClock = false;
+    int countInBars = 0;
+    juce::String favouritePlugins;
 };
 
 class WindowHost
@@ -109,6 +135,11 @@ public:
                        int buttonX, int buttonY, int buttonW, int buttonH,
                        juce::ComboBox&) override;
     void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
+    void drawToggleButton (juce::Graphics&, juce::ToggleButton&, bool shouldDrawButtonAsHighlighted,
+                           bool shouldDrawButtonAsDown) override;
+    void drawScrollbar (juce::Graphics&, juce::ScrollBar&, int x, int y, int width, int height,
+                        bool isScrollbarVertical, int thumbStartPosition, int thumbSize,
+                        bool isMouseOver, bool isMouseDown) override;
 };
 
 class WindowButton : public juce::Button
@@ -125,37 +156,67 @@ private:
     Kind kind;
 };
 
-class HeaderBar : public juce::Component,
-                  private juce::Timer
+// the 34 px menu bar at the top of the 1280 x 800 stage
+class HeaderBar : public juce::Component
 {
 public:
     HeaderBar();
 
-    std::function<void (int)> onTabSelected;
+    std::function<void (int)> onMenu;   // 0 File, 1 Edit, 2 View, 3 Devices, 4 Plugins, 5 Tools, 6 Help
     std::function<void()> onPanic;
 
-    void setActiveTab (int index);
-    void setStatus (const juce::String& status);
+    void setRigTitle (const juce::String& title);
+    void setActiveTab (int) {}
+    void setStatus (const juce::String&) {}
 
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
-    void timerCallback() override;
-
-    juce::TextButton tabs[5];
-    juce::TextButton panicButton { "PANIC" };
+    juce::Rectangle<int> menuBounds (int index) const;
+    juce::String rigTitle;
+    int hoverMenu = -1;
     WindowButton minimiseButton { WindowButton::Kind::minimise };
     WindowButton maximiseButton { WindowButton::Kind::maximise };
     WindowButton closeButton { WindowButton::Kind::close };
-    juce::String statusText;
     juce::ComponentDragger dragger;
-    int activeTab = 0;
-    float indicatorX = 0.0f;
-    float indicatorTarget = 0.0f;
+};
+
+class NavSidebar : public juce::Component
+{
+public:
+    NavSidebar();
+
+    std::function<void (int)> onSelect;   // 0 Visual, 1 Mix, 2 Wiring, 3 Plugins, 4 Settings
+    void setSelected (int index) { selected = index; repaint(); }
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+
+private:
+    juce::Rectangle<int> itemBounds (int i) const;
+    int selected = 0;
+    int hover = -1;
+};
+
+class StatusBar : public juce::Component
+{
+public:
+    StatusBar();
+    void setState (const juce::String& leftText, const juce::String& rightText, bool midiActivity);
+    void paint (juce::Graphics&) override;
+
+private:
+    juce::String left;
+    juce::String right;
+    bool midi = false;
 };
 
 class GraphView : public juce::Component
@@ -198,7 +259,7 @@ private:
 
     Engine& engine;
     juce::TextButton addDevice { "+ Device" };
-    juce::TextButton scanButton { "Scan" };
+    juce::TextButton scanButton { "Scan plugins" };
     int draggingNode = -1;
     juce::Point<int> dragOffset;
     int cableFrom = -1;
@@ -270,6 +331,30 @@ private:
     bool active = false;
 };
 
+// modal colour picker with hex field and "Use theme colour"
+class ColourOverrideDialog : public juce::Component,
+                             private juce::ChangeListener
+{
+public:
+    ColourOverrideDialog (juce::Colour current, bool hasOverride,
+                          std::function<void (juce::Colour, bool useTheme)> onDone);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    void finish (juce::Colour colour, bool useTheme);
+    juce::ColourSelector selector;
+    juce::TextEditor hex;
+    juce::TextButton okButton { "OK" };
+    juce::TextButton themeButton { "Use theme colour" };
+    std::function<void (juce::Colour, bool)> callback;
+};
+
+// helper: show the dialog in a DialogWindow
+void showColourOverrideDialog (juce::Component* parent, juce::Colour current, bool hasOverride,
+                               std::function<void (juce::Colour, bool useTheme)> onDone);
+
 class VisualView : public juce::Component,
                    private juce::Timer
 {
@@ -300,6 +385,10 @@ public:
     void markAndroidValueSent (int id, float value);
     void applyAndroidSet (const juce::String& id, float value);
     bool beginAndroidLearn (const juce::String& id);
+
+    // keyboard overlay (View menu)
+    void setKeyboardVisible (bool shouldShow);
+
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -327,6 +416,7 @@ private:
         juce::Rectangle<int> bounds;
         float value = 0.0f;
         int colour = 0;
+        juce::uint32 overrideColour = 0;   // 0 = use the theme role (Primary)
     };
 
     void timerCallback() override;
@@ -334,6 +424,8 @@ private:
     int widgetAt (juce::Point<int>) const;
     Widget* findWidget (int id);
     void paintWidget (juce::Graphics&, const Widget&, bool selected);
+    void paintScenes (juce::Graphics&);
+    void paintInspector (juce::Graphics&);
     void setWidgetValue (int index, float newValue);
     void syncFromPlugin();
     void addWidget (Widget::Type type);
@@ -348,6 +440,9 @@ private:
     void refreshSelectionText();
     void saveLayout();
     bool loadLayout();
+    void chooseWidgetColour();
+    void clickScene (int index);
+    juce::Colour widgetColour (const Widget&) const;
 
     Engine& engine;
 
@@ -366,6 +461,7 @@ private:
     int guideY = -1;
     mutable std::map<int, float> lastSentValues;
     mutable std::map<int, juce::int64> phoneTouchMs;
+    mutable std::map<int, float> displayValues;   // smoothed for the eye only
     float pressGlow = 0.0f;
     int learnTarget = -1;
     juce::String phoneLearnId;   // set when the phone asked to learn
@@ -380,9 +476,20 @@ private:
 
     juce::Rectangle<int> toolbarArea;
     juce::Rectangle<int> canvasArea;
-    juce::Rectangle<int> performArea;
-    juce::Rectangle<int> keyboardArea;
+    juce::Rectangle<int> sceneRects[6];
     juce::Rectangle<int> inspectorArea;
+    juce::Rectangle<int> ccRow, labelRow, paramRow, deviceRow, phoneRow;
+
+    // scenes: snapshots of the widget values
+    struct Scene
+    {
+        juce::String name;
+        std::vector<float> values;
+        bool stored = false;
+    };
+
+    Scene scenes[5];
+    int activeScene = -1;
 
     juce::TextButton editButton { "Edit" };
     juce::Label hint;
@@ -395,8 +502,9 @@ private:
     juce::TextButton addLabelButton { "+ Label" };
     juce::TextButton deleteWidget { "Delete" };
     juce::TextButton duplicateWidget { "Duplicate" };
+    juce::TextButton colourPickerButton { "Colour..." };
 
-    juce::ComboBox deviceBox;      // which plugin this widget controls (replaces the hidden fallback)
+    juce::ComboBox deviceBox;
     juce::ComboBox parameterBox;
     juce::TextButton paramLearn { "Learn" };
     juce::TextButton paramClear { "Clear" };
@@ -441,6 +549,7 @@ private:
     bool placementReady = false;
 };
 
+// the "Add plugin" dialog (Plugins in the sidebar)
 class DeviceBrowser : public juce::Component,
                       private juce::ListBoxModel
 {
@@ -458,21 +567,29 @@ public:
     int getNumRows() override;
     void paintListBoxItem (int rowNumber, juce::Graphics&, int width, int height,
                            bool rowIsSelected) override;
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override;
     void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
     void returnKeyPressed (int lastRowSelected) override;
 
 private:
     void rebuild();
     void addRow (int row);
+    void setFilter (int newFilter);
+    bool isFavourite (const juce::PluginDescription&) const;
+    void toggleFavourite (const juce::PluginDescription&);
 
     Engine& engine;
+    class SearchEditor;   // defined in UI.cpp (needs to be a member type)
     juce::TextEditor search;
-    juce::ListBox list { "devices", nullptr };
+    juce::TextButton filters[4];
     juce::TextButton scanButton { "Scan" };
     juce::TextButton closeButton { "Close" };
+    juce::ListBox list { "devices", nullptr };
     juce::Array<juce::PluginDescription> types;
     std::vector<int> filtered;
+    int activeFilter = 0;
     juce::Rectangle<int> panelBounds;
+    float openAlpha = 1.0f;
 };
 
 class PartsView : public juce::Component
@@ -498,11 +615,46 @@ private:
     juce::StringArray deviceNames;
 };
 
+class MetronomeView : public juce::Component
+{
+public:
+    explicit MetronomeView (Engine&);
+
+    void refresh();
+    void rebuildStyles();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void promptAddStyle();
+
+    Engine& engine;
+    juce::ComboBox styleBox;
+    juce::TextButton addStyle { "Add style..." };
+    juce::TextButton deleteStyle { "Delete" };
+    juce::ToggleButton clickOn { "Click" };
+    juce::ToggleButton patternOn { "Hats and bell" };
+    juce::ComboBox spacing;
+    juce::Slider bpm;
+    juce::Slider clickVolume;
+    juce::Slider patternVolume;
+    juce::TextButton tapTempo { "Tap" };
+    juce::ComboBox countInBox;
+    juce::ToggleButton followClock { "Follow external MIDI clock" };
+    juce::ToggleButton sendClock { "Send MIDI clock" };
+    std::shared_ptr<juce::FileChooser> clickChooser;
+    std::shared_ptr<juce::FileChooser> patternChooser;
+    juce::String pendingName;
+    juce::File pendingClick;
+    juce::Array<juce::int64> tapTimes;
+};
+
 class SettingsView : public juce::Component,
                      private juce::Timer
 {
 public:
     explicit SettingsView (Engine&);
+    ~SettingsView() override;
 
     std::function<void (bool saveAs)> onSaveSession;
     std::function<void()> onLoadSession;
@@ -512,25 +664,32 @@ public:
     void setSessionFile (const juce::File& file);
     void refresh();
 
+    void openSection (int index);
+
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
 
 private:
     enum Section { audioSection, midiSection, routingSection, pluginsSection,
-                   appearanceSection, sessionSection, shortcutsSection, aboutSection };
+                   appearanceSection, sessionSection, metronomeSection,
+                   shortcutsSection, aboutSection, numSections };
 
     void timerCallback() override;
     void showSection (int index);
     void applyAppearance();
     void rebuildMidiInputs();
     void rebuildPluginPaths();
+    void rebuildRoleRows();
+    void refreshRoleRows();
     juce::Rectangle<int> contentArea() const;
 
     Engine& engine;
-    juce::TextButton nav[8];
+    juce::TextButton nav[numSections];
     int section = audioSection;
 
     std::unique_ptr<PartsView> routing;
+    std::unique_ptr<MetronomeView> metronome;
     juce::Label shortcutsInfo;
 
     juce::AudioDeviceSelectorComponent audio;
@@ -563,13 +722,22 @@ private:
     juce::ComboBox pluginPathBox;
     juce::TextButton addPluginPath { "Add folder..." };
     juce::TextButton removePluginPath { "Remove" };
-    std::unique_ptr<juce::FileChooser> pathChooser;
+    std::shared_ptr<juce::FileChooser> pathChooser;
 
+    // appearance: colour role editor
+    juce::TextButton roleSwatch[Theme::numRoles];
+    juce::TextEditor roleHex[Theme::numRoles];
+    juce::TextButton roleReset[Theme::numRoles];
+    juce::TextButton resetAllRoles { "Reset all" };
+    juce::TextButton exportThemeButton { "Export theme..." };
+    juce::TextButton importThemeButton { "Import theme..." };
+    juce::ToggleButton animationsToggle { "Subtle animations" };
     juce::TextButton accentButtons[numAccentPresets];
     juce::ComboBox zoomBox;
     juce::ToggleButton rememberWindow { "Remember window position and size" };
     juce::ToggleButton lightModeToggle { "Light interface" };
     juce::ComboBox densityBox;
+    std::shared_ptr<juce::FileChooser> themeChooser;
 
     juce::TextButton save { "Save" };
     juce::TextButton saveAs { "Save as..." };
@@ -577,39 +745,29 @@ private:
     juce::TextButton fresh { "New session" };
 
     juce::TextButton openDataFolder { "Open data folder" };
-    juce::TextButton openLog { "Open log" };
+    juce::TextButton openLog { "Open log folder" };
 
-    std::unique_ptr<juce::FileChooser> chooser;
+    std::shared_ptr<juce::FileChooser> chooser;
     juce::File sessionFile;
 };
 
-class MetronomeView : public juce::Component
+class WelcomeDialog : public juce::Component
 {
 public:
-    explicit MetronomeView (Engine&);
+    WelcomeDialog();
 
-    void refresh();
-    void rebuildStyles();
+    std::function<void (bool light, bool starterLayout)> onContinue;
+
     void paint (juce::Graphics&) override;
     void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
 
 private:
-    void promptAddStyle();
-
-    Engine& engine;
-    juce::ComboBox styleBox;
-    juce::TextButton addStyle { "Add style..." };
-    juce::TextButton deleteStyle { "Delete" };
-    juce::ToggleButton clickOn { "Click" };
-    juce::ToggleButton patternOn { "Hats and bell" };
-    juce::ComboBox spacing;
-    juce::Slider bpm;
-    juce::Slider clickVolume;
-    juce::Slider patternVolume;
-    std::shared_ptr<juce::FileChooser> clickChooser;
-    std::shared_ptr<juce::FileChooser> patternChooser;
-    juce::String pendingName;
-    juce::File pendingClick;
+    bool light = false;       // dark default
+    bool starterLayout = false;
+    juce::Rectangle<int> lightRect, darkRect, emptyRect, starterRect, continueRect;
+    juce::TextButton continueButton { "Continue" };
 };
 
 class MainComponent : public juce::Component,
@@ -624,7 +782,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
 private:
-    enum Tab { wiring = 0, mix = 1, visual = 2, metronome = 3, settings = 4 };
+    enum Tab { visual = 0, mix = 1, wiring = 2, settings = 3 };
 
     void setTab (int index);
     void refreshAll();
@@ -636,14 +794,21 @@ private:
     void saveSession (bool saveAs);
     void loadSession();
     void newSession();
+    void showTabMenu (int menuIndex, juce::Component* anchor);
+    void showWelcome();
+    void startPageFade();
+    void applyAnimations();
+    bool openSessionFile (const juce::File& file, bool showErrors);
     void timerCallback() override;
 
     Engine& engine;
+    juce::Component stage;
     HeaderBar header;
+    NavSidebar sidebar;
+    StatusBar statusBar;
     std::unique_ptr<GraphView> graphView;
     std::unique_ptr<MixView> mixView;
     std::unique_ptr<VisualView> visualView;
-    std::unique_ptr<MetronomeView> metronomeView;
     std::unique_ptr<AndroidLink> link;
     juce::String androidLayoutCache;
     juce::CriticalSection androidCacheLock;
@@ -652,9 +817,12 @@ private:
     juce::int64 lastLayoutSendMs = 0;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
+    std::unique_ptr<WelcomeDialog> welcomeDialog;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;
     juce::File sessionFile;
     int currentTab = 0;
+    juce::int64 pageFadeStartMs = 0;
+    int pendingFadeTab = -1;
 };
 
 } // namespace surface

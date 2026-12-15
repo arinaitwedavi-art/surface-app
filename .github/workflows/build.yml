@@ -19,7 +19,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build
-          key: ${{ runner.os }}-juce8013-v2-${{ hashFiles('CMakeLists.txt', 'src/**', 'assets/**') }}
+          key: ${{ runner.os }}-juce8013-v3
+          restore-keys: |
+            ${{ runner.os }}-juce8013-
 
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1

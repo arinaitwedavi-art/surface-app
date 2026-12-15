@@ -107,8 +107,8 @@ public:
         auto area = workingArea();
         juce::Logger::writeToLog ("[surface] logical work area " + area.toString());
 
-        const int defaultWidth = juce::jlimit (690, juce::jmax (690, area.getWidth() - 20), 1180);
-        const int defaultHeight = juce::jlimit (360, juce::jmax (360, area.getHeight() - 20), 680);
+        const int defaultWidth = juce::jlimit (690, juce::jmax (690, area.getWidth() - 20), 1280);
+        const int defaultHeight = juce::jlimit (360, juce::jmax (360, area.getHeight() - 20), 800);
 
         auto saved = loadPlacement();
 
@@ -364,13 +364,13 @@ public:
     SurfaceApplication() = default;
 
     const juce::String getApplicationName() override { return "Surface"; }
-    const juce::String getApplicationVersion() override { return "0.1.0"; }
+    const juce::String getApplicationVersion() override { return appVersionString(); }
     bool moreThanOneInstanceAllowed() override { return false; }
 
-    void initialise (const juce::String&) override
+    void initialise (const juce::String& commandLine) override
     {
         logger.reset (juce::FileLogger::createDefaultAppLogger ("Surface", "surface.log",
-                                                               "Surface 0.1 started", 512 * 1024));
+                                                               "Surface " + appVersionString() + " started", 512 * 1024));
 
         if (logger != nullptr)
             juce::Logger::setCurrentLogger (logger.get());
@@ -380,11 +380,26 @@ public:
         auto& config = AppConfig::get();
 
         applyTheme (config.lightMode);
-
+         
         look = std::make_unique<SurfaceLookAndFeel>();
         juce::LookAndFeel::setDefaultLookAndFeel (look.get());
 
-        applyAccent (config.accent);
+        // a .srf / .surface / .ivory file on the command line opens after the window is built
+        {
+            const auto tokens = juce::StringArray::fromTokens (commandLine, true);
+
+            for (const auto& token : tokens)
+            {
+                const auto trimmed = token.trim().unquoted();
+                const juce::File f (trimmed);
+
+                if (f.hasFileExtension ("srf") || f.hasFileExtension ("surface") || f.hasFileExtension ("ivory"))
+                {
+                    pendingOpenFile() = f.getFullPathName();
+                    break;
+                }
+            }
+        }
 
         // deliberately NOT Desktop::setGlobalScaleFactor: our zoom must not
         // reach hosted plugin windows, or JUCE 8 plugins such as KORG TRITON

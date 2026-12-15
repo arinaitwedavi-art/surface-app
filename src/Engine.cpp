@@ -402,6 +402,20 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
 {
     midiCollector.addMessageToQueue (message);
 
+    lastMidiActivityMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
+
+    // external MIDI clock: 24 ticks per quarter note
+    if (message.isMidiClock())
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const double last = clockLastTickMs.load (std::memory_order_relaxed);
+
+        if (last > 0.0 && now - last > 1.0 && now - last < 1500.0)
+            clockIntervalMs.store (now - last, std::memory_order_relaxed);
+
+        clockLastTickMs.store (now, std::memory_order_relaxed);
+    }
+
     // MIDI learn must not depend on the audio callback: if processing is
     // suspended (plugin editor open, device change) the CC would never be seen.
     if (message.isController() && ccLearning.load())
@@ -840,6 +854,7 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
         if (outputChannelData[ch] != nullptr)
             juce::FloatVectorOperations::clear (outputChannelData[ch], numSamples);
 
+    const double cpuStartMs = juce::Time::getMillisecondCounterHiRes();
     const juce::SpinLock::ScopedTryLockType lock (graphLock);
 
     if (! lock.isLocked())
@@ -915,19 +930,82 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
 
     outputBuffer.applyGain (masterGain.load (std::memory_order_relaxed));
 
-    if (metronomeOn.load (std::memory_order_relaxed) && outputBuffer.getNumChannels() >= 2
-        && metronome != nullptr)
+    const bool metroOn = metronomeOn.load (std::memory_order_relaxed);
+    const double sr = juce::jmax (1.0, sampleRate.load());
+    const double userBpm = bpm.load (std::memory_order_relaxed);
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    const double lastTick = clockLastTickMs.load (std::memory_order_relaxed);
+    const bool externalClock = lastTick > 0.0 && (nowMs - lastTick) < 1000.0;
+    clockExternal.store (externalClock, std::memory_order_relaxed);
+
+    double useBpm = userBpm;
+
+    if (externalClock && followExternalClock.load (std::memory_order_relaxed))
     {
+        const double interval = clockIntervalMs.load (std::memory_order_relaxed);
+
+        if (interval > 1.0)
+            useBpm = juce::jlimit (30.0, 300.0, 60000.0 / (interval * 24.0));
+    }
+
+    effectiveBpm.store (useBpm, std::memory_order_relaxed);
+
+    const bool clockSend = sendMidiClock.load (std::memory_order_relaxed);
+
+    if (metroOn && outputBuffer.getNumChannels() >= 2 && metronome != nullptr)
+    {
+        // count-in: the first bars after switching on have the click only
+        if (! lastMetronomeOn)
+            countInBeatsLeft = (double) countInBars.load (std::memory_order_relaxed) * 4.0;
+
+        const double beatsThisBlock = (double) numSamples / (sr * 60.0 / juce::jmax (1.0, useBpm));
+        countInBeatsLeft = juce::jmax (0.0, countInBeatsLeft - beatsThisBlock);
+
         metronome->params.clickEnabled = true;
-        metronome->params.patternEnabled = patternEnabled.load (std::memory_order_relaxed);
+        metronome->params.patternEnabled = patternEnabled.load (std::memory_order_relaxed)
+                                           && countInBeatsLeft <= 0.0;
         metronome->params.clickVolume = clickVolume.load (std::memory_order_relaxed);
         metronome->params.patternVolume = patternVolume.load (std::memory_order_relaxed);
         metronome->params.everyNBeats = clickEveryN.load (std::memory_order_relaxed);
 
         metronome->process (outputBuffer.getWritePointer (0),
                             outputBuffer.getWritePointer (1),
-                            numSamples, true, bpm.load (std::memory_order_relaxed));
+                            numSamples, true, useBpm);
     }
+
+    if (clockSend)
+    {
+        juce::MidiOutput* rawOut = midiOut.get();
+
+        if (rawOut != nullptr)
+        {
+            if (metroOn != lastMetronomeOn)
+                rawOut->sendMessageNow (metroOn ? juce::MidiMessage::midiStart()
+                                                : juce::MidiMessage::midiStop());
+
+            if (metroOn)
+            {
+                const double tickSamples = sr * 60.0 / (juce::jmax (1.0, useBpm) * 24.0);
+                midiClockAccum += (double) numSamples;
+
+                while (midiClockAccum >= tickSamples)
+                {
+                    midiClockAccum -= tickSamples;
+                    rawOut->sendMessageNow (juce::MidiMessage::midiClock());
+                }
+            }
+            else
+            {
+                midiClockAccum = 0.0;
+            }
+        }
+    }
+    else
+    {
+        midiClockAccum = 0.0;
+    }
+
+    lastMetronomeOn = metroOn;
 
     masterPeakL.store (outputBuffer.getMagnitude (0, 0, numSamples), std::memory_order_relaxed);
 
@@ -942,6 +1020,12 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
             juce::FloatVectorOperations::copy (outputChannelData[ch],
                                                outputBuffer.getReadPointer (ch),
                                                numSamples);
+
+    const double elapsedMs = juce::Time::getMillisecondCounterHiRes() - cpuStartMs;
+    const double periodMs = 1000.0 * (double) numSamples / sr;
+    const float instant = (float) juce::jlimit (0.0, 100.0, elapsedMs / juce::jmax (0.1, periodMs) * 100.0);
+    cpuUsage.store (cpuUsage.load (std::memory_order_relaxed) * 0.92f + instant * 0.08f,
+                    std::memory_order_relaxed);
 }
 
 namespace
@@ -1407,8 +1491,19 @@ void Engine::setNodeColour (int nodeId, juce::Colour colour)
     if (auto* node = findNode (nodeId))
     {
         node->setColour (colour);
+        node->setColourOverridden (true);
         dirty.store (true, std::memory_order_relaxed);
         notifyGraphChanged();
+    }
+}
+
+void Engine::setNodeColourOverride (int nodeId, juce::Colour colour, bool overridden)
+{
+    if (auto* node = findNode (nodeId))
+    {
+        node->setColour (colour);
+        node->setColourOverridden (overridden);
+        dirty.store (true, std::memory_order_relaxed);
     }
 }
 
@@ -1736,6 +1831,7 @@ void Engine::saveSession (const juce::File& file, bool includePluginState)
         bool muted = false;
         bool soloed = false;
         juce::uint32 colour = 0;
+        bool colourOverride = false;
         PluginNode* plugin = nullptr;   // state is read outside the graph lock
     };
 
@@ -1791,6 +1887,7 @@ void Engine::saveSession (const juce::File& file, bool includePluginState)
             saved.muted = pluginNode->muted.load (std::memory_order_relaxed);
             saved.soloed = pluginNode->soloed.load (std::memory_order_relaxed);
             saved.colour = pluginNode->getColour().getARGB();
+            saved.colourOverride = pluginNode->isColourOverridden();
 
             savedNodes.push_back (std::move (saved));
         }
@@ -1839,6 +1936,7 @@ void Engine::saveSession (const juce::File& file, bool includePluginState)
         nodeTree.setProperty ("muted", saved.muted, nullptr);
         nodeTree.setProperty ("soloed", saved.soloed, nullptr);
         nodeTree.setProperty ("colour", (int) saved.colour, nullptr);
+        nodeTree.setProperty ("colourOverride", saved.colourOverride, nullptr);
         tree.appendChild (nodeTree, nullptr);
     }
 
@@ -1991,6 +2089,9 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
 
             if (storedColour != 0)
                 node->setColour (juce::Colour (storedColour));
+
+            if (child->getBoolAttribute ("colourOverride", false))
+                node->setColourOverridden (true);
 
             Pending item;
             item.id = id;
@@ -2255,6 +2356,35 @@ juce::String Engine::getAudioStatus() const
                + juce::String (device->getCurrentBufferSizeSamples()) + " smp";
 
     return audioError.isNotEmpty() ? "Audio error: " + audioError : juce::String ("No audio device");
+}
+
+double Engine::getBlockLatencyMs() const
+{
+    if (auto* device = devices.getCurrentAudioDevice())
+    {
+        const double sr = juce::jmax (1.0, device->getCurrentSampleRate());
+        const int latency = device->getOutputLatencyInSamples() > 0
+                                ? device->getOutputLatencyInSamples()
+                                : device->getCurrentBufferSizeSamples();
+        return (double) latency * 1000.0 / sr;
+    }
+
+    return 0.0;
+}
+
+juce::String Engine::getStatusBarText() const
+{
+    auto* device = devices.getCurrentAudioDevice();
+
+    if (device == nullptr)
+        return audioError.isNotEmpty() ? "Audio error: " + audioError : juce::String ("No audio device");
+
+    const double rate = device->getCurrentSampleRate();
+    const int samples = device->getCurrentBufferSizeSamples();
+
+    return juce::String (rate / 1000.0, 1) + " kHz  ·  " + juce::String (samples) + " samples  ·  "
+           + juce::String (getBlockLatencyMs(), 1) + " ms  ·  CPU "
+           + juce::String (juce::roundToInt (getCpuUsage())) + "%";
 }
 
 //==============================================================================

@@ -30,6 +30,8 @@ public:
     void setName (juce::String newName) { name = std::move (newName); }
     juce::Colour getColour() const noexcept { return colour; }
     void setColour (juce::Colour newColour) { colour = newColour; }
+    bool isColourOverridden() const noexcept { return colourOverridden; }
+    void setColourOverridden (bool shouldOverride) noexcept { colourOverridden = shouldOverride; }
 
     virtual bool isInput() const { return false; }
     virtual bool isOutput() const { return false; }
@@ -66,6 +68,7 @@ private:
     int id;
     juce::String name;
     juce::Colour colour;
+    bool colourOverridden = false;
 
     std::atomic<float> peakL { 0.0f };
     std::atomic<float> peakR { 0.0f };
@@ -216,6 +219,7 @@ public:
     void setNodeGain (int nodeId, float newGain);
     float getNodeGain (int nodeId) const;
     void setNodeColour (int nodeId, juce::Colour);
+    void setNodeColourOverride (int nodeId, juce::Colour, bool overridden);
 
     // 16 part rows: a MIDI channel feeding one device
     static constexpr int numParts = 16;
@@ -241,6 +245,20 @@ public:
     double getCurrentSampleRate() const noexcept { return sampleRate; }
     void checkDeviceRate();
     juce::String getAudioStatus() const;
+
+    // status bar, MIDI clock and metronome extras
+    double getLastMidiActivityMs() const noexcept { return lastMidiActivityMs.load (std::memory_order_relaxed); }
+    float getCpuUsage() const noexcept { return cpuUsage.load (std::memory_order_relaxed); }
+    double getBlockLatencyMs() const;
+    void setFollowExternalClock (bool shouldFollow) { followExternalClock.store (shouldFollow); }
+    bool isFollowingExternalClock() const noexcept { return followExternalClock.load(); }
+    void setSendMidiClock (bool shouldSend) { sendMidiClock.store (shouldSend); }
+    bool isSendingMidiClock() const noexcept { return sendMidiClock.load(); }
+    bool isClockExternal() const noexcept { return clockExternal.load (std::memory_order_relaxed); }
+    void setCountInBars (int bars) { countInBars.store (juce::jlimit (0, 2, bars)); }
+    int getCountInBars() const noexcept { return countInBars.load(); }
+    double getEffectiveBpm() const noexcept { return effectiveBpm.load (std::memory_order_relaxed); }
+    juce::String getStatusBarText() const;
 
     void saveSession (const juce::File&, bool includePluginState = true);
     bool loadSession (const juce::File&, juce::String& error);
@@ -426,6 +444,18 @@ private:
     std::atomic<float> masterPeakR { 0.0f };
 
     std::unique_ptr<juce::MidiOutput> midiOut;
+    std::atomic<double> lastMidiActivityMs { 0.0 };
+    std::atomic<float> cpuUsage { 0.0f };
+    std::atomic<bool> followExternalClock { false };
+    std::atomic<bool> sendMidiClock { false };
+    std::atomic<bool> clockExternal { false };
+    std::atomic<double> clockLastTickMs { 0.0 };
+    std::atomic<double> clockIntervalMs { 0.0 };
+    std::atomic<int> countInBars { 0 };
+    std::atomic<double> effectiveBpm { 120.0 };
+    double countInBeatsLeft = 0.0;      // audio thread only
+    double midiClockAccum = 0.0;        // audio thread only
+    bool lastMetronomeOn = false;       // audio thread only
     juce::String midiOutIdentifier;
     juce::String audioError;
 
