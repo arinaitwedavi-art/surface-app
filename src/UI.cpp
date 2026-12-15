@@ -40,6 +40,48 @@ juce::PropertiesFile::Options settingsOptions()
 }
 } // namespace
 
+// fades a page in over a few frames; bounds are never touched (the window may
+// be resized while the fade runs)
+class PageFade : public juce::Timer
+{
+public:
+    PageFade (juce::Component* c, int ms) : comp (c), duration (ms)
+    {
+        if (comp != nullptr)
+        {
+            comp->setAlpha (0.0f);
+            startMs = juce::Time::getMillisecondCounterHiRes();
+            startTimerHz (60);
+        }
+        else
+        {
+            delete this;
+        }
+    }
+
+    void timerCallback() override
+    {
+        const double t = duration > 0 ? (juce::Time::getMillisecondCounterHiRes() - startMs) / (double) duration : 1.0;
+
+        if (comp == nullptr || t >= 1.0)
+        {
+            if (comp != nullptr)
+                comp->setAlpha (1.0f);
+
+            stopTimer();
+            delete this;
+            return;
+        }
+
+        comp->setAlpha ((float) juce::jlimit (0.0, 1.0, t));
+    }
+
+private:
+    juce::Component::SafePointer<juce::Component> comp;
+    int duration = 120;
+    double startMs = 0.0;
+};
+
 const AccentPreset& getAccentPreset (int index)
 {
     return accentPresets[juce::jlimit (0, numAccentPresets - 1, index)];
