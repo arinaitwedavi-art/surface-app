@@ -6419,16 +6419,18 @@ void MainComponent::resized()
     stage.setBounds (0, 0, 1280, 800);
     juce::Logger::writeToLog ("[surface] layout " + juce::String (getWidth()) + "x" + juce::String (getHeight()) + " scale " + juce::String (scale, 3) + " stage " + stage.getBounds().toString());
 
-    header.setBounds (0, 0, 1280, 34);
-    sidebar.setBounds (0, 34, 200, 738);
+    juce::String steps;
+    header.setBounds (0, 0, 1280, 34); steps << " h";
+    sidebar.setBounds (0, 34, 200, 738); steps << " s";
 
     const juce::Rectangle<int> content (200, 34, 1080, 738);
-    graphView->setBounds (content);
-    mixView->setBounds (content);
-    visualView->setBounds (content);
-    settingsView->setBounds (content);
+    graphView->setBounds (content); steps << " g";
+    mixView->setBounds (content); steps << " m";
+    visualView->setBounds (content); steps << " v";
+    settingsView->setBounds (content); steps << " set";
 
-    statusBar.setBounds (0, 772, 1280, 28);
+    statusBar.setBounds (0, 772, 1280, 28); steps << " sb";
+    juce::Logger::writeToLog ("[surface] layout steps:" + steps + " vv=" + visualView->getBounds().toString());
 
     if (deviceBrowser != nullptr)
         deviceBrowser->setBounds (0, 0, 1280, 800);
