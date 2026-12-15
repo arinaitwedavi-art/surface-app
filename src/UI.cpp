@@ -15,9 +15,10 @@ static const juce::String kBullet = juce::String::fromUTF8 ("\xe2\x80\xa2");
 
 juce::Font uiFont (float size, bool bold)
 {
-    // two sizes only: body text and section titles. Bold changes the weight, not the size.
-    const float px = (size >= 15.0f ? 17.0f : 13.0f) * SCol::uiScale;
-    return juce::Font (juce::FontOptions ("Segoe UI", px, bold ? juce::Font::bold : juce::Font::plain));
+    const float px = juce::jlimit (9.5f, 20.0f, size) * SCol::uiScale;
+    juce::Font font (juce::FontOptions ("Segoe UI Variable", px,
+                                        bold ? juce::Font::bold : juce::Font::plain));
+    return font;
 }
 
 //==============================================================================
@@ -331,7 +332,8 @@ void WindowButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     }
     else if (kind == Kind::maximise)
     {
-        g.drawRect (glyph.reduced (1.0f), 1.2f);
+        g.drawRect (glyph.reduced (2.0f).translated (-2.0f, 2.0f), 1.2f);
+        g.drawRect (glyph.reduced (2.0f).translated (2.0f, -2.0f), 1.2f);
     }
     else
     {
@@ -454,17 +456,6 @@ void SurfaceLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& 
     g.setColour (fill);
     g.fillRoundedRectangle (bounds, radius);
 
-    if (on)
-    {
-        // an active toggle also gets a 1.5 px outline, so the state never depends on colour alone
-        g.setColour (SCol::text.withAlpha (0.75f));
-        g.drawRoundedRectangle (bounds.reduced (0.75f), radius, 1.5f);
-    }
-    else if (! button.getProperties().contains ("noBorder"))
-    {
-        g.setColour (SCol::border);
-        g.drawRoundedRectangle (bounds, radius, 1.0f);
-    }
 }
 
 void SurfaceLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& button,
@@ -572,8 +563,13 @@ void SurfaceLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height,
     g.setColour (SCol::surface);
     g.fillRoundedRectangle (bounds, 8.0f);
 
-    g.setColour (box.hasKeyboardFocus (true) ? SCol::primary : SCol::border);
-    g.drawRoundedRectangle (bounds, 8.0f, 1.0f);
+    if (box.hasKeyboardFocus (true))
+    {
+        g.setColour (SCol::primary.withAlpha (0.28f));
+        g.fillRoundedRectangle (bounds.expanded (3.0f), 10.0f);
+        g.setColour (SCol::surface);
+        g.fillRoundedRectangle (bounds, 8.0f);
+    }
 
     juce::Path chevron;
     const auto cx = (float) width - 14.0f;
@@ -639,12 +635,39 @@ HeaderBar::HeaderBar()
 {
     auto findHost = [this]() -> WindowHost*
     {
-        return dynamic_cast<WindowHost*> (getTopLevelComponent());
+        for (auto* component = getTopLevelComponent(); component != nullptr;
+             component = component->getParentComponent())
+        {
+            if (auto* host = dynamic_cast<WindowHost*> (component))
+                return host;
+        }
+
+        for (auto* component = this; component != nullptr;
+             component = component->getParentComponent())
+        {
+            if (auto* host = dynamic_cast<WindowHost*> (component))
+                return host;
+        }
+
+        return nullptr;
     };
 
-    minimiseButton.onClick = [findHost] { if (auto* host = findHost()) host->minimiseWindow(); };
-    maximiseButton.onClick = [findHost] { if (auto* host = findHost()) host->toggleMaximise(); };
-    closeButton.onClick = [findHost] { if (auto* host = findHost()) host->closeWindow(); };
+    minimiseButton.onClick = [findHost]
+    {
+        if (auto* host = findHost()) { host->minimiseWindow(); return; }
+        if (auto* window = juce::TopLevelWindow::getActiveTopLevelWindow())
+            window->minimise();
+    };
+    maximiseButton.onClick = [findHost]
+    {
+        if (auto* host = findHost()) { host->toggleMaximise(); return; }
+    };
+    closeButton.onClick = [findHost]
+    {
+        if (auto* host = findHost()) { host->closeWindow(); return; }
+        if (auto* window = juce::TopLevelWindow::getActiveTopLevelWindow())
+            window->closeButtonPressed();
+    };
 
     addAndMakeVisible (minimiseButton);
     addAndMakeVisible (maximiseButton);
@@ -663,7 +686,11 @@ void HeaderBar::setRigTitle (const juce::String& title)
 
 juce::Rectangle<int> HeaderBar::menuBounds (int index) const
 {
-    return { 110 + index * 66, 0, 70, 34 };
+    static const int widths[4] { 48, 48, 48, 48 };
+    int x = 190;
+    for (int i = 0; i < index; ++i)
+        x += widths[i] + 10;
+    return { x, 0, widths[index], getHeight() };
 }
 
 void HeaderBar::paint (juce::Graphics& g)
@@ -671,17 +698,17 @@ void HeaderBar::paint (juce::Graphics& g)
     static bool logged = false; if (! logged) { logged = true; juce::Logger::writeToLog ("[surface] diag: HeaderBar::paint panel=" + SCol::panel.toString() + " bounds=" + getBounds().toString()); }
     g.fillAll (SCol::panel);
 
-    g.setColour (SCol::border);
-    g.fillRect (0, getHeight() - 1, getWidth(), 1);
-
     g.setColour (SCol::text);
     g.setFont (uiFont (14.0f, true));
-    g.drawText ("Surface", 14, 0, 92, getHeight(), juce::Justification::centredLeft);
+    g.fillRoundedRectangle (28.0f, (float) getHeight() * 0.5f - 7.0f, 14.0f, 14.0f, 4.0f);
+    g.setColour (SCol::panel);
+    g.fillRoundedRectangle (31.0f, (float) getHeight() * 0.5f - 4.0f, 8.0f, 8.0f, 2.0f);
+    g.setColour (SCol::text);
+    g.drawText ("SURFACE", 48, 0, 132, getHeight(), juce::Justification::centredLeft);
 
-    static const char* names[7] { "File", "Edit", "View", "Devices", "Plugins", "Tools", "Help" };
-
-    g.setFont (uiFont (13.0f));
-    for (int i = 0; i < 7; ++i)
+    static const char* names[4] { "File", "Edit", "View", "Help" };
+    g.setFont (uiFont (13.5f));
+    for (int i = 0; i < 4; ++i)
     {
         g.setColour (i == hoverMenu ? SCol::text : SCol::muted);
         g.drawText (names[i], menuBounds (i), juce::Justification::centredLeft);
@@ -707,7 +734,7 @@ void HeaderBar::mouseMove (const juce::MouseEvent& e)
 {
     int found = -1;
 
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < 4; ++i)
         if (menuBounds (i).contains (e.getPosition()))
             found = i;
 
@@ -732,7 +759,7 @@ void HeaderBar::mouseDown (const juce::MouseEvent& e)
     if (e.mods.isPopupMenu())
         return;
 
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         if (menuBounds (i).contains (e.getPosition()))
         {
@@ -811,14 +838,6 @@ static void drawNavIcon (juce::Graphics& g, int i, juce::Rectangle<float> r, juc
         g.fillEllipse (centre.x - 11.0f, centre.y + 1.0f, 8.0f, 8.0f);
         g.fillEllipse (centre.x + 3.0f, centre.y - 10.0f, 8.0f, 8.0f);
     }
-    else if (i == 3) // Plugins: rounded square with a plus
-    {
-        juce::Path box;
-        box.addRoundedRectangle (centre.x - 10.0f, centre.y - 10.0f, 20.0f, 20.0f, 5.0f);
-        g.strokePath (box, stroke);
-        g.drawLine (juce::Line<float> (centre.x - 5.0f, centre.y, centre.x + 5.0f, centre.y), 1.8f);
-        g.drawLine (juce::Line<float> (centre.x, centre.y - 5.0f, centre.x, centre.y + 5.0f), 1.8f);
-    }
     else // Settings: gear
     {
         juce::Path ring;
@@ -838,13 +857,12 @@ static void drawNavIcon (juce::Graphics& g, int i, juce::Rectangle<float> r, juc
 void NavSidebar::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::panel);
+    g.setColour (SCol::background.withAlpha (0.32f));
+    g.fillRect (getWidth() - 2, 8, 2, juce::jmax (0, getHeight() - 16));
 
-    g.setColour (SCol::border);
-    g.fillRect (getWidth() - 1, 0, 1, getHeight());
+    static const char* names[4] { "Visual", "Mix", "Wiring", "Settings" };
 
-    static const char* names[5] { "Visual", "Mix", "Wiring", "Plugins", "Settings" };
-
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         const auto r = itemBounds (i);
         const bool sel = (i == selected);
@@ -879,25 +897,20 @@ void NavSidebar::paint (juce::Graphics& g)
     g.setColour (SCol::muted);
     const float cx = collapsed ? (float) tb.getCentreX() : (float) tb.getX() + 20.0f;
     const float cy = (float) tb.getCentreY();
-    juce::Path chevron;
-    chevron.startNewSubPath (cx + (collapsed ? -3.0f : 3.0f), cy - 5.50f);
-    chevron.lineTo (cx + (collapsed ? 3.0f : -3.0f), cy);
-    chevron.lineTo (cx + (collapsed ? -3.0f : 3.0f), cy + 5.50f);
-    g.strokePath (chevron, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    juce::Path panelIcon;
+    panelIcon.addRoundedRectangle (cx - 9.0f, cy - 7.0f, 18.0f, 14.0f, 3.0f);
+    g.strokePath (panelIcon, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved,
+                                                   juce::PathStrokeType::rounded));
+    g.drawLine (cx + (collapsed ? 3.0f : -3.0f), cy - 5.0f,
+                cx + (collapsed ? 3.0f : -3.0f), cy + 5.0f, 1.6f);
 
-    if (! collapsed)
-    {
-        g.setFont (uiFont (12.0f));
-        g.drawText ("Hide bar", tb.getX() + 42, tb.getY(), tb.getWidth() - 48, tb.getHeight(),
-                    juce::Justification::centredLeft);
-    }
 }
 
 void NavSidebar::mouseMove (const juce::MouseEvent& e)
 {
     int found = -1;
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 4; ++i)
         if (itemBounds (i).contains (e.getPosition()))
             found = i;
 
@@ -927,7 +940,7 @@ void NavSidebar::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         if (itemBounds (i).contains (e.getPosition()))
         {
@@ -2769,12 +2782,16 @@ void VisualView::makeDefaultWidgets()
     nextWidgetId = 1;
     selectedWidget = -1;
 
-    static const char* faderNames[7] { "Bass", "Keys", "Pad", "Lead", "Drums", "FX", "Vox" };
-    static const float faderValues[7] { 0.45f, 0.66f, 0.52f, 0.73f, 0.59f, 0.45f, 0.66f };
-    static const char* knobNames[5] { "Reverb", "Delay", "Chorus", "Drive", "Filter" };
-    static const float knobValues[5] { 0.26f, 0.32f, 0.36f, 0.42f, 0.48f };
+    static const char* faderNames[9] { "Bass", "Keys", "Pad", "Lead", "Drums", "FX", "Vox", "Perc", "Aux" };
+    static const float faderValues[9] { 0.45f, 0.66f, 0.52f, 0.73f, 0.59f, 0.45f, 0.66f, 0.38f, 0.54f };
+    static const char* knobNames[9] { "Reverb", "Delay", "Chorus", "Drive", "Filter", "Width", "Tone", "Pan", "Level" };
+    static const float knobValues[9] { 0.26f, 0.32f, 0.36f, 0.42f, 0.48f, 0.52f, 0.44f, 0.50f, 0.58f };
+    static const juce::uint32 faderColours[9] {
+        0xff38bdf8, 0xffa78bfa, 0xfffb7185, 0xfffbbf24,
+        0xff34d399, 0xff60a5fa, 0xffc084fc, 0xfffb923c, 0xff22d3ee
+    };
 
-    for (int i = 0; i < 7; ++i)
+    for (int i = 0; i < 9; ++i)
     {
         Widget fader;
         fader.id = nextWidgetId++;
@@ -2783,11 +2800,31 @@ void VisualView::makeDefaultWidgets()
         fader.channel = 1;
         fader.value = faderValues[i];
         fader.label = faderNames[i];
+        fader.overrideColour = faderColours[i];
         fader.bounds = { 8 + i * 98, 4, 84, 236 };
         widgets.push_back (fader);
+
+        Widget mute;
+        mute.id = nextWidgetId++;
+        mute.type = Widget::Type::button;
+        mute.label = "Mute";
+        mute.value = 0.0f;
+        mute.pairId = fader.id;
+        mute.overrideColour = faderColours[i];
+        mute.bounds = { 8 + i * 98, 244, 84, 20 };
+        widgets.push_back (mute);
+
+        Widget action;
+        action.id = nextWidgetId++;
+        action.type = Widget::Type::button;
+        action.label = "On";
+        action.value = 1.0f;
+        action.overrideColour = faderColours[i];
+        action.bounds = { 8 + i * 98, 268, 84, 20 };
+        widgets.push_back (action);
     }
 
-    for (int i = 0; i < 5; ++i)
+    for (int i = 0; i < 9; ++i)
     {
         Widget knob;
         knob.id = nextWidgetId++;
@@ -2796,7 +2833,8 @@ void VisualView::makeDefaultWidgets()
         knob.channel = 1;
         knob.value = knobValues[i];
         knob.label = knobNames[i];
-        knob.bounds = { 4 + i * 120, 276, 80, 76 };
+        knob.overrideColour = faderColours[i];
+        knob.bounds = { 4 + i * 120, 292, 80, 76 };
         widgets.push_back (knob);
     }
 }
@@ -3642,8 +3680,6 @@ void VisualView::paintScenes (juce::Graphics& g)
 
         g.setColour (on ? SCol::primary : SCol::panel);
         g.fillRoundedRectangle (r, 10.0f);
-        g.setColour (on ? SCol::primary : SCol::border);
-        g.drawRoundedRectangle (r.reduced (0.5f), 10.0f, 1.0f);
 
         g.setColour (on ? (Theme::isLight() ? juce::Colours::white : juce::Colour (0xff0d1013)) : SCol::text);
         g.setFont (uiFont (12.0f, true));
@@ -3660,8 +3696,8 @@ void VisualView::paintInspector (juce::Graphics& g)
 
     g.setColour (SCol::panel);
     g.fillRect (area);
-    g.setColour (SCol::border);
-    g.fillRect (area.getX(), area.getY(), 1, area.getHeight());
+    g.setColour (SCol::background.withAlpha (0.30f));
+    g.fillRect (area.getX() - 3, area.getY(), 3, area.getHeight());
 
     const int x = area.getX() + 18;
     const int w = 254;
@@ -3774,8 +3810,8 @@ void VisualView::paint (juce::Graphics& g)
     const juce::Rectangle<float> card = cardArea.toFloat();
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (card, 10.0f);
-    g.setColour (editMode ? SCol::primary.withAlpha (0.75f) : SCol::border);
-    g.drawRoundedRectangle (card.reduced (0.5f), 10.0f, editMode ? 1.5f : 1.0f);
+    g.setColour (SCol::background.withAlpha (editMode ? 0.42f : 0.22f));
+    g.fillRoundedRectangle (card.translated (0.0f, 3.0f).expanded (2.0f), 12.0f);
 
     g.setColour (SCol::text);
     g.setFont (uiFont (16.0f, true));
@@ -4635,11 +4671,11 @@ void DeviceBrowser::paintListBoxItem (int rowNumber, juce::Graphics& g, int widt
     const auto addRect = juce::Rectangle<float> ((float) width - 72.0f, (float) height * 0.5f - 12.0f, 60.0f, 24.0f);
     g.setColour (rowIsSelected ? SCol::primary : SCol::surface);
     g.fillRoundedRectangle (addRect, 8.0f);
-    g.setColour (rowIsSelected ? SCol::primary : SCol::border);
-    g.drawRoundedRectangle (addRect.reduced (0.5f), 8.0f, 1.0f);
     g.setColour (rowIsSelected ? (Theme::isLight() ? juce::Colours::white : juce::Colour (0xff0d1013)) : SCol::text);
-    g.setFont (uiFont (12.0f, true));
-    g.drawText ("Add", addRect, juce::Justification::centred);
+    g.drawLine (addRect.getCentreX() - 5.0f, addRect.getCentreY(),
+                addRect.getCentreX() + 5.0f, addRect.getCentreY(), 1.8f);
+    g.drawLine (addRect.getCentreX(), addRect.getCentreY() - 5.0f,
+                addRect.getCentreX(), addRect.getCentreY() + 5.0f, 1.8f);
 }
 
 void DeviceBrowser::listBoxItemClicked (int row, const juce::MouseEvent& e)
@@ -4693,10 +4729,10 @@ void DeviceBrowser::paint (juce::Graphics& g)
     g.fillAll (juce::Colours::black.withAlpha (0.45f));
 
     const auto panel = panelBounds.toFloat();
+    g.setColour (SCol::background.withAlpha (0.38f));
+    g.fillRoundedRectangle (panel.expanded (8.0f).translated (0.0f, 10.0f), 16.0f);
     g.setColour (SCol::surface);
     g.fillRoundedRectangle (panel, 12.0f);
-    g.setColour (SCol::border);
-    g.drawRoundedRectangle (panel.reduced (0.5f), 12.0f, 1.0f);
 
     g.setColour (SCol::text);
     g.setFont (uiFont (16.0f, true));
@@ -4713,7 +4749,9 @@ void DeviceBrowser::paint (juce::Graphics& g)
 
 void DeviceBrowser::resized()
 {
-    panelBounds = { 200, 190, 880, 470 };
+    const int panelW = juce::jmin (880, juce::jmax (520, getWidth() - 64));
+    const int panelH = juce::jmin (470, juce::jmax (360, getHeight() - 64));
+    panelBounds = getLocalBounds().withSizeKeepingCentre (panelW, panelH);
 
     const int x = panelBounds.getX() + 32;
     const int w = panelBounds.getWidth() - 64;
@@ -5707,10 +5745,10 @@ void SettingsView::paint (juce::Graphics& g)
     if (section != metronomeSection && section != routingSection)
     {
         const juce::Rectangle<float> card (226.0f, 96.0f, (float) juce::jmax (600, getWidth() - 266), (float) juce::jmax (360, getHeight() - 112));
+        g.setColour (SCol::background.withAlpha (0.18f));
+        g.fillRoundedRectangle (card.translated (0.0f, 3.0f).expanded (2.0f), 12.0f);
         g.setColour (SCol::panel);
         g.fillRoundedRectangle (card, 10.0f);
-        g.setColour (SCol::border);
-        g.drawRoundedRectangle (card.reduced (0.5f), 10.0f, 1.0f);
     }
 
     if (section == appearanceSection)
@@ -6131,12 +6169,6 @@ MainComponent::MainComponent (Engine& e)
     {
         if (index == 3)
         {
-            openDeviceBrowser();
-            return;
-        }
-
-        if (index == 4)
-        {
             setTab (settings);
             return;
         }
@@ -6433,7 +6465,7 @@ void MainComponent::setTab (int index)
 {
     currentTab = juce::jlimit (0, 3, index);
     AppConfig::get().lastTab = currentTab;
-    sidebar.setSelected (currentTab == settings ? 4 : currentTab);
+    sidebar.setSelected (currentTab == settings ? 3 : currentTab);
 
     graphView->setVisible (currentTab == wiring);
     mixView->setVisible (currentTab == mix);
@@ -6641,10 +6673,10 @@ void MainComponent::resized()
     statusBar.setBounds (0, juce::jmax (0, H - 28), W, 28);
 
     if (deviceBrowser != nullptr)
-        deviceBrowser->setBounds ((W - 1280) / 2, (H - 800) / 2, 1280, 800);
+        deviceBrowser->setBounds (0, 0, W, H);
 
     if (welcomeDialog != nullptr)
-        welcomeDialog->setBounds ((W - 1280) / 2, (H - 800) / 2, 1280, 800);
+        welcomeDialog->setBounds (0, 0, W, H);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
@@ -6710,7 +6742,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         if (deviceBrowser != nullptr && deviceBrowser->isVisible())
         {
             deviceBrowser->setVisible (false);
-            sidebar.setSelected (currentTab == settings ? 4 : currentTab);
+            sidebar.setSelected (currentTab == settings ? 3 : currentTab);
             return true;
         }
 
@@ -6740,14 +6772,14 @@ void MainComponent::openDeviceBrowser()
             if (deviceBrowser != nullptr)
                 deviceBrowser->setVisible (false);
 
-            sidebar.setSelected (currentTab == settings ? 4 : currentTab);
+            sidebar.setSelected (currentTab == settings ? 3 : currentTab);
         };
         stage.addChildComponent (*deviceBrowser);
         restyleTree (*deviceBrowser);
     }
 
     sidebar.setSelected (-1);
-    deviceBrowser->setBounds (0, 7 * 0 + 0, 1280, 800);
+    deviceBrowser->setBounds (0, 0, getWidth(), getHeight());
     deviceBrowser->show();
 }
 
@@ -6783,7 +6815,7 @@ void MainComponent::showWelcome()
         stage.addChildComponent (*welcomeDialog);
     }
 
-    welcomeDialog->setBounds (0, 0, 1280, 800);
+    welcomeDialog->setBounds (0, 0, getWidth(), getHeight());
     welcomeDialog->setVisible (true);
     welcomeDialog->toFront (true);
     welcomeDialog->grabKeyboardFocus();
@@ -6817,27 +6849,14 @@ void MainComponent::showTabMenu (int menuIndex, juce::Component* anchor)
             menu.addSeparator();
             menu.addItem (24, "On-screen keyboard", true, AppConfig::get().keyboardVisible);
             menu.addItem (25, "Subtle animations", true, AppConfig::get().animationsOn);
-            break;
-
-        case 3:
+            menu.addSeparator();
             menu.addItem (30, "Add plugin...");
             menu.addItem (31, "Audio settings");
             menu.addItem (32, "MIDI settings");
-            break;
-
-        case 4:
-            menu.addItem (33, "Add plugin...");
             menu.addItem (34, "Scan plugin folders");
             break;
 
-        case 5:
-            menu.addItem (40, "Panic");
-            menu.addSeparator();
-            menu.addItem (41, "Open data folder");
-            menu.addItem (42, "Open log folder");
-            break;
-
-        case 6:
+        case 3:
             menu.addItem (50, "Welcome");
             menu.addItem (51, "Shortcuts");
             menu.addItem (52, "About");
@@ -6852,7 +6871,7 @@ void MainComponent::showTabMenu (int menuIndex, juce::Component* anchor)
     const auto screen = anchor != nullptr ? anchor->getScreenBounds() : getScreenBounds();
     const float scale = anchor != nullptr && anchor->getWidth() > 0
                             ? (float) screen.getWidth() / (float) anchor->getWidth() : 1.0f;
-    const juce::Rectangle<int> area (screen.getX() + juce::roundToInt ((float) (110 + menuIndex * 66) * scale),
+    const juce::Rectangle<int> area (screen.getX() + juce::roundToInt ((float) (190 + menuIndex * 58) * scale),
                                      screen.getBottom(),
                                      juce::jmax (10, juce::roundToInt (70.0f * scale)), 1);
 

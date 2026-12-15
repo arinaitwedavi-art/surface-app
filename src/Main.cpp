@@ -164,40 +164,19 @@ public:
 
     void toggleMaximise() override
     {
+        // The custom top-right control is the Window "float" control. It keeps
+        // normal Windows maximise behaviour out of the Mac-like interface.
+        floating = ! floating;
+        setAlwaysOnTop (floating);
+
        #if JUCE_WINDOWS
         if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
         {
-            if (IsZoomed (hwnd))
-            {
-                ShowWindow (hwnd, SW_RESTORE);
-                maximised = false;
-                setDropShadowEnabled (true);
-            }
-            else
-            {
-                restoreBounds = getBounds();
-                ShowWindow (hwnd, SW_MAXIMIZE);
-                maximised = true;
-                setDropShadowEnabled (false);   // no shadow gap when maximised
-            }
-
+            SetWindowPos (hwnd, floating ? HWND_TOPMOST : HWND_NOTOPMOST,
+                          0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             return;
         }
        #endif
-
-        if (maximised)
-        {
-            maximised = false;
-            setDropShadowEnabled (true);
-            setBounds (restoreBounds.isEmpty() ? workingArea() : restoreBounds);
-            clampToWorkArea();
-            return;
-        }
-
-        restoreBounds = getBounds();
-        maximised = true;
-        setBounds (workingArea());
-        clampToWorkArea();
     }
 
     void closeWindow() override
@@ -340,8 +319,10 @@ private:
 
        #if JUCE_WINDOWS
         if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
-            if (IsZoomed (hwnd))
+        {
+            if (IsIconic (hwnd) || IsZoomed (hwnd))
                 return;
+        }
        #endif
 
         if (maximised)
@@ -358,6 +339,7 @@ private:
     ZoomHost* zoomHost = nullptr;
     juce::Rectangle<int> restoreBounds;
     bool maximised = false;
+    bool floating = false;
 };
 
 class SurfaceApplication : public juce::JUCEApplication
