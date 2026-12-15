@@ -10,6 +10,9 @@
 namespace surface
 {
 
+static const juce::String kDot = juce::String::fromUTF8 ("\xc2\xb7");
+static const juce::String kBullet = juce::String::fromUTF8 ("\xe2\x80\xa2");
+
 juce::Font uiFont (float size, bool bold)
 {
     return juce::Font (juce::FontOptions ("Segoe UI", size * SCol::uiScale,
@@ -650,7 +653,7 @@ void HeaderBar::setRigTitle (const juce::String& title)
     rigTitle = title;
 
     if (rigTitle.isEmpty())
-        rigTitle = "Untitled  •";
+        rigTitle = "Untitled  " + kBullet + "";
 
     repaint();
 }
@@ -1565,7 +1568,7 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
         subtitle = "audio out";
 
     if (bypassed)
-        subtitle = "bypassed  ·  " + subtitle;
+        subtitle = "bypassed  " + kDot + "  " + subtitle;
 
     g.setColour (SCol::dim);
     g.setFont (uiFont (11.0f));
@@ -2037,7 +2040,7 @@ void MixView::paint (juce::Graphics& g)
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (12.0f));
-    g.drawText (juce::String (juce::jmax (1, strips.size())) + " channels  ·  2 buses",
+    g.drawText (juce::String (juce::jmax (1, strips.size())) + " channels  " + kDot + "  2 buses",
                 32, 48, 300, 18, juce::Justification::centredLeft);
 
     g.setColour (SCol::text);
@@ -2946,6 +2949,7 @@ void VisualView::bindToNode (int nodeId)
 void VisualView::resetWidgets()
 {
     engine.getAppDir().getChildFile ("layout-v2.xml").deleteFile();
+    engine.getAppDir().getChildFile ("layout-v3.xml").deleteFile();
 
     widgets.clear();
     nextWidgetId = 1;
@@ -3068,7 +3072,7 @@ void VisualView::refreshSelectionText()
             info += "  ->  " + node->getName() + " / " + node->getParameterName (widget->paramIndex);
 
         if (widget->cc >= 0)
-            info += "  ·  CC " + juce::String (widget->cc) + " ch " + juce::String (widget->channel);
+            info += "  " + kDot + "  CC " + juce::String (widget->cc) + " ch " + juce::String (widget->channel);
 
         hint.setText ({}, juce::dontSendNotification);
     }
@@ -3629,7 +3633,7 @@ void VisualView::paintInspector (juce::Graphics& g)
         const juce::String typeName = widget->type == Widget::Type::knob ? "Knob"
                                     : widget->type == Widget::Type::button ? "Button"
                                     : widget->type == Widget::Type::label ? "Label" : "Fader";
-        subtitle = typeName + "  ·  " + widget->label;
+        subtitle = typeName + "  " + kDot + "  " + widget->label;
     }
 
     g.setColour (SCol::muted);
@@ -3654,7 +3658,7 @@ void VisualView::paintInspector (juce::Graphics& g)
         if (widget != nullptr && engine.isCcLearning() && learnTarget == widget->id)
             text = "Move a hardware control...";
         else if (widget != nullptr && widget->cc >= 0)
-            text = "CC " + juce::String (widget->cc) + "  ·  channel " + juce::String (widget->channel);
+            text = "CC " + juce::String (widget->cc) + "  " + kDot + "  channel " + juce::String (widget->channel);
 
         g.setColour ((widget != nullptr && widget->cc >= 0) ? SCol::text : SCol::muted);
         g.setFont (uiFont (13.0f));
@@ -4557,7 +4561,7 @@ void DeviceBrowser::paintListBoxItem (int rowNumber, juce::Graphics& g, int widt
     // star
     g.setColour (isFavourite (description) ? SCol::tertiary : SCol::muted.withAlpha (0.6f));
     g.setFont (uiFont (13.0f, true));
-    g.drawText (isFavourite (description) ? "*" : "·", width - 104, 0, 26, height,
+    g.drawText (isFavourite (description) ? juce::String ("*") : kDot, width - 104, 0, 26, height,
                 juce::Justification::centred);
 
     // Add button
@@ -4632,7 +4636,7 @@ void DeviceBrowser::paint (juce::Graphics& g)
     g.drawText ("Add plugin", panelBounds.getX() + 32, panelBounds.getY() + 18, 300, 26,
                 juce::Justification::centredLeft);
 
-    const juce::String footer = juce::String (filtered.size()) + " plugins  ·  "
+    const juce::String footer = juce::String (filtered.size()) + " plugins  " + kDot + "  "
                                 + juce::String (types.size()) + " scanned";
     g.setColour (SCol::muted);
     g.setFont (uiFont (11.5f));
@@ -5560,7 +5564,7 @@ void SettingsView::refresh()
 {
     const bool scanning = engine.isScanning();
     pluginInfo.setText (juce::String (engine.getKnownPluginCount()) + " plugins scanned"
-                            + (scanning ? "  ·  scanning..." : ""),
+                            + (scanning ? "  " + kDot + "  scanning..." : ""),
                         juce::dontSendNotification);
 
     scan.setEnabled (! scanning);
@@ -6253,7 +6257,7 @@ MainComponent::MainComponent (Engine& e)
 
     if (opened)
         header.setRigTitle (sessionFile != juce::File()
-                                ? sessionFile.getFileNameWithoutExtension() + "  ·  open"
+                                ? sessionFile.getFileNameWithoutExtension() + "  " + kDot + "  open"
                                 : juce::String ("Recovered session"));
 
     restyleTree (*this);
@@ -6864,7 +6868,7 @@ bool MainComponent::openSessionFile (const juce::File& file, bool showErrors)
     AppConfig::get().lastSessionFile = file.getFullPathName();
     AppConfig::get().save();
     settingsView->setSessionFile (file);
-    header.setRigTitle (file.getFileNameWithoutExtension() + "  ·  open");
+    header.setRigTitle (file.getFileNameWithoutExtension() + "  " + kDot + "  open");
     juce::Logger::writeToLog ("[surface] opened " + file.getFullPathName());
 
     if (visualView != nullptr)
@@ -6916,7 +6920,7 @@ void MainComponent::saveSession (bool saveAs)
                               AppConfig::get().lastSessionFile = file.getFullPathName();
                               AppConfig::get().save();
                               settingsView->setSessionFile (file);
-                              header.setRigTitle (file.getFileNameWithoutExtension() + "  ·  open");
+                              header.setRigTitle (file.getFileNameWithoutExtension() + "  " + kDot + "  open");
                               juce::Logger::writeToLog ("[surface] saved session to " + file.getFullPathName());
                           });
 }
@@ -6951,7 +6955,7 @@ void MainComponent::newSession()
     sessionFile = juce::File();
     settingsView->setSessionFile (sessionFile);
     visualView->resetWidgets();
-    header.setRigTitle ("Untitled  ·  new");
+    header.setRigTitle ("Untitled  " + kDot + "  new");
     refreshAll();
     setTab (visual);
 }
@@ -6963,7 +6967,7 @@ void MainComponent::timerCallback()
     engine.writeAutosaveIfDirty();
 
     const bool midiActive = (juce::Time::getMillisecondCounterHiRes() - engine.getLastMidiActivityMs()) < 800.0;
-    const juce::String right = juce::String ("MIDI activity  ·  Saved  ·  Clock: ")
+    const juce::String right = juce::String ("MIDI activity  " + kDot + "  Saved  " + kDot + "  Clock: ")
                                    + (engine.isClockExternal() ? "external" : "internal");
     statusBar.setState (engine.getStatusBarText(), right, midiActive);
 
