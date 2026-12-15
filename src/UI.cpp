@@ -184,7 +184,7 @@ void restyleChildren (juce::Component& root)
         else if (auto* keys = dynamic_cast<juce::MidiKeyboardComponent*> (child))
         {
             keys->setColour (juce::MidiKeyboardComponent::whiteNoteColourId, SCol::surface);
-            keys->setColour (juce::MidiKeyboardComponent::blackNoteColourId, SCol::bg);
+            keys->setColour (juce::MidiKeyboardComponent::blackNoteColourId, Theme::isLight() ? juce::Colour (0xff18222d) : juce::Colour (0xff050709));
             keys->setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, SCol::border);
             keys->setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, SCol::primary);
             keys->setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId,
@@ -2581,7 +2581,7 @@ VisualView::VisualView (Engine& e)
     keyboard->setAvailableRange (36, 96);
     keyboard->setLowestVisibleKey (48);
     keyboard->setColour (juce::MidiKeyboardComponent::whiteNoteColourId, SCol::surface);
-    keyboard->setColour (juce::MidiKeyboardComponent::blackNoteColourId, SCol::bg);
+    keyboard->setColour (juce::MidiKeyboardComponent::blackNoteColourId, Theme::isLight() ? juce::Colour (0xff18222d) : juce::Colour (0xff050709));
     keyboard->setColour (juce::MidiKeyboardComponent::keySeparatorLineColourId, SCol::border);
     keyboard->setColour (juce::MidiKeyboardComponent::keyDownOverlayColourId, SCol::primary);
     keyboard->setColour (juce::MidiKeyboardComponent::mouseOverKeyOverlayColourId,
@@ -4079,6 +4079,7 @@ void VisualView::resized()
         const int kbX = x0 + 74;
         const int kbW = juce::jmax (120, btnX - 10 - kbX);
         keyboard->setBounds (kbX, kbTop, kbW, kbH);
+        keyboard->setKeyWidth (juce::jmax (8.0f, (float) kbW / 36.0f));
     }
 
     const int ix = inspectorArea.isEmpty() ? 808 : inspectorArea.getX() + 18;
