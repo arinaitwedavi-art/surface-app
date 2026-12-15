@@ -5589,7 +5589,7 @@ void SettingsView::resetAppData()
 
     if (! dataFolder.copyDirectoryTo (backupFolder))
     {
-        juce::NativeMessageBox::showMessageBox (
+        juce::AlertWindow::showMessageBoxAsync (
             juce::MessageBoxIconType::WarningIcon, "Reset cancelled",
             "Surface could not create the backup. No app data was removed.", this);
         return;
@@ -5600,7 +5600,7 @@ void SettingsView::resetAppData()
     {
         if (! child.deleteRecursively())
         {
-            juce::NativeMessageBox::showMessageBox (
+            juce::AlertWindow::showMessageBoxAsync (
                 juce::MessageBoxIconType::WarningIcon, "Reset incomplete",
                 "Surface could not remove " + child.getFullPathName()
                     + ". Your complete backup is at:\n" + backupFolder.getFullPathName(),
@@ -5614,7 +5614,7 @@ void SettingsView::resetAppData()
     Theme::resetAll (false);
     Theme::resetAll (true);
 
-    juce::NativeMessageBox::showMessageBox (
+    juce::AlertWindow::showMessageBoxAsync (
         juce::MessageBoxIconType::InfoIcon, "App data reset",
         "Surface's local data has been reset. Backup: " + backupFolder.getFullPathName(),
         this);
@@ -6456,7 +6456,7 @@ MainComponent::MainComponent (Engine& e)
         else
         {
             juce::Logger::writeToLog ("[surface] autosave recovery failed: " + error);
-            juce::NativeMessageBox::showMessageBox (
+            juce::AlertWindow::showMessageBoxAsync (
                 juce::MessageBoxIconType::WarningIcon, "Recovery failed", error, this);
         }
     }
