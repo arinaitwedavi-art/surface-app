@@ -1878,7 +1878,7 @@ void ChannelStrip::showStripMenu()
             const bool has = node != nullptr && node->isColourOverridden();
             const auto current = has ? node->getColour() : SCol::primary;
 
-            showColourOverrideDialog (safe.get(), current, has,
+            showColourOverrideDialog (safe.getComponent(), current, has,
                                       [inner, nodeId] (juce::Colour c, bool useTheme)
             {
                 if (inner == nullptr)
@@ -2470,9 +2470,9 @@ void VisualView::setKeyboardVisible (bool shouldShow)
 {
     AppConfig::get().keyboardVisible = shouldShow;
 
-    for (auto* c : { (juce::Component*) &pitchLabel, (juce::Component*) &modLabel,
-                     (juce::Component*) &pitch, (juce::Component*) &mod,
-                     (juce::Component*) &octaveDown, (juce::Component*) &octaveUp })
+    juce::Component* keys[] { &pitchLabel, &modLabel, &pitch, &mod, &octaveDown, &octaveUp };
+
+    for (auto* c : keys)
         c->setVisible (shouldShow);
 
     if (keyboard != nullptr)
@@ -2927,8 +2927,10 @@ void VisualView::updateInspector()
     addButtonButton.setVisible (editMode);
     addLabelButton.setVisible (editMode);
 
-    for (auto* b : { &deleteWidget, &duplicateWidget, &colourPickerButton, &paramLearn, &paramClear,
-                     &midiLearn, &midiClear, &quickLearn, &toggleMode, &deviceBox, &parameterBox })
+    juce::Component* editOnly[] { &deleteWidget, &duplicateWidget, &colourPickerButton, &paramLearn, &paramClear,
+                                   &midiLearn, &midiClear, &quickLearn, &toggleMode, &deviceBox, &parameterBox };
+
+    for (auto* b : editOnly)
         b->setVisible (editMode && has);
 
     if (has)
@@ -5158,8 +5160,10 @@ SettingsView::SettingsView (Engine& e)
     load.onClick = [this] { if (onLoadSession) onLoadSession(); };
     fresh.onClick = [this] { if (onNewSession) onNewSession(); };
 
-    for (auto* b : { &save, &saveAs, &load, &fresh, &sessionInfo })
+    for (auto* b : { &save, &saveAs, &load, &fresh })
         addChildComponent (*b);
+
+    addChildComponent (sessionInfo);
 
     // metronome ------------------------------------------------------------
     metronome = std::make_unique<MetronomeView> (engine);
@@ -5412,7 +5416,7 @@ void SettingsView::rebuildPluginPaths()
         pluginPathBox.addItem (paths[i].getFullPathName(), i + 1);
 
     if (paths.isEmpty())
-        pluginPathBox.setText ("No extra folders", juce::dontSendNotification);
+        pluginPathBox.setTextWhenNothingSelected ("No extra folders");
 }
 
 void SettingsView::refresh()

@@ -403,8 +403,8 @@ void installCrashHandler()
     g_crashInstalled = true;
 
     std::snprintf (g_crashApp, sizeof (g_crashApp), "%s", appVersionString().toRawUTF8());
-    std::snprintf (g_crashOs, sizeof (g_crashOs), "%s",
-                   juce::SystemStats::getOperatingSystemDescription().toRawUTF8());
+    std::snprintf (g_crashOs, sizeof (g_crashOs), "Windows (type 0x%X)", (unsigned) juce::SystemStats::getOperatingSystemType());
+
     std::snprintf (g_crashDevice, sizeof (g_crashDevice), "none");
 
    #if JUCE_WINDOWS
