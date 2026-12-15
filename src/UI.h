@@ -366,6 +366,8 @@ private:
 void showColourOverrideDialog (juce::Component* parent, juce::Colour current, bool hasOverride,
                                std::function<void (juce::Colour, bool useTheme)> onDone);
 
+class MetronomeView;
+
 class VisualView : public juce::Component,
                    private juce::Timer
 {

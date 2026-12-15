@@ -2702,22 +2702,6 @@ bool VisualView::loadLayout()
         nextWidgetId = juce::jmax (nextWidgetId, widget.id + 1);
     }
 
-    for (auto* element : xml->getChildWithTagNameIterator ("Scene"))
-    {
-        const int index = element->getIntAttribute ("index", -1);
-
-        if (juce::isPositiveAndBelow (index, 5))
-        {
-            scenes[index].stored = element->getBoolAttribute ("stored", false);
-            scenes[index].values.clear();
-
-            juce::StringArray parts;
-            parts.addTokens (element->getStringAttribute ("values"), ";", "");
-
-            for (const auto& p : parts)
-                scenes[index].values.push_back (p.getFloatValue());
-        }
-    }
 
     std::sort (widgets.begin(), widgets.end(),
                [] (const Widget& a, const Widget& b) { return a.id < b.id; });
@@ -2763,22 +2747,6 @@ void VisualView::saveLayout()
         element->setAttribute ("h", widget.bounds.getHeight());
     }
 
-    for (int i = 0; i < 5; ++i)
-    {
-        if (! scenes[i].stored)
-            continue;
-
-        auto* element = root.createNewChildElement ("Scene");
-        element->setAttribute ("index", i);
-        element->setAttribute ("stored", true);
-
-        juce::String values;
-
-        for (size_t k = 0; k < scenes[i].values.size(); ++k)
-            values << (k > 0 ? ";" : "") << juce::String (scenes[i].values[k], 4);
-
-        element->setAttribute ("values", values);
-    }
 
     root.writeTo (engine.getAppDir().getChildFile ("layout-v4.xml"));
 }
