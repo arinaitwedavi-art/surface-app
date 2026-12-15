@@ -6174,8 +6174,19 @@ MainComponent::MainComponent (Engine& e)
             if (safeShot == nullptr)
                 return;
 
+            juce::Logger::writeToLog ("[surface] diag: pre-snapshot vis=" + juce::String ((int) safeShot->visualView->isVisible())
+                                      + " showing=" + juce::String ((int) safeShot->visualView->isShowing())
+                                      + " bounds=" + safeShot->visualView->getBounds().toString()
+                                      + " parentIsStage=" + juce::String ((int) (safeShot->visualView->getParentComponent() == &safeShot->stage))
+                                      + " vvOpaque=" + juce::String ((int) safeShot->visualView->isOpaque())
+                                      + " stageShowing=" + juce::String ((int) safeShot->stage.isShowing())
+                                      + " settingsVis=" + juce::String ((int) safeShot->settingsView->isVisible()));
             const auto image = safeShot->createComponentSnapshot (safeShot->getLocalBounds(), false, 1.0f);
-            juce::Logger::writeToLog ("[surface] diag: main " + juce::String (safeShot->getWidth()) + "x" + juce::String (safeShot->getHeight())
+            {
+                const auto one = safeShot->visualView->createComponentSnapshot (safeShot->visualView->getLocalBounds(), false, 1.0f);
+                const juce::File f2 (shotPath + ".vis.png"); f2.deleteFile();
+                if (auto s2 = std::unique_ptr<juce::FileOutputStream> (f2.createOutputStream())) { juce::PNGImageFormat png2; png2.writeImageToStream (one, *s2); }
+            }            juce::Logger::writeToLog ("[surface] diag: main " + juce::String (safeShot->getWidth()) + "x" + juce::String (safeShot->getHeight())
                                       + " stage " + safeShot->stage.getBounds().toString()
                                       + " vis " + juce::String ((int) safeShot->visualView->isVisible())
                                       + " stageVisible " + juce::String ((int) safeShot->stage.isVisible())
