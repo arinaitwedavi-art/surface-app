@@ -27,7 +27,7 @@ FetchContent_MakeAvailable(JUCE)
 # the icon is optional: a build without the asset still configures.
 # juceaide builds the Windows .ico from a PNG/JPEG source; a bare 32px .ico
 # gives it nothing to work with, so a PNG is what we feed it.
-set(SURFACE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host-512.png")
+set(SURFACE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/surface-mark.png")
 set(SURFACE_ICON_ARGS "")
 
 if (EXISTS "${SURFACE_ICON}")
@@ -66,9 +66,12 @@ target_compile_definitions(Surface PRIVATE
     JUCE_APPLICATION_VERSION_STRING="1.0.0"
 )
 
-if (EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/ivory-host.png")
-    juce_add_binary_data(SurfaceAssets SOURCES assets/ivory-host.png)
-endif()
+file(GLOB SURFACE_ICON_SVGS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/*.svg")
+juce_add_binary_data(SurfaceAssets
+    SOURCES
+        assets/surface-mark.png
+        ${SURFACE_ICON_SVGS}
+)
 
 target_link_libraries(Surface PRIVATE
     juce::juce_audio_utils

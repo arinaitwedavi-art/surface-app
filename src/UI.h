@@ -80,6 +80,7 @@ struct AppConfig
     bool lightMode = false;
     int density = 1;   // kept for the settings file; the redesign uses 1
     bool pluginWindowsOnTop = false;
+    bool mainWindowOnTop = false;
     bool fitPluginWindows = true;
     int sensitivity = 1;   // 0 fine, 1 normal, 2 coarse
     bool autoEnableMidiInputs = true;
@@ -103,6 +104,7 @@ public:
     virtual void minimiseWindow() = 0;
     virtual void toggleMaximise() = 0;
     virtual void closeWindow() = 0;
+    virtual void setAppWindowAlwaysOnTop (bool shouldBeOnTop) = 0;
     virtual void setUiZoom (float zoom) = 0;
 };
 
@@ -167,6 +169,7 @@ public:
     std::function<void()> onPanic;
 
     void setRigTitle (const juce::String& title);
+    void setNativeWindowControls (bool nativeControls);
     void setActiveTab (int) {}
     void setStatus (const juce::String&) {}
 
@@ -182,6 +185,7 @@ private:
     juce::Rectangle<int> menuBounds (int index) const;
     juce::String rigTitle;
     int hoverMenu = -1;
+    bool nativeWindowControls = false;
     WindowButton minimiseButton { WindowButton::Kind::minimise };
     WindowButton maximiseButton { WindowButton::Kind::maximise };
     WindowButton closeButton { WindowButton::Kind::close };
@@ -377,6 +381,7 @@ public:
     void bindToNode (int nodeId);
     void resetWidgets();
     void setEditMode (bool shouldEdit);
+    void setMetronomeViewVisible (bool shouldShow);
     bool isEditing() const noexcept { return editMode; }
 
     // MIDI Surface link (LINK-PROTOCOL v1)
@@ -429,9 +434,10 @@ private:
     void timerCallback() override;
     void makeDefaultWidgets();
     int widgetAt (juce::Point<int>) const;
+    float widgetScaleX() const;
+    juce::Point<int> toWidgetCoordinates (juce::Point<int>) const;
     Widget* findWidget (int id);
     void paintWidget (juce::Graphics&, const Widget&, bool selected);
-    void paintScenes (juce::Graphics&);
     void paintInspector (juce::Graphics&);
     void setWidgetValue (int index, float newValue);
     void syncFromPlugin();
@@ -448,7 +454,6 @@ private:
     void saveLayout();
     bool loadLayout();
     void chooseWidgetColour();
-    void clickScene (int index);
     juce::Colour widgetColour (const Widget&) const;
 
     Engine& engine;
@@ -483,26 +488,15 @@ private:
 
     juce::Rectangle<int> toolbarArea;
     juce::Rectangle<int> canvasArea;
-    juce::Rectangle<int> sceneRects[6];
     juce::Rectangle<int> inspectorArea;
     juce::Rectangle<int> ccRow, labelRow, paramRow, deviceRow, phoneRow;
-
-    // scenes: snapshots of the widget values
-    struct Scene
-    {
-        juce::String name;
-        std::vector<float> values;
-        bool stored = false;
-    };
-
-    Scene scenes[5];
-    int activeScene = -1;
 
     juce::TextButton editButton { "Edit" };
     juce::TextButton panicButton { "PANIC" };
     juce::TextButton inspectorButton { "Inspector" };
     bool inspectorOpen = false;
     juce::Rectangle<int> cardArea;
+    std::unique_ptr<MetronomeView> metronome;
     juce::Label hint;
     juce::Label inspectorStatus;
 
@@ -603,6 +597,8 @@ private:
     float openAlpha = 1.0f;
 };
 
+class MetronomeView;
+
 class PartsView : public juce::Component
 {
 public:
@@ -633,6 +629,7 @@ public:
 
     void refresh();
     void rebuildStyles();
+    void setCompactMode (bool shouldBeCompact);
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -658,6 +655,7 @@ private:
     juce::String pendingName;
     juce::File pendingClick;
     juce::Array<juce::int64> tapTimes;
+    bool compactMode = false;
 };
 
 class SettingsView : public juce::Component,
@@ -671,6 +669,7 @@ public:
     std::function<void()> onLoadSession;
     std::function<void()> onNewSession;
     std::function<void()> onPluginOnTopChanged;
+    std::function<void()> onResetData;
 
     void setSessionFile (const juce::File& file);
     void refresh();
@@ -683,8 +682,8 @@ public:
 
 private:
     enum Section { audioSection, midiSection, routingSection, pluginsSection,
-                   appearanceSection, sessionSection, metronomeSection,
-                   shortcutsSection, aboutSection, numSections };
+                   appearanceSection, sessionSection, shortcutsSection,
+                   aboutSection, numSections };
 
     void timerCallback() override;
     void showSection (int index);
@@ -693,6 +692,8 @@ private:
     void rebuildPluginPaths();
     void rebuildRoleRows();
     void refreshRoleRows();
+    void commitRoleHex (int role);
+    void resetAppData();
     juce::Rectangle<int> contentArea() const;
 
     Engine& engine;
@@ -700,7 +701,6 @@ private:
     int section = audioSection;
 
     std::unique_ptr<PartsView> routing;
-    std::unique_ptr<MetronomeView> metronome;
     juce::Label shortcutsInfo;
 
     juce::AudioDeviceSelectorComponent audio;
@@ -757,6 +757,7 @@ private:
 
     juce::TextButton openDataFolder { "Open data folder" };
     juce::TextButton openLog { "Open log folder" };
+    juce::TextButton resetData { "Reset app data..." };
 
     std::shared_ptr<juce::FileChooser> chooser;
     juce::File sessionFile;

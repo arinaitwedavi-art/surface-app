@@ -9,31 +9,6 @@
  #endif
  #include <windows.h>
 
-namespace
-{
-// Windows 11 rounds top-level windows by default, which leaves gaps when maximised
-void setSquareWindowCorners (HWND hwnd)
-{
-    if (hwnd == nullptr)
-        return;
-
-    using SetAttributeFn = HRESULT (WINAPI*) (HWND, DWORD, LPCVOID, DWORD);
-    static auto setAttribute = [] () -> SetAttributeFn
-    {
-        if (auto* dwm = LoadLibraryW (L"dwmapi.dll"))
-            return reinterpret_cast<SetAttributeFn> (GetProcAddress (dwm, "DwmSetWindowAttribute"));
-
-        return nullptr;
-    }();
-
-    if (setAttribute == nullptr)
-        return;
-
-    const DWORD cornerPreference = 1;   // DWMWCP_DONOTROUND
-    setAttribute (hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
-                  &cornerPreference, sizeof (cornerPreference));
-}
-} // namespace
 #endif
 
 namespace surface
@@ -84,18 +59,22 @@ class MainWindow : public juce::DocumentWindow,
 {
 public:
     explicit MainWindow (Engine& e)
-        : DocumentWindow ("Surface", SCol::bg, DocumentWindow::allButtons),
+        : DocumentWindow ("SURFACE", SCol::bg, DocumentWindow::allButtons),
           engine (e)
     {
+       #if JUCE_WINDOWS
+        setUsingNativeTitleBar (true);
+       #else
         setUsingNativeTitleBar (false);
         setTitleBarHeight (0);
+       #endif
 
         auto host = std::make_unique<ZoomHost> (engine);
         zoomHost = host.get();
         setContentOwned (host.release(), true);
 
         setResizable (true, false);
-        setResizeLimits (1000, 620, 8000, 6000);
+        setResizeLimits (1000, 720, 8000, 6000);
         setDropShadowEnabled (true);
 
         // our zoom is applied to the content only. Using a global scale factor
@@ -136,7 +115,9 @@ public:
         clampToWorkArea();
 
        #if JUCE_WINDOWS
-        setSquareWindowCorners (static_cast<HWND> (getWindowHandle()));
+        setAlwaysOnTop (AppConfig::get().mainWindowOnTop);
+        if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
+            ShowWindow (hwnd, SW_SHOWNORMAL);
        #endif
 
         juce::Logger::writeToLog ("[surface] window " + juce::String (getWidth()) + "x"
@@ -164,19 +145,44 @@ public:
 
     void toggleMaximise() override
     {
-        // The custom top-right control is the Window "float" control. It keeps
-        // normal Windows maximise behaviour out of the Mac-like interface.
-        floating = ! floating;
-        setAlwaysOnTop (floating);
-
        #if JUCE_WINDOWS
         if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
         {
-            SetWindowPos (hwnd, floating ? HWND_TOPMOST : HWND_NOTOPMOST,
-                          0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if (IsZoomed (hwnd))
+            {
+                ShowWindow (hwnd, SW_RESTORE);
+                maximised = false;
+            }
+            else
+            {
+                restoreBounds = getBounds();
+                ShowWindow (hwnd, SW_MAXIMIZE);
+                maximised = true;
+            }
             return;
         }
        #endif
+
+        if (maximised)
+        {
+            maximised = false;
+            setBounds (restoreBounds.isEmpty() ? workingArea() : restoreBounds);
+            clampToWorkArea();
+        }
+        else
+        {
+            restoreBounds = getBounds();
+            maximised = true;
+            setBounds (workingArea());
+            clampToWorkArea();
+        }
+    }
+
+    void setAppWindowAlwaysOnTop (bool shouldBeOnTop) override
+    {
+        AppConfig::get().mainWindowOnTop = shouldBeOnTop;
+        AppConfig::get().save();
+        setAlwaysOnTop (shouldBeOnTop);
     }
 
     void closeWindow() override
@@ -339,7 +345,6 @@ private:
     ZoomHost* zoomHost = nullptr;
     juce::Rectangle<int> restoreBounds;
     bool maximised = false;
-    bool floating = false;
 };
 
 class SurfaceApplication : public juce::JUCEApplication
