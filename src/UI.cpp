@@ -6172,7 +6172,12 @@ MainComponent::MainComponent (Engine& e)
             if (safeShot == nullptr)
                 return;
 
-            const auto image = safeShot->stage.createComponentSnapshot (safeShot->stage.getLocalBounds(), false, 1.0f);
+            const auto image = safeShot->createComponentSnapshot (safeShot->getLocalBounds(), false, 1.0f);
+            juce::Logger::writeToLog ("[surface] diag: main " + juce::String (safeShot->getWidth()) + "x" + juce::String (safeShot->getHeight())
+                                      + " stage " + safeShot->stage.getBounds().toString()
+                                      + " vis " + juce::String ((int) safeShot->visualView->isVisible())
+                                      + " stageVisible " + juce::String ((int) safeShot->stage.isVisible())
+                                      + " children " + juce::String (safeShot->stage.getNumChildComponents()));
             const juce::File out (shotPath);
             out.getParentDirectory().createDirectory();
             out.deleteFile();
@@ -6398,6 +6403,7 @@ void MainComponent::resized()
 
     stage.setTransform (juce::AffineTransform::scale (scale).translated (offsetX, offsetY));
     stage.setBounds (0, 0, 1280, 800);
+    juce::Logger::writeToLog ("[surface] layout " + juce::String (getWidth()) + "x" + juce::String (getHeight()) + " scale " + juce::String (scale, 3) + " stage " + stage.getBounds().toString());
 
     header.setBounds (0, 0, 1280, 34);
     sidebar.setBounds (0, 34, 200, 738);
