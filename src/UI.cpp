@@ -94,7 +94,7 @@ void applyTheme (bool lightMode)
 
     // the redesign is a fixed 1280 x 800 layout that scales as a whole, so the
     // old density multiplier is pinned to 1
-    SCol::uiScale = 1.18f;
+    SCol::uiScale = 1.28f;
 
     SCol::background = Theme::colour (Theme::Background);
     SCol::surface = Theme::colour (Theme::Surface);
@@ -683,7 +683,7 @@ void HeaderBar::paint (juce::Graphics& g)
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (13.0f));
-    g.drawText (rigTitle, 470, 0, 340, getHeight(), juce::Justification::centred);
+    g.drawText (rigTitle, 580, 0, juce::jmax (100, getWidth() - 580 - 180), getHeight(), juce::Justification::centred);
 }
 
 void HeaderBar::resized()
@@ -764,18 +764,72 @@ NavSidebar::NavSidebar()
 
 juce::Rectangle<int> NavSidebar::itemBounds (int i) const
 {
-    return { 10, 40 + i * 40, 180, 34 };
+    return { 6, 46 + i * 48, 44, 40 };
+}
+
+static void drawNavIcon (juce::Graphics& g, int i, juce::Rectangle<float> r, juce::Colour c)
+{
+    g.setColour (c);
+    juce::PathStrokeType stroke (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    const auto centre = r.getCentre();
+
+    if (i == 0) // Visual: three vertical faders
+    {
+        for (int k = 0; k < 3; ++k)
+        {
+            const float x = centre.x + (float) (k - 1) * 9.0f;
+            g.drawLine (juce::Line<float> (x, centre.y - 10.0f, x, centre.y + 10.0f), 1.8f);
+            g.fillRoundedRectangle (x - 3.0f, centre.y - 2.0f + (float) (k - 1) * 6.0f, 6.0f, 3.0f, 1.5f);
+        }
+    }
+    else if (i == 1) // Mix: three horizontal faders
+    {
+        for (int k = 0; k < 3; ++k)
+        {
+            const float y = centre.y + (float) (k - 1) * 8.0f;
+            g.drawLine (juce::Line<float> (centre.x - 10.0f, y, centre.x + 10.0f, y), 1.8f);
+            g.fillRoundedRectangle (centre.x - 6.0f + (float) (k * 4), y - 2.5f, 5.0f, 5.0f, 1.5f);
+        }
+    }
+    else if (i == 2) // Wiring: two nodes linked by a cable
+    {
+        juce::Path curve;
+        curve.startNewSubPath (centre.x - 6.0f, centre.y + 5.0f);
+        curve.cubicTo (centre.x, centre.y + 5.0f, centre.x - 2.0f, centre.y - 6.0f, centre.x + 7.0f, centre.y - 5.0f);
+        g.strokePath (curve, stroke);
+        g.fillEllipse (centre.x - 11.0f, centre.y + 1.0f, 8.0f, 8.0f);
+        g.fillEllipse (centre.x + 3.0f, centre.y - 10.0f, 8.0f, 8.0f);
+    }
+    else if (i == 3) // Plugins: rounded square with a plus
+    {
+        juce::Path box;
+        box.addRoundedRectangle (centre.x - 10.0f, centre.y - 10.0f, 20.0f, 20.0f, 5.0f);
+        g.strokePath (box, stroke);
+        g.drawLine (juce::Line<float> (centre.x - 5.0f, centre.y, centre.x + 5.0f, centre.y), 1.8f);
+        g.drawLine (juce::Line<float> (centre.x, centre.y - 5.0f, centre.x, centre.y + 5.0f), 1.8f);
+    }
+    else // Settings: gear
+    {
+        juce::Path ring;
+        ring.addCentredArc (centre.x, centre.y, 6.5f, 6.5f, 0.0f, 0.0f, juce::MathConstants<float>::twoPi, true);
+        g.strokePath (ring, stroke);
+        g.fillEllipse (centre.x - 2.4f, centre.y - 2.4f, 4.8f, 4.8f);
+
+        for (int k = 0; k < 8; ++k)
+        {
+            const float a = (float) k * juce::MathConstants<float>::twoPi / 8.0f;
+            g.drawLine (juce::Line<float> (centre.x + std::cos (a) * 8.5f, centre.y + std::sin (a) * 8.5f,
+                                           centre.x + std::cos (a) * 11.5f, centre.y + std::sin (a) * 11.5f), 1.8f);
+        }
+    }
 }
 
 void NavSidebar::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::panel);
 
-    g.setColour (SCol::muted);
-    g.setFont (uiFont (10.0f, true));
-    g.drawText ("WORKSPACE", 20, 15, 160, 16, juce::Justification::centredLeft);
-
-    static const char* names[5] { "Visual", "Mix", "Wiring", "Plugins", "Settings" };
+    g.setColour (SCol::border);
+    g.fillRect (getWidth() - 1, 0, 1, getHeight());
 
     for (int i = 0; i < 5; ++i)
     {
@@ -787,9 +841,6 @@ void NavSidebar::paint (juce::Graphics& g)
         {
             g.setColour (SCol::primary.withAlpha (0.16f));
             g.fillRoundedRectangle (r.toFloat(), 10.0f);
-
-            g.setColour (SCol::primary);
-            g.fillRoundedRectangle ((float) r.getX(), (float) r.getY() + 8.0f, 3.0f, 18.0f, 2.0f);
         }
         else if (hot)
         {
@@ -797,17 +848,8 @@ void NavSidebar::paint (juce::Graphics& g)
             g.fillRoundedRectangle (r.toFloat(), 10.0f);
         }
 
-        g.setColour (sel ? SCol::primary : (hot ? SCol::text : SCol::text));
-        g.setFont (uiFont (13.0f, sel));
-        g.drawText (names[i], r.getX() + 14, r.getY(), r.getWidth() - 20, r.getHeight(),
-                    juce::Justification::centredLeft);
+        drawNavIcon (g, i, r.toFloat(), sel ? SCol::primary : (hot ? SCol::text : SCol::muted));
     }
-
-    g.setColour (SCol::muted);
-    g.setFont (uiFont (10.0f, true));
-    g.drawText ("SCENES", 20, 678, 170, 16, juce::Justification::centredLeft);
-    g.setFont (uiFont (12.0f));
-    g.drawText ("Intro  ·  Verse  ·  Chorus", 24, 702, 170, 18, juce::Justification::centredLeft);
 }
 
 void NavSidebar::mouseMove (const juce::MouseEvent& e)
@@ -2022,7 +2064,7 @@ void MixView::resized()
     if (channels > 0)
     {
         const int available = masterX - 32 - gap;
-        stripW = juce::jlimit (56, 92, (available - gap * (channels - 1)) / channels);
+        stripW = juce::jlimit (56, 132, (available - gap * (channels - 1)) / channels);
     }
 
     int x = 32;
@@ -2236,6 +2278,23 @@ VisualView::VisualView (Engine& e)
     editButton.setColour (juce::TextButton::buttonColourId, SCol::surface);
     editButton.setColour (juce::TextButton::buttonOnColourId, SCol::primary);
     addAndMakeVisible (editButton);
+
+    panicButton.setColour (juce::TextButton::buttonColourId, SCol::danger);
+    panicButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
+    panicButton.getProperties().set ("keepColour", true);
+    panicButton.getProperties().set ("noOn", true);
+    panicButton.onClick = [this] { engine.panic(); };
+    addAndMakeVisible (panicButton);
+
+    inspectorButton.setClickingTogglesState (true);
+    inspectorButton.onClick = [this]
+    {
+        inspectorOpen = inspectorButton.getToggleState();
+        updateInspector();
+        resized();
+        repaint();
+    };
+    addAndMakeVisible (inspectorButton);
 
     addFaderButton.onClick = [this] { addWidget (Widget::Type::fader); };
     addKnobButton.onClick = [this] { addWidget (Widget::Type::knob); };
@@ -2962,8 +3021,9 @@ void VisualView::updateInspector()
 {
     auto* widget = findWidget (selectedWidget);
     const bool has = widget != nullptr;
+    const bool insp = inspectorOpen;
 
-    labelEditor.setVisible (has);
+    labelEditor.setVisible (insp && has);
 
     for (auto* b : { &addFaderButton, &addKnobButton, &addButtonButton, &addLabelButton })
         b->setVisible (editMode);
@@ -2972,7 +3032,7 @@ void VisualView::updateInspector()
                                    &midiLearn, &midiClear, &quickLearn, &toggleMode, &deviceBox, &parameterBox };
 
     for (auto* b : editOnly)
-        b->setVisible (editMode && has);
+        b->setVisible (editMode && has && insp);
 
     if (has)
     {
@@ -3543,6 +3603,9 @@ void VisualView::paintScenes (juce::Graphics& g)
 
 void VisualView::paintInspector (juce::Graphics& g)
 {
+    if (inspectorArea.isEmpty())
+        return;
+
     const auto area = inspectorArea;
 
     g.setColour (SCol::panel);
@@ -3658,7 +3721,7 @@ void VisualView::paint (juce::Graphics& g)
     g.fillAll (SCol::bg);
 
     // the performance card
-    const juce::Rectangle<float> card (16.0f, 16.0f, 758.0f, 706.0f);
+    const juce::Rectangle<float> card = cardArea.toFloat();
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (card, 10.0f);
     g.setColour (editMode ? SCol::primary.withAlpha (0.75f) : SCol::border);
@@ -3716,33 +3779,35 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
 
     if (widget.type == Widget::Type::fader)
     {
-        // card behind the fader
-        g.setColour (SCol::surface);
-        g.fillRoundedRectangle (area.toFloat(), 10.0f);
-        g.setColour (SCol::border);
-        g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 10.0f, 1.0f);
-
-        const float cx = (float) area.getCentreX();
-        const float top = (float) area.getY() + 14.0f;
-        const float trackH = juce::jmax (20.0f, (float) area.getHeight() - 62.0f);
+        // wide liquid tank: no card hairline, the coloured fill itself is the fader
+        const float pad = 8.0f;
+        const float tankW = juce::jmax (16.0f, (float) area.getWidth() - pad * 2.0f);
+        const float top = (float) area.getY() + 8.0f;
+        const float trackH = juce::jmax (24.0f, (float) area.getHeight() - 8.0f - 44.0f);
+        const auto tank = juce::Rectangle<float> ((float) area.getX() + pad, top, tankW, trackH);
         const float v = juce::jlimit (0.0f, 1.0f, value);
 
         g.setColour (SCol::secondary);
-        g.fillRoundedRectangle (cx - 3.0f, top, 6.0f, trackH, 3.0f);
+        g.fillRoundedRectangle (tank, 10.0f);
 
         if (v > 0.001f)
         {
+            auto filled = tank.withTop (tank.getBottom() - v * tank.getHeight());
+            juce::Graphics::ScopedSaveState state (g);
+            juce::Path clip;
+            clip.addRoundedRectangle (tank, 10.0f);
+            g.reduceClipRegion (clip);
             g.setColour (colour);
-            g.fillRoundedRectangle (cx - 3.0f, top + (1.0f - v) * trackH, 6.0f, v * trackH, 3.0f);
+            g.fillRect (filled);
         }
 
-        const float thumbY = top + (1.0f - v) * trackH;
+        const float thumbY = tank.getBottom() - v * tank.getHeight();
         g.setColour (SCol::text);
-        g.fillRoundedRectangle (cx - 13.0f, thumbY - 7.0f, 26.0f, 14.0f, 3.0f);
+        g.fillRoundedRectangle (tank.getCentreX() - 13.0f, thumbY - 5.0f, 26.0f, 10.0f, 3.0f);
 
         g.setColour (SCol::muted);
         g.setFont (uiFont (11.0f));
-        g.drawText (widget.label, area.getX(), area.getBottom() - 44, area.getWidth(), 17,
+        g.drawText (widget.label, area.getX(), area.getBottom() - 40, area.getWidth(), 19,
                     juce::Justification::centred);
     }
     else if (widget.type == Widget::Type::knob)
@@ -3890,13 +3955,41 @@ void VisualView::clickScene (int index)
 }
 void VisualView::resized()
 {
-    inspectorArea = { 790, 0, 290, getHeight() };
-    canvasArea = { 32, 62, 734, 640 };
+    const int W = juce::jmax (400, getWidth());
+    const int H = juce::jmax (300, getHeight());
 
-    addFaderButton.setBounds (490, 22, 92, 26);
-    addKnobButton.setBounds (590, 22, 92, 26);
-    editButton.setBounds (674, 22, 92, 26);
+    inspectorArea = inspectorOpen ? juce::Rectangle<int> (W - 290, 0, 290, H)
+                                  : juce::Rectangle<int>();
+
+    const int cardRight = (inspectorOpen ? inspectorArea.getX() : W) - 16;
+    cardArea = { 16, 16, juce::jmax (360, cardRight - 16), 706 };
+
+    canvasArea = { 32, 62, juce::jmax (100, cardArea.getWidth() - 24), 640 };
+
+    // header buttons sit at the right end of the card
+    {
+        int bx = cardArea.getRight() - 8;
+
+        auto place = [&bx] (juce::Component& c, int w)
+        {
+            bx -= w;
+            c.setBounds (bx, 22, w, 26);
+            bx -= 8;
+        };
+
+        place (inspectorButton, 92);
+        place (editButton, 84);
+        place (panicButton, 84);
+
+        if (editMode)
+        {
+            place (addKnobButton, 88);
+            place (addFaderButton, 88);
+        }
+    }
+
     editButton.setToggleState (editMode, juce::dontSendNotification);
+    inspectorButton.setToggleState (inspectorOpen, juce::dontSendNotification);
 
     sceneRects[0] = { 40, 628, 96, 40 };
     sceneRects[1] = { 150, 628, 96, 40 };
@@ -3905,26 +3998,28 @@ void VisualView::resized()
     sceneRects[4] = { 480, 628, 96, 40 };
     sceneRects[5] = { 590, 628, 96, 40 };
 
-    labelRow = { 808, 106, 254, 30 };
-    ccRow = { 808, 168, 254, 30 };
-    paramRow = { 808, 232, 254, 30 };
-    phoneRow = { 808, 286, 254, 30 };
-    deviceRow = { 808, 344, 254, 28 };
+    const int ix = inspectorArea.isEmpty() ? 808 : inspectorArea.getX() + 18;
+
+    labelRow = { ix, 106, 254, 30 };
+    ccRow = { ix, 168, 254, 30 };
+    paramRow = { ix, 232, 254, 30 };
+    phoneRow = { ix, 286, 254, 30 };
+    deviceRow = { ix, 344, 254, 28 };
 
     labelEditor.setBounds (labelRow);
     deviceBox.setBounds (deviceRow);
     parameterBox.setBounds (paramRow);
-    paramLearn.setBounds (808, 380, 122, 26);
-    paramClear.setBounds (940, 380, 122, 26);
-    midiLearn.setBounds (808, 412, 80, 26);
-    quickLearn.setBounds (894, 412, 84, 26);
-    midiClear.setBounds (984, 412, 78, 26);
-    colourPickerButton.setBounds (808, 446, 254, 26);
-    addButtonButton.setBounds (808, 482, 122, 26);
-    addLabelButton.setBounds (940, 482, 122, 26);
-    duplicateWidget.setBounds (808, 514, 122, 26);
-    deleteWidget.setBounds (940, 514, 122, 26);
-    toggleMode.setBounds (808, 548, 254, 24);
+    paramLearn.setBounds (ix, 380, 122, 26);
+    paramClear.setBounds (ix + 132, 380, 122, 26);
+    midiLearn.setBounds (ix, 412, 80, 26);
+    quickLearn.setBounds (ix + 86, 412, 84, 26);
+    midiClear.setBounds (ix + 176, 412, 78, 26);
+    colourPickerButton.setBounds (ix, 446, 254, 26);
+    addButtonButton.setBounds (ix, 482, 122, 26);
+    addLabelButton.setBounds (ix + 132, 482, 122, 26);
+    duplicateWidget.setBounds (ix, 514, 122, 26);
+    deleteWidget.setBounds (ix + 132, 514, 122, 26);
+    toggleMode.setBounds (ix, 548, 254, 24);
 
     if (! layoutLoaded && canvasArea.getWidth() > 100)
     {
@@ -5540,7 +5635,7 @@ void SettingsView::paint (juce::Graphics& g)
     // content card
     if (section != metronomeSection && section != routingSection)
     {
-        const juce::Rectangle<float> card (226.0f, 96.0f, 808.0f, 620.0f);
+        const juce::Rectangle<float> card (226.0f, 96.0f, (float) juce::jmax (600, getWidth() - 266), 620.0f);
         g.setColour (SCol::panel);
         g.fillRoundedRectangle (card, 10.0f);
         g.setColour (SCol::border);
@@ -5583,7 +5678,7 @@ void SettingsView::paint (juce::Graphics& g)
 void SettingsView::resized()
 {
     // audio
-    audio.setBounds (244, 108, 772, 540);
+    audio.setBounds (244, 108, juce::jmax (500, getWidth() - 300), 540);
 
     // midi
     int y = 132;
@@ -6444,31 +6539,36 @@ void MainComponent::paint (juce::Graphics& g)
 
 void MainComponent::resized()
 {
-    const float w = (float) juce::jmax (1, getWidth());
-    const float h = (float) juce::jmax (1, getHeight());
+    const float pw = (float) juce::jmax (1, getWidth());
+    const float ph = (float) juce::jmax (1, getHeight());
 
-    // fill the whole window: the 1280 x 800 design stretches to its aspect ratio
-    stage.setTransform (juce::AffineTransform::scale (w / 1280.0f, h / 800.0f));
-    stage.setBounds (0, 0, 1280, 800);
+    // uniform scale: the 1280 x 800 design keeps its proportions and simply
+    // grows wider on 16:9 screens instead of being stretched or letterboxed
+    float s = ph / 800.0f;
 
-    juce::String steps;
-    header.setBounds (0, 0, 1280, 34); steps << " h";
-    sidebar.setBounds (0, 34, 200, 738); steps << " s";
+    if (pw / s < 1000.0f)
+        s = pw / 1000.0f;
 
-    const juce::Rectangle<int> content (200, 34, 1080, 738);
-    graphView->setBounds (content); steps << " g";
-    mixView->setBounds (content); steps << " m";
-    visualView->setBounds (content); steps << " v";
-    settingsView->setBounds (content); steps << " set";
+    const int stageW = juce::jmax (1000, juce::roundToInt (pw / s));
+    stage.setTransform (juce::AffineTransform::scale (s));
+    stage.setBounds (0, 0, stageW, 800);
 
-    statusBar.setBounds (0, 772, 1280, 28); steps << " sb";
-    juce::Logger::writeToLog ("[surface] layout steps:" + steps + " vv=" + visualView->getBounds().toString());
+    header.setBounds (0, 0, stageW, 36);
+    sidebar.setBounds (0, 36, 56, 736);
+
+    const juce::Rectangle<int> content (56, 36, stageW - 56, 736);
+    graphView->setBounds (content);
+    mixView->setBounds (content);
+    visualView->setBounds (content);
+    settingsView->setBounds (content);
+
+    statusBar.setBounds (0, 772, stageW, 28);
 
     if (deviceBrowser != nullptr)
-        deviceBrowser->setBounds (0, 0, 1280, 800);
+        deviceBrowser->setBounds ((stageW - 1280) / 2, 0, 1280, 800);
 
     if (welcomeDialog != nullptr)
-        welcomeDialog->setBounds (0, 0, 1280, 800);
+        welcomeDialog->setBounds ((stageW - 1280) / 2, 0, 1280, 800);
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)

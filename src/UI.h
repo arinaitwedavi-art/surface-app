@@ -492,6 +492,10 @@ private:
     int activeScene = -1;
 
     juce::TextButton editButton { "Edit" };
+    juce::TextButton panicButton { "PANIC" };
+    juce::TextButton inspectorButton { "Inspector" };
+    bool inspectorOpen = false;
+    juce::Rectangle<int> cardArea;
     juce::Label hint;
     juce::Label inspectorStatus;
 
