@@ -642,7 +642,7 @@ HeaderBar::HeaderBar()
                 return host;
         }
 
-        for (auto* component = this; component != nullptr;
+        for (juce::Component* component = this; component != nullptr;
              component = component->getParentComponent())
         {
             if (auto* host = dynamic_cast<WindowHost*> (component))
@@ -656,7 +656,7 @@ HeaderBar::HeaderBar()
     {
         if (auto* host = findHost()) { host->minimiseWindow(); return; }
         if (auto* window = juce::TopLevelWindow::getActiveTopLevelWindow())
-            window->minimise();
+            window->setMinimised (true);
     };
     maximiseButton.onClick = [findHost]
     {
@@ -665,8 +665,10 @@ HeaderBar::HeaderBar()
     closeButton.onClick = [findHost]
     {
         if (auto* host = findHost()) { host->closeWindow(); return; }
-        if (auto* window = juce::TopLevelWindow::getActiveTopLevelWindow())
-            window->closeButtonPressed();
+        if (auto* dw = dynamic_cast<juce::DocumentWindow*> (juce::TopLevelWindow::getActiveTopLevelWindow()))
+            dw->closeButtonPressed();
+        else if (auto* app = juce::JUCEApplication::getInstance())
+            app->systemRequestedQuit();
     };
 
     addAndMakeVisible (minimiseButton);
