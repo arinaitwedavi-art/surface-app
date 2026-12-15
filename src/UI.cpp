@@ -1296,7 +1296,7 @@ void GraphView::showAddMenu (juce::Point<int> screenPosition)
         juce::String error;
 
         if (safe->engine.addPlugin (list[index], error) < 0)
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                     "Could not load device",
                                                     error.isNotEmpty() ? error
                                                                        : juce::String ("Unknown error"));
@@ -4720,7 +4720,7 @@ void DeviceBrowser::addRow (int row)
 
     if (engine.addPlugin (types[filtered[(size_t) row]], error) < 0)
     {
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+        juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                 "Could not load device",
                                                 error.isNotEmpty() ? error
                                                                    : juce::String ("Unknown error"));
@@ -5340,7 +5340,7 @@ SettingsView::SettingsView (Engine& e)
             juce::String error;
 
             if (! Theme::exportTheme (Theme::isLight(), file, error))
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                         "Export theme", error);
         });
     };
@@ -5368,7 +5368,7 @@ SettingsView::SettingsView (Engine& e)
 
             if (! Theme::importTheme (Theme::isLight(), file, error))
             {
-                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                         "Import theme", error);
                 return;
             }
@@ -5589,7 +5589,7 @@ void SettingsView::resetAppData()
 
     if (! dataFolder.copyDirectoryTo (backupFolder))
     {
-        juce::AlertWindow::showMessageBoxAsync (
+        juce::NativeMessageBox::showMessageBoxAsync (
             juce::MessageBoxIconType::WarningIcon, "Reset cancelled",
             "Surface could not create the backup. No app data was removed.", this);
         return;
@@ -5600,7 +5600,7 @@ void SettingsView::resetAppData()
     {
         if (! child.deleteRecursively())
         {
-            juce::AlertWindow::showMessageBoxAsync (
+            juce::NativeMessageBox::showMessageBoxAsync (
                 juce::MessageBoxIconType::WarningIcon, "Reset incomplete",
                 "Surface could not remove " + child.getFullPathName()
                     + ". Your complete backup is at:\n" + backupFolder.getFullPathName(),
@@ -5614,7 +5614,7 @@ void SettingsView::resetAppData()
     Theme::resetAll (false);
     Theme::resetAll (true);
 
-    juce::AlertWindow::showMessageBoxAsync (
+    juce::NativeMessageBox::showMessageBoxAsync (
         juce::MessageBoxIconType::InfoIcon, "App data reset",
         "Surface's local data has been reset. Backup: " + backupFolder.getFullPathName(),
         this);
@@ -5981,7 +5981,7 @@ MetronomeView::MetronomeView (Engine& e)
             return;
 
         if (! engine.deleteMetronomeStyle (names[index]))
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
                                                     "Built-in style",
                                                     "The built-in style cannot be deleted.");
 
@@ -6169,7 +6169,7 @@ void MetronomeView::promptAddStyle()
                 if (! safe->engine.addMetronomeStyle (safe->pendingName, safe->pendingClick,
                                                        patternFc.getResult(), error))
                 {
-                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                    juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                             "Could not add the style", error);
                     return;
                 }
@@ -6456,7 +6456,7 @@ MainComponent::MainComponent (Engine& e)
         else
         {
             juce::Logger::writeToLog ("[surface] autosave recovery failed: " + error);
-            juce::AlertWindow::showMessageBoxAsync (
+            juce::NativeMessageBox::showMessageBoxAsync (
                 juce::MessageBoxIconType::WarningIcon, "Recovery failed", error, this);
         }
     }
@@ -6706,7 +6706,7 @@ void MainComponent::openPluginEditor (int nodeId)
     if (pluginNode == nullptr || pluginNode->getInstance() == nullptr)
     {
         pluginWindows.erase (nodeId);
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+        juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
                                                 "No editor", "This node has no plugin editor.");
         return;
     }
@@ -6739,7 +6739,7 @@ void MainComponent::openPluginEditor (int nodeId)
         {
             safe->pluginWindows.erase (nodeId);
             juce::Logger::writeToLog ("[surface] no editor for " + name);
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
                                                     "No editor",
                                                     name + " does not provide a custom editor.");
             return;
@@ -7076,7 +7076,7 @@ bool MainComponent::openSessionFile (const juce::File& file, bool showErrors)
         juce::Logger::writeToLog ("[surface] load failed for " + file.getFullPathName() + ": " + error);
 
         if (showErrors)
-            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Load failed", error);
+            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Load failed", error);
 
         return false;
     }
@@ -7096,7 +7096,7 @@ bool MainComponent::openSessionFile (const juce::File& file, bool showErrors)
     const auto warnings = engine.getLastLoadWarnings();
 
     if (warnings.isNotEmpty() && showErrors)
-        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+        juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                 "Some devices are missing",
                                                 "These devices could not be loaded:\n\n" + warnings);
 
