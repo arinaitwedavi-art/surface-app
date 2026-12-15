@@ -33,9 +33,9 @@ struct RoleTable
 
 juce::uint32 makeRGB (juce::uint32 v) { return 0xff000000u | v; }
 
-RoleTable& table()
+RoleTable defaults()
 {
-    static RoleTable t
+    return RoleTable
     {{
         juce::Colour (makeRGB (0x2563EB)),   // Primary
         juce::Colour (makeRGB (0xE1E6EB)),   // Secondary
@@ -61,7 +61,11 @@ RoleTable& table()
         juce::Colour (makeRGB (0xFFCB6B)),   // Warning
         juce::Colour (makeRGB (0xF07178))    // Danger
     }};
+}
 
+RoleTable& table()
+{
+    static RoleTable t = defaults();
     return t;
 }
 
@@ -110,7 +114,7 @@ void setRole (bool light, int role, juce::Colour c)
 
 void resetRole (bool light, int role)
 {
-    RoleTable fresh;
+    RoleTable fresh = defaults();
     const int r = juce::jlimit (0, (int) numRoles - 1, role);
     slot (light, r) = light ? fresh.light[r] : fresh.dark[r];
     save();
@@ -118,7 +122,7 @@ void resetRole (bool light, int role)
 
 void resetAll (bool light)
 {
-    RoleTable fresh;
+    RoleTable fresh = defaults();
 
     for (int i = 0; i < numRoles; ++i)
         slot (light, i) = light ? fresh.light[i] : fresh.dark[i];
@@ -142,8 +146,7 @@ void load()
     g_loaded = true;
 
     // start from defaults each time so removed/renamed roles fall back cleanly
-    RoleTable fresh;
-    table() = fresh;
+    table() = defaults();
 
     juce::File file = themeFile();
 
