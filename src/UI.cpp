@@ -620,6 +620,7 @@ juce::Rectangle<int> HeaderBar::menuBounds (int index) const
 
 void HeaderBar::paint (juce::Graphics& g)
 {
+    static bool logged = false; if (! logged) { logged = true; juce::Logger::writeToLog ("[surface] diag: HeaderBar::paint panel=" + SCol::panel.toString() + " bounds=" + getBounds().toString()); }
     g.fillAll (SCol::panel);
 
     g.setColour (SCol::border);
@@ -3613,6 +3614,7 @@ void VisualView::paintInspector (juce::Graphics& g)
 
 void VisualView::paint (juce::Graphics& g)
 {
+    static bool logged = false; if (! logged) { logged = true; juce::Logger::writeToLog ("[surface] diag: VisualView::paint bg=" + SCol::bg.toString() + " widgets=" + juce::String ((int) widgets.size()) + " bounds=" + getBounds().toString()); }
     g.fillAll (SCol::bg);
 
     // the performance card
@@ -6390,6 +6392,7 @@ void MainComponent::closePluginEditor (int nodeId)
 
 void MainComponent::paint (juce::Graphics& g)
 {
+    static bool logged = false; if (! logged) { logged = true; juce::Logger::writeToLog ("[surface] diag: MainComponent::paint bg=" + SCol::bg.toString() + " clip=" + g.getClipBounds().toString()); }
     g.fillAll (SCol::bg);
 }
 
