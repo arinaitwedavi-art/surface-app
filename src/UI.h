@@ -162,7 +162,8 @@ private:
 };
 
 // the 34 px menu bar at the top of the 1280 x 800 stage
-class HeaderBar : public juce::Component
+class HeaderBar : public juce::Component,
+                    public juce::SettableTooltipClient
 {
 public:
     HeaderBar();
@@ -194,7 +195,8 @@ private:
     juce::ComponentDragger dragger;
 };
 
-class NavSidebar : public juce::Component
+class NavSidebar : public juce::Component,
+                    public juce::SettableTooltipClient
 {
 public:
     NavSidebar();
@@ -243,7 +245,8 @@ private:
     bool midi = false;
 };
 
-class GraphView : public juce::Component
+class GraphView : public juce::Component,
+                   public juce::SettableTooltipClient
 {
 public:
     explicit GraphView (Engine&);
@@ -383,6 +386,7 @@ void showColourOverrideDialog (juce::Component* parent, juce::Colour current, bo
 class MetronomeView;
 
 class VisualView : public juce::Component,
+                   public juce::SettableTooltipClient,
                    private juce::Timer
 {
 public:
@@ -689,6 +693,7 @@ public:
 };
 
 class SettingsView : public juce::Component,
+                     public juce::SettableTooltipClient,
                      private juce::Timer
 {
 public:

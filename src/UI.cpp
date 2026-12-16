@@ -26,7 +26,7 @@ static void drawSoftShadow (juce::Graphics& g, juce::Rectangle<float> bounds, fl
 juce::Font uiFont (float size, bool bold)
 {
     const float px = juce::jlimit (10.0f, 22.0f, size * 1.08f) * SCol::uiScale;
-    juce::Font font (juce::FontOptions (px));
+    juce::Font font { juce::FontOptions (px) };
 
 #if SURFACE_HAS_LOGO
     static const juce::Typeface::Ptr lexendTypeface = []
@@ -50,14 +50,14 @@ juce::Font uiFont (float size, bool bold)
 
     if (lexendTypeface != nullptr)
     {
-        font = juce::Font (juce::FontOptions (px).withTypeface (lexendTypeface));
+        font = juce::Font { juce::FontOptions (px).withTypeface (lexendTypeface) };
         font.setBold (bold);
     }
     else
 #endif
     {
-        font = juce::Font (juce::FontOptions ("Segoe UI Variable", px,
-                                              bold ? juce::Font::bold : juce::Font::plain));
+        font = juce::Font { juce::FontOptions ("Segoe UI Variable", px,
+                                                bold ? juce::Font::bold : juce::Font::plain) };
     }
 
     return font;
@@ -1068,10 +1068,10 @@ void NavSidebar::mouseMove (const juce::MouseEvent& e)
     else
         setTooltip ({});
 
-    static const char* hints[] { "Performance controls", "Mixer", "Plugin routing", "Settings" };
+    static const char* shortHints[] { "Performance controls", "Mixer", "Plugin routing", "Settings" };
     juce::String hintText;
     if (juce::isPositiveAndBelow (found, 4))
-        hintText = hints[found];
+        hintText = shortHints[found];
     else if (toggleBounds().contains (e.getPosition()))
         hintText = "Collapse or expand navigation";
     setTooltip (hintText);
@@ -5252,7 +5252,7 @@ void ShortcutsPanel::paint (juce::Graphics& g)
         {
             const float availableWidth = cardWidth - 32.0f;
             const float keyWidth = juce::jmin (125.0f,
-                (float) uiFont (9.5f, true).getStringWidth (shortcut.keys) + 16.0f);
+                (float) juce::GlyphArrangement::getStringWidth (uiFont (9.5f, true), juce::String (shortcut.keys)) + 16.0f);
             const juce::Rectangle<float> key (x + cardWidth - 16.0f - keyWidth,
                                               y + 7.0f, keyWidth, 26.0f);
 
@@ -7650,7 +7650,9 @@ void MainComponent::timerCallback()
         auto* hovered = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
         while (hovered != nullptr && hoverHint.isEmpty())
         {
-            hoverHint = hovered->getTooltip();
+            if (auto* client = dynamic_cast<juce::TooltipClient*> (hovered))
+                hoverHint = client->getTooltip();
+
             hovered = hovered->getParentComponent();
         }
     }
