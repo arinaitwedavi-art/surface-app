@@ -1855,6 +1855,8 @@ juce::Point<int> GraphView::outputPort (int nodeId) const
     return { bounds.getRight(), bounds.getCentreY() };
 }
 
+static juce::Rectangle<float> midiGearBounds (juce::Rectangle<int> bounds);
+
 GraphView::Hit GraphView::hitTest (juce::Point<int> position) const
 {
     const auto nodes = engine.getNodes();
