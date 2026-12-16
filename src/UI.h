@@ -349,6 +349,7 @@ public:
     explicit MixView (Engine&);
 
     void rebuild();
+    void refresh();
     void paint (juce::Graphics&) override;
     void resized() override;
 
