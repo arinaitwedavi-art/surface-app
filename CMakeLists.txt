@@ -47,6 +47,7 @@ target_sources(Surface PRIVATE
     src/Engine.cpp
     src/UI.cpp
     src/Theme.cpp
+    src/qrcodegen.cpp
 )
 
 target_include_directories(Surface PRIVATE src)
