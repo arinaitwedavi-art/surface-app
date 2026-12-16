@@ -201,7 +201,7 @@ class NavSidebar : public juce::Component,
 public:
     NavSidebar();
 
-    std::function<void (int)> onSelect;   // 0 Visual, 1 Mix, 2 Wiring, 3 Plugins, 4 Settings
+    std::function<void (int)> onSelect;   // 0 Wiring, 1 Visual, 2 Mix, 3 Settings
     std::function<void()> onToggleCollapse;
     void setSelected (int index) { selected = index; repaint(); }
     void setCollapsed (bool shouldCollapse) { collapsed = shouldCollapse; repaint(); }
@@ -213,21 +213,26 @@ public:
             repaint();
         }
     }
+    void setMidiDevices (const juce::StringArray& devices);
     bool isCollapsed() const noexcept { return collapsed; }
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
 private:
     juce::Rectangle<int> itemBounds (int i) const;
     juce::Rectangle<int> toggleBounds() const;
+    juce::Rectangle<int> midiDevicesBounds() const;
     int selected = 0;
     int hover = -1;
     int hoverToggle = 0;
     bool collapsed = false;
     bool phoneConnected = false;
+    juce::StringArray midiDevices;
+    int midiDeviceScrollOffset = 0;
 };
 
 class StatusBar : public juce::Component
@@ -327,6 +332,8 @@ private:
     int holdFrames = 0;
 };
 
+class MetronomeView;
+
 class MixView : public juce::Component,
                 private juce::Timer
 {
@@ -334,6 +341,7 @@ public:
     explicit MixView (Engine&);
 
     void rebuild();
+    void refresh();
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -342,6 +350,7 @@ private:
 
     Engine& engine;
     juce::OwnedArray<ChannelStrip> strips;
+    std::unique_ptr<MetronomeView> metronome;
 };
 
 class PadButton : public juce::Component
@@ -383,8 +392,6 @@ private:
 void showColourOverrideDialog (juce::Component* parent, juce::Colour current, bool hasOverride,
                                std::function<void (juce::Colour, bool useTheme)> onDone);
 
-class MetronomeView;
-
 class VisualView : public juce::Component,
                    public juce::SettableTooltipClient,
                    private juce::Timer
@@ -401,7 +408,6 @@ public:
     void bindToNode (int nodeId);
     void resetWidgets();
     void setEditMode (bool shouldEdit);
-    void setMetronomeViewVisible (bool shouldShow);
     bool isEditing() const noexcept { return editMode; }
 
     // MIDI Surface link (LINK-PROTOCOL v1)
@@ -517,7 +523,6 @@ private:
     juce::TextButton inspectorButton { "Inspector" };
     bool inspectorOpen = false;
     juce::Rectangle<int> cardArea;
-    std::unique_ptr<MetronomeView> metronome;
     juce::Label hint;
     juce::Label inspectorStatus;
 
@@ -882,6 +887,8 @@ private:
     bool quitPromptOpen = false;
     juce::String cachedAudioStatus;
     juce::int64 lastAudioStatusRefreshMs = 0;
+    juce::String cachedMidiDeviceList;
+    juce::int64 lastMidiDeviceRefreshMs = 0;
 };
 
 } // namespace surface

@@ -19,7 +19,7 @@ class Node
 {
 public:
     Node (int nodeId, juce::String nodeName, juce::Colour nodeColour)
-        : id (nodeId), name (std::move (nodeName)), colour (nodeColour)
+        : id (nodeId), name (std::move (nodeName)), colour (nodeColour), mixColour (nodeColour)
     {
     }
 
@@ -32,6 +32,10 @@ public:
     void setColour (juce::Colour newColour) { colour = newColour; }
     bool isColourOverridden() const noexcept { return colourOverridden; }
     void setColourOverridden (bool shouldOverride) noexcept { colourOverridden = shouldOverride; }
+    juce::Colour getMixColour() const noexcept { return mixColour; }
+    void setMixColour (juce::Colour newColour) noexcept { mixColour = newColour; }
+    bool isMixColourOverridden() const noexcept { return mixColourOverridden; }
+    void setMixColourOverridden (bool shouldOverride) noexcept { mixColourOverridden = shouldOverride; }
 
     virtual bool isInput() const { return false; }
     virtual bool isOutput() const { return false; }
@@ -69,6 +73,8 @@ private:
     juce::String name;
     juce::Colour colour;
     bool colourOverridden = false;
+    juce::Colour mixColour;
+    bool mixColourOverridden = false;
 
     std::atomic<float> peakL { 0.0f };
     std::atomic<float> peakR { 0.0f };
@@ -220,6 +226,7 @@ public:
     float getNodeGain (int nodeId) const;
     void setNodeColour (int nodeId, juce::Colour);
     void setNodeColourOverride (int nodeId, juce::Colour, bool overridden);
+    void setNodeMixColourOverride (int nodeId, juce::Colour, bool overridden);
 
     // 16 part rows: a MIDI channel feeding one device
     static constexpr int numParts = 16;

@@ -1510,6 +1510,17 @@ void Engine::setNodeColourOverride (int nodeId, juce::Colour colour, bool overri
     }
 }
 
+void Engine::setNodeMixColourOverride (int nodeId, juce::Colour colour, bool overridden)
+{
+    if (auto* node = findNode (nodeId))
+    {
+        node->setMixColour (colour);
+        node->setMixColourOverridden (overridden);
+        markSessionChanged();
+        notifyGraphChanged();
+    }
+}
+
 float Engine::getMasterPeak (int channel) const
 {
     return (channel == 0 ? masterPeakL : masterPeakR).load (std::memory_order_relaxed);
@@ -1846,6 +1857,8 @@ bool Engine::saveSession (const juce::File& file, bool includePluginState)
         bool soloed = false;
         juce::uint32 colour = 0;
         bool colourOverride = false;
+        juce::uint32 mixColour = 0;
+        bool mixColourOverride = false;
         PluginNode* plugin = nullptr;   // state is read outside the graph lock
     };
 
@@ -1868,6 +1881,10 @@ bool Engine::saveSession (const juce::File& file, bool includePluginState)
                 saved.name = entry.node->getName();
                 const auto position = positions.find (entry.id);
                 saved.position = position != positions.end() ? position->second : juce::Point<int>();
+                saved.colour = entry.node->getColour().getARGB();
+                saved.colourOverride = entry.node->isColourOverridden();
+                saved.mixColour = entry.node->getMixColour().getARGB();
+                saved.mixColourOverride = entry.node->isMixColourOverridden();
                 savedNodes.push_back (std::move (saved));
                 continue;
             }
@@ -1879,6 +1896,10 @@ bool Engine::saveSession (const juce::File& file, bool includePluginState)
                 saved.type = "midiout";
                 const auto position = positions.find (entry.id);
                 saved.position = position != positions.end() ? position->second : juce::Point<int>();
+                saved.colour = entry.node->getColour().getARGB();
+                saved.colourOverride = entry.node->isColourOverridden();
+                saved.mixColour = entry.node->getMixColour().getARGB();
+                saved.mixColourOverride = entry.node->isMixColourOverridden();
                 savedNodes.push_back (std::move (saved));
                 continue;
             }
@@ -1902,6 +1923,8 @@ bool Engine::saveSession (const juce::File& file, bool includePluginState)
             saved.soloed = pluginNode->soloed.load (std::memory_order_relaxed);
             saved.colour = pluginNode->getColour().getARGB();
             saved.colourOverride = pluginNode->isColourOverridden();
+            saved.mixColour = pluginNode->getMixColour().getARGB();
+            saved.mixColourOverride = pluginNode->isMixColourOverridden();
 
             savedNodes.push_back (std::move (saved));
         }
@@ -1951,6 +1974,8 @@ bool Engine::saveSession (const juce::File& file, bool includePluginState)
         nodeTree.setProperty ("soloed", saved.soloed, nullptr);
         nodeTree.setProperty ("colour", (int) saved.colour, nullptr);
         nodeTree.setProperty ("colourOverride", saved.colourOverride, nullptr);
+        nodeTree.setProperty ("mixColour", (int) saved.mixColour, nullptr);
+        nodeTree.setProperty ("mixColourOverride", saved.mixColourOverride, nullptr);
         tree.appendChild (nodeTree, nullptr);
     }
 
@@ -2045,6 +2070,25 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
     juce::StringArray missing;
     int highestId = 1;
 
+    const auto applySavedColours = [] (Node& node, const juce::XmlElement& child)
+    {
+        const auto storedColour = (juce::uint32) child.getIntAttribute ("colour", 0);
+        const bool colourOverride = child.getBoolAttribute ("colourOverride", false);
+
+        if (storedColour != 0)
+            node.setColour (juce::Colour (storedColour));
+        node.setColourOverridden (colourOverride);
+
+        const auto storedMixColour = (juce::uint32) child.getIntAttribute ("mixColour", 0);
+        const bool mixColourOverride = child.getBoolAttribute (
+            "mixColourOverride", colourOverride);
+        if (storedMixColour != 0)
+            node.setMixColour (juce::Colour (storedMixColour));
+        else if (colourOverride)
+            node.setMixColour (juce::Colour (storedColour));
+        node.setMixColourOverridden (mixColourOverride);
+    };
+
     for (int i = 0; i < xml->getNumChildElements(); ++i)
     {
         auto* child = xml->getChildElement (i);
@@ -2069,6 +2113,7 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
                 else
                     node = std::make_unique<MidiOutputNode> (id);
 
+                applySavedColours (*node, *child);
                 node->prepare (sampleRate, blockSize);
 
                 Pending item;
@@ -2113,13 +2158,7 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
             node->muted.store (child->getBoolAttribute ("muted", false), std::memory_order_relaxed);
             node->soloed.store (child->getBoolAttribute ("soloed", false), std::memory_order_relaxed);
 
-            const auto storedColour = (juce::uint32) child->getIntAttribute ("colour", 0);
-
-            if (storedColour != 0)
-                node->setColour (juce::Colour (storedColour));
-
-            if (child->getBoolAttribute ("colourOverride", false))
-                node->setColourOverridden (true);
+            applySavedColours (*node, *child);
 
             Pending item;
             item.id = id;

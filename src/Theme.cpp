@@ -38,11 +38,11 @@ RoleTable defaults()
     return RoleTable
     {{
         juce::Colour (makeRGB (0x2563EB)),   // Primary
-        juce::Colour (makeRGB (0xE1E6EB)),   // Secondary
+        juce::Colour (makeRGB (0xDCE3EB)),   // Secondary
         juce::Colour (makeRGB (0xD97706)),   // Tertiary
-        juce::Colour (makeRGB (0xF3F5F7)),   // Background
-        juce::Colour (makeRGB (0xFFFFFF)),   // Surface
-        juce::Colour (makeRGB (0xE1E6EB)),   // Border
+        juce::Colour (makeRGB (0xE9EEF4)),   // Background
+        juce::Colour (makeRGB (0xF8FAFC)),   // Surface
+        juce::Colour (makeRGB (0xD7E0E9)),   // Border
         juce::Colour (makeRGB (0x18222D)),   // Text
         juce::Colour (makeRGB (0x66737F)),   // Muted
         juce::Colour (makeRGB (0x16A34A)),   // Success
