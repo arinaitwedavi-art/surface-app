@@ -87,6 +87,7 @@ struct AppConfig
     int lastTab = 0;
     juce::String lastSessionFile;
     bool animationsOn = true;
+    bool showHoverHints = true;
     bool welcomeSeen = false;
     bool keyboardVisible = true;
     bool sidebarCollapsed = false;
@@ -105,6 +106,7 @@ public:
     virtual void toggleMaximise() = 0;
     virtual void closeWindow() = 0;
     virtual void setAppWindowAlwaysOnTop (bool shouldBeOnTop) = 0;
+    virtual void setWindowLightTheme (bool light) = 0;
     virtual void setUiZoom (float zoom) = 0;
 };
 
@@ -201,6 +203,14 @@ public:
     std::function<void()> onToggleCollapse;
     void setSelected (int index) { selected = index; repaint(); }
     void setCollapsed (bool shouldCollapse) { collapsed = shouldCollapse; repaint(); }
+    void setPhoneConnected (bool connected)
+    {
+        if (phoneConnected != connected)
+        {
+            phoneConnected = connected;
+            repaint();
+        }
+    }
     bool isCollapsed() const noexcept { return collapsed; }
 
     void paint (juce::Graphics&) override;
@@ -215,18 +225,21 @@ private:
     int hover = -1;
     int hoverToggle = 0;
     bool collapsed = false;
+    bool phoneConnected = false;
 };
 
 class StatusBar : public juce::Component
 {
 public:
     StatusBar();
-    void setState (const juce::String& leftText, const juce::String& rightText, bool midiActivity);
+    void setState (const juce::String& leftText, const juce::String& rightText,
+                   bool midiActivity, const juce::String& hoverHint = {});
     void paint (juce::Graphics&) override;
 
 private:
     juce::String left;
     juce::String right;
+    juce::String hoverHint;
     bool midi = false;
 };
 
@@ -244,6 +257,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
@@ -406,6 +420,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
@@ -542,18 +557,25 @@ public:
     PluginWindow (const juce::String& name, juce::AudioProcessorEditor* editor,
                   bool fitToScreen);
     ~PluginWindow() override;
+    void setFitToScreen (bool shouldFit);
 
     void closeButtonPressed() override { setVisible (false); }
 
 private:
     void fitToWorkArea (bool centreIfUnplaced);
+    float fitScaleForCurrentDisplay() const;
     void clampInsideWorkArea();
     void savePlacement() const;
     juce::Rectangle<int> loadPlacement() const;
     static juce::File placementFile();
 
     juce::String placementKey;
+    juce::AudioProcessorEditor* pluginEditor = nullptr;
+    int naturalEditorWidth = 0;
+    int naturalEditorHeight = 0;
+    float appliedEditorScale = 1.0f;
     bool placementReady = false;
+    bool fitToScreen = true;
 };
 
 // the "Add plugin" dialog (Plugins in the sidebar)
@@ -660,6 +682,12 @@ private:
     bool compactMode = false;
 };
 
+class ShortcutsPanel : public juce::Component
+{
+public:
+    void paint (juce::Graphics&) override;
+};
+
 class SettingsView : public juce::Component,
                      private juce::Timer
 {
@@ -671,6 +699,8 @@ public:
     std::function<void()> onLoadSession;
     std::function<void()> onNewSession;
     std::function<void()> onPluginOnTopChanged;
+    std::function<void()> onPluginFitChanged;
+    std::function<void()> onThemeChanged;
     std::function<void()> onResetData;
 
     void setSessionFile (const juce::File& file);
@@ -681,6 +711,8 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
 
 private:
     enum Section { audioSection, midiSection, routingSection, pluginsSection,
@@ -703,7 +735,7 @@ private:
     int section = audioSection;
 
     std::unique_ptr<PartsView> routing;
-    juce::Label shortcutsInfo;
+    ShortcutsPanel shortcutsInfo;
 
     juce::AudioDeviceSelectorComponent audio;
     juce::Label pluginInfo;
@@ -730,7 +762,7 @@ private:
     juce::TextButton clearPlugins { "Clear list" };
     juce::ToggleButton scanAtLaunch { "Scan for plugins at launch" };
     juce::ToggleButton pluginOnTop { "Keep plugin windows on top" };
-    juce::ToggleButton fitPluginWindows { "Scale plugin windows to fit the screen" };
+    juce::ToggleButton fitPluginWindows { "Scale oversized plugin editors to fit" };
     juce::ComboBox sensitivityBox;
     juce::ComboBox pluginPathBox;
     juce::TextButton addPluginPath { "Add folder..." };
@@ -745,6 +777,7 @@ private:
     juce::TextButton exportThemeButton { "Export theme..." };
     juce::TextButton importThemeButton { "Import theme..." };
     juce::ToggleButton animationsToggle { "Subtle animations" };
+    juce::ToggleButton hoverHintsToggle { "Show contextual hints in the status bar" };
     juce::TextButton accentButtons[numAccentPresets];
     juce::ComboBox zoomBox;
     juce::ToggleButton rememberWindow { "Remember window position and size" };
@@ -794,6 +827,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    void requestQuit();
 
 private:
     enum Tab { visual = 0, mix = 1, wiring = 2, settings = 3 };
@@ -805,7 +839,9 @@ private:
     void openPluginEditor (int nodeId);
     void closePluginEditor (int nodeId);
     void openDeviceBrowser();
-    void saveSession (bool saveAs);
+    void saveSession (bool saveAs, std::function<void (bool)> onComplete = {});
+    void confirmUnsavedChanges (std::function<void (bool)> onResult);
+    void startNewSession();
     void loadSession();
     void newSession();
     void showTabMenu (int menuIndex, juce::Component* anchor);
@@ -837,6 +873,10 @@ private:
     int currentTab = 0;
     juce::int64 pageFadeStartMs = 0;
     int pendingFadeTab = -1;
+    bool sessionModified = false;
+    bool quitPromptOpen = false;
+    juce::String cachedAudioStatus;
+    juce::int64 lastAudioStatusRefreshMs = 0;
 };
 
 } // namespace surface

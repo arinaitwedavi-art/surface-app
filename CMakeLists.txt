@@ -24,7 +24,7 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
-# the icon is optional: a build without the asset still configures.
+# use a PNG source for the Windows executable icon; a bare .ico is not enough
 # juceaide builds the Windows .ico from a PNG/JPEG source; a bare 32px .ico
 # gives it nothing to work with, so a PNG is what we feed it.
 set(SURFACE_ICON "${CMAKE_CURRENT_SOURCE_DIR}/assets/surface-mark.png")
@@ -67,9 +67,15 @@ target_compile_definitions(Surface PRIVATE
 )
 
 file(GLOB SURFACE_ICON_SVGS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/icons/*.svg")
+list(LENGTH SURFACE_ICON_SVGS SURFACE_ICON_COUNT)
+if (SURFACE_ICON_COUNT LESS 1)
+    message(FATAL_ERROR "No SVG icons found under assets/icons; refusing to build an iconless app.")
+endif()
+
 juce_add_binary_data(SurfaceAssets
     SOURCES
         assets/surface-mark.png
+        assets/fonts/LexendDeca.ttf
         ${SURFACE_ICON_SVGS}
 )
 
@@ -85,4 +91,8 @@ target_link_libraries(Surface PRIVATE
 if (TARGET SurfaceAssets)
     target_link_libraries(Surface PRIVATE SurfaceAssets)
     target_compile_definitions(Surface PRIVATE SURFACE_HAS_LOGO=1)
+endif()
+
+if (WIN32)
+    target_link_libraries(Surface PRIVATE dwmapi)
 endif()

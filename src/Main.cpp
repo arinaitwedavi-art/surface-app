@@ -8,6 +8,7 @@
   #define NOMINMAX
  #endif
  #include <windows.h>
+ #include <dwmapi.h>
 
 #endif
 
@@ -117,7 +118,18 @@ public:
        #if JUCE_WINDOWS
         setAlwaysOnTop (AppConfig::get().mainWindowOnTop);
         if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
-            ShowWindow (hwnd, SW_SHOWNORMAL);
+            ShowWindow (hwnd, SW_RESTORE);
+
+        setWindowLightTheme (AppConfig::get().lightMode);
+        juce::Component::SafePointer<MainWindow> safe (this);
+        juce::Timer::callAfterDelay (150, [safe]
+        {
+            if (safe == nullptr)
+                return;
+
+            if (auto* hwnd = static_cast<HWND> (safe->getWindowHandle()); hwnd != nullptr && IsIconic (hwnd))
+                ShowWindow (hwnd, SW_RESTORE);
+        });
        #endif
 
         juce::Logger::writeToLog ("[surface] window " + juce::String (getWidth()) + "x"
@@ -187,11 +199,39 @@ public:
 
     void closeWindow() override
     {
-        // the marker is what tells the next launch this exit was deliberate
-        engine.markCleanExit();
+        requestClose();
+    }
 
-        if (auto* app = juce::JUCEApplication::getInstance())
-            app->systemRequestedQuit();
+    void requestClose()
+    {
+        if (zoomHost != nullptr)
+            zoomHost->getInner().requestQuit();
+    }
+
+    void setWindowLightTheme (bool light) override
+    {
+       #if JUCE_WINDOWS
+        if (auto* hwnd = static_cast<HWND> (getWindowHandle()))
+        {
+            const BOOL dark = light ? FALSE : TRUE;
+            const COLORREF caption = light ? RGB (250, 250, 252) : RGB (30, 32, 36);
+            const COLORREF text = light ? RGB (35, 36, 40) : RGB (240, 241, 245);
+            const auto setAttribute = [hwnd] (DWORD attribute, const void* value, DWORD size)
+            {
+                const auto result = DwmSetWindowAttribute (hwnd, attribute, value, size);
+                if (FAILED (result))
+                    juce::Logger::writeToLog ("[surface] could not set Windows caption attribute "
+                                              + juce::String ((int) attribute) + ": "
+                                              + juce::String ((int) result));
+            };
+            setAttribute (20, &dark, sizeof (dark));
+            setAttribute (19, &dark, sizeof (dark));
+            setAttribute (35, &caption, sizeof (caption));
+            setAttribute (36, &text, sizeof (text));
+        }
+       #else
+        juce::ignoreUnused (light);
+       #endif
     }
 
     void setUiZoom (float newZoom) override
@@ -425,7 +465,10 @@ public:
 
     void systemRequestedQuit() override
     {
-        quit();
+        if (mainWindow != nullptr)
+            mainWindow->requestClose();
+        else
+            quit();
     }
 
     void anotherInstanceStarted (const juce::String&) override {}

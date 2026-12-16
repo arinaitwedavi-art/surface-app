@@ -1475,7 +1475,10 @@ void Engine::setNodeGain (int nodeId, float newGain)
     // fader moves are cheap to lose, and marking the session dirty on every
     // pixel of a drag would trigger an autosave (and an audio dropout) constantly
     if (auto* node = findNode (nodeId))
+    {
         node->gain.store (newGain, std::memory_order_relaxed);
+        sessionDirty.store (true, std::memory_order_relaxed);
+    }
 }
 
 float Engine::getNodeGain (int nodeId) const
@@ -1492,7 +1495,7 @@ void Engine::setNodeColour (int nodeId, juce::Colour colour)
     {
         node->setColour (colour);
         node->setColourOverridden (true);
-        dirty.store (true, std::memory_order_relaxed);
+        markSessionChanged();
         notifyGraphChanged();
     }
 }
@@ -1503,7 +1506,7 @@ void Engine::setNodeColourOverride (int nodeId, juce::Colour colour, bool overri
     {
         node->setColour (colour);
         node->setColourOverridden (overridden);
-        dirty.store (true, std::memory_order_relaxed);
+        markSessionChanged();
     }
 }
 
@@ -1736,10 +1739,16 @@ juce::Colour Engine::colourForNode (int index) const
 
 void Engine::notifyGraphChanged()
 {
-    dirty.store (true, std::memory_order_relaxed);
+    markSessionChanged();
 
     if (onGraphChanged)
         onGraphChanged();
+}
+
+void Engine::markSessionChanged() noexcept
+{
+    dirty.store (true, std::memory_order_relaxed);
+    sessionDirty.store (true, std::memory_order_relaxed);
 }
 
 juce::File Engine::getAutosaveFile() const
@@ -1753,7 +1762,7 @@ void Engine::setPartNode (int part, int nodeId)
         return;
 
     partNode[(size_t) part].store (nodeId, std::memory_order_relaxed);
-    dirty.store (true, std::memory_order_relaxed);
+    markSessionChanged();
 }
 
 void Engine::setPartChannel (int part, int channel)
@@ -1762,7 +1771,7 @@ void Engine::setPartChannel (int part, int channel)
         return;
 
     partChannel[(size_t) part].store (juce::jlimit (0, 16, channel), std::memory_order_relaxed);
-    dirty.store (true, std::memory_order_relaxed);
+    markSessionChanged();
 }
 
 int Engine::getPartNode (int part) const
@@ -1792,9 +1801,8 @@ void Engine::writeAutosaveIfDirty()
         return;
 
     lastAutosaveMs = now;
-    dirty.store (false, std::memory_order_relaxed);
-
-    saveSession (getAutosaveFile(), false);
+    if (saveSession (getAutosaveFile(), false))
+        dirty.store (false, std::memory_order_relaxed);
 }
 
 void Engine::markCleanExit()
@@ -1804,6 +1812,12 @@ void Engine::markCleanExit()
     {
         lastAutosaveMs = 0.0;
         writeAutosaveIfDirty();
+    }
+
+    if (dirty.load (std::memory_order_relaxed))
+    {
+        juce::Logger::writeToLog ("[surface] clean-exit marker not written because autosave failed");
+        return;
     }
 
     dirty.store (false, std::memory_order_relaxed);
@@ -1816,7 +1830,7 @@ bool Engine::lastExitWasCrash() const
 }
 
 //==============================================================================
-void Engine::saveSession (const juce::File& file, bool includePluginState)
+bool Engine::saveSession (const juce::File& file, bool includePluginState)
 {
     struct SavedNode
     {
@@ -1973,18 +1987,32 @@ void Engine::saveSession (const juce::File& file, bool includePluginState)
         tree.appendChild (ccTree, nullptr);
     }
 
+    bool saved = false;
     if (auto xml = tree.createXml())
     {
         // write beside the target and swap, so a crash mid-write cannot corrupt it
         const auto temp = file.getSiblingFile (file.getFileName() + ".tmp");
 
         if (xml->writeTo (temp))
-            temp.moveFileTo (file);
+            saved = temp.moveFileTo (file);
         else
-            xml->writeTo (file);
+            saved = false;
+
+        if (! saved)
+            saved = xml->writeTo (file);
+
+        if (saved)
+            temp.deleteFile();
+    }
+
+    if (! saved)
+    {
+        juce::Logger::writeToLog ("[surface] failed to save session to " + file.getFullPathName());
+        return false;
     }
 
     juce::Logger::writeToLog ("[surface] saved session to " + file.getFullPathName());
+    return true;
 }
 
 bool Engine::loadSession (const juce::File& file, juce::String& error)

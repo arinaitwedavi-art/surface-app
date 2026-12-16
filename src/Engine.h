@@ -260,10 +260,12 @@ public:
     double getEffectiveBpm() const noexcept { return effectiveBpm.load (std::memory_order_relaxed); }
     juce::String getStatusBarText() const;
 
-    void saveSession (const juce::File&, bool includePluginState = true);
+    bool saveSession (const juce::File&, bool includePluginState = true);
     bool loadSession (const juce::File&, juce::String& error);
     juce::String getLastLoadWarnings() const { return lastLoadWarnings; }
     void newSession();
+    bool hasUnsavedSessionChanges() const noexcept { return sessionDirty.load (std::memory_order_relaxed); }
+    void clearUnsavedSessionChanges() noexcept { sessionDirty.store (false, std::memory_order_relaxed); }
 
     void scanPlugins (std::function<void()> onFinished);
     bool isShuttingDown() const noexcept { return shuttingDown.load(); }
@@ -382,6 +384,7 @@ private:
     juce::Point<int> defaultPositionForNewNode() const;
     juce::Colour colourForNode (int index) const;
     void notifyGraphChanged();
+    void markSessionChanged() noexcept;
 
     std::vector<Entry> entries;
     std::vector<std::pair<int, int>> connections;
@@ -390,6 +393,7 @@ private:
     int nextId = 2;
 
     std::atomic<bool> dirty { false };
+    std::atomic<bool> sessionDirty { false };
     bool crashedLastTime = false;
     double lastAutosaveMs = 0.0;
 

@@ -13,16 +13,53 @@ namespace surface
 static const juce::String kDot = juce::String::fromUTF8 ("\xc2\xb7");
 static const juce::String kBullet = juce::String::fromUTF8 ("\xe2\x80\xa2");
 
+static void drawSoftShadow (juce::Graphics& g, juce::Rectangle<float> bounds, float radius)
+{
+    for (int layer = 5; layer > 0; --layer)
+    {
+        g.setColour (juce::Colours::black.withAlpha (0.008f * (float) layer));
+        g.fillRoundedRectangle (bounds.translated (0.0f, (float) layer * 0.7f),
+                                radius + (float) layer * 0.5f);
+    }
+}
+
 juce::Font uiFont (float size, bool bold)
 {
-    const float px = juce::jlimit (10.0f, 20.0f, size * 1.08f) * SCol::uiScale;
-#if JUCE_MAC
-    constexpr auto fontFamily = "SF Pro Text";
-#else
-    constexpr auto fontFamily = "Segoe UI Variable";
+    const float px = juce::jlimit (10.0f, 22.0f, size * 1.08f) * SCol::uiScale;
+    juce::Font font (juce::FontOptions (px));
+
+#if SURFACE_HAS_LOGO
+    static const juce::Typeface::Ptr lexendTypeface = []
+    {
+        int dataSize = 0;
+        const char* data = BinaryData::getNamedResource ("LexendDeca_ttf", dataSize);
+
+        if (data == nullptr || dataSize <= 0)
+        {
+            juce::Logger::writeToLog ("[surface] Lexend Deca font resource is missing");
+            return juce::Typeface::Ptr();
+        }
+
+        auto typeface = juce::Typeface::createSystemTypefaceFor (data, (size_t) dataSize);
+
+        if (typeface == nullptr)
+            juce::Logger::writeToLog ("[surface] Lexend Deca font resource could not be loaded");
+
+        return typeface;
+    }();
+
+    if (lexendTypeface != nullptr)
+    {
+        font = juce::Font (juce::FontOptions (px).withTypeface (lexendTypeface));
+        font.setBold (bold);
+    }
+    else
 #endif
-    juce::Font font (juce::FontOptions (fontFamily, px,
-                                        bold ? juce::Font::bold : juce::Font::plain));
+    {
+        font = juce::Font (juce::FontOptions ("Segoe UI Variable", px,
+                                              bold ? juce::Font::bold : juce::Font::plain));
+    }
+
     return font;
 }
 
@@ -32,29 +69,59 @@ namespace
 juce::Drawable* bundledIcon (const juce::String& name)
 {
     static std::map<juce::String, std::unique_ptr<juce::Drawable>> icons;
-    const auto found = icons.find (name);
+    const auto cacheKey = name + (Theme::isLight() ? ":light" : ":dark");
+    const auto found = icons.find (cacheKey);
     if (found != icons.end())
         return found->second.get();
 
-    const auto resourceName = name.replaceCharacter ('-', '_') + "_svg";
-    int dataSize = 0;
-    const char* data = BinaryData::getNamedResource (resourceName.toRawUTF8(), dataSize);
+    const auto identifier = name.replaceCharacter ('-', '_') + "_svg";
+    const juce::String candidates[] { identifier, "icons_" + identifier, "assets_icons_" + identifier };
     std::unique_ptr<juce::Drawable> icon;
-    if (data != nullptr && dataSize > 0)
+
+    for (const auto& resourceName : candidates)
     {
-        auto xml = juce::XmlDocument::parse (juce::String::fromUTF8 (data, dataSize));
+        int dataSize = 0;
+        const char* data = BinaryData::getNamedResource (resourceName.toRawUTF8(), dataSize);
+
+        if (data == nullptr || dataSize <= 0)
+            continue;
+
+        auto svgText = juce::String::fromUTF8 (data, dataSize);
+        const auto neutralLine = Theme::isLight() ? SCol::text.toDisplayString (false)
+                                                  : juce::String ("D8E0EA");
+        for (const auto* mutedHex : { "#1F2937", "#475569", "#6B7280" })
+            svgText = svgText.replace (mutedHex, "#" + neutralLine);
+
+        auto xml = juce::XmlDocument::parse (svgText);
         if (xml != nullptr)
             icon = juce::Drawable::createFromSVG (*xml);
+
+        if (icon == nullptr)
+            juce::Logger::writeToLog ("[surface] SVG resource failed to parse: " + resourceName);
+
+        break;
     }
 
-    return icons.emplace (name, std::move (icon)).first->second.get();
+    if (icon == nullptr)
+        juce::Logger::writeToLog ("[surface] SVG icon resource is missing: " + identifier);
+
+    return icons.emplace (cacheKey, std::move (icon)).first->second.get();
 }
 
 void drawBundledIcon (juce::Graphics& g, const juce::String& name, juce::Rectangle<float> bounds)
 {
     if (auto* icon = bundledIcon (name))
+    {
         icon->drawWithin (g, bounds, juce::RectanglePlacement::centred
                                        | juce::RectanglePlacement::onlyReduceInSize, 1.0f);
+        return;
+    }
+
+    const auto fallback = bounds.reduced (3.0f);
+    g.setColour (SCol::muted);
+    g.drawRoundedRectangle (fallback, juce::jmin (4.0f, fallback.getHeight() * 0.25f), 1.5f);
+    g.drawLine (fallback.getX() + 4.0f, fallback.getCentreY(),
+                fallback.getRight() - 4.0f, fallback.getCentreY(), 1.5f);
 }
 
 const AccentPreset accentPresets[numAccentPresets] =
@@ -295,6 +362,7 @@ void AppConfig::load()
     lastTab = file.getIntValue ("lastTab", 0);
     lastSessionFile = file.getValue ("lastSessionFile", {});
     animationsOn = file.getBoolValue ("animationsOn", true);
+    showHoverHints = file.getBoolValue ("showHoverHints", true);
     welcomeSeen = file.getBoolValue ("welcomeSeen", false);
     keyboardVisible = file.getBoolValue ("showKeyboard", true);
     sidebarCollapsed = file.getBoolValue ("sidebarCollapsed", false);
@@ -325,6 +393,7 @@ void AppConfig::save()
     file.setValue ("lastTab", lastTab);
     file.setValue ("lastSessionFile", lastSessionFile);
     file.setValue ("animationsOn", animationsOn);
+    file.setValue ("showHoverHints", showHoverHints);
     file.setValue ("welcomeSeen", welcomeSeen);
     file.setValue ("keyboardVisible", keyboardVisible);
     file.setValue ("showKeyboard", keyboardVisible);
@@ -498,10 +567,47 @@ void SurfaceLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& bu
 {
     const bool on = button.getToggleState();
     const auto onColour = juce::Colours::white;
+    const auto text = button.getButtonText().trim().toLowerCase();
+    juce::String iconName;
+
+    if (text.contains ("scan"))                         iconName = "rescan";
+    else if (text == "save")                            iconName = "save";
+    else if (text.startsWith ("save as"))               iconName = "save-as";
+    else if (text == "open" || text.startsWith ("load")) iconName = "open";
+    else if (text.contains ("delete"))                  iconName = "delete";
+    else if (text.contains ("duplicate"))               iconName = "duplicate";
+    else if (text.contains ("learn"))                   iconName = "learn";
+    else if (text.contains ("panic"))                   iconName = "panic";
+    else if (text.contains ("colour") || text.contains ("color")) iconName = "colour";
+    else if (text.contains ("inspector"))               iconName = "inspector";
+    else if (text == "edit" || text == "done")         iconName = text == "done" ? "done" : "edit";
+    else if (text.contains ("tap"))                     iconName = "tap";
+    else if (text.startsWith ("+"))                     iconName = "add";
+    else if (text.contains ("remove") || text.contains ("clear")) iconName = "remove";
 
     g.setFont (getTextButtonFont (button, button.getHeight()));
     g.setColour (on ? onColour : button.findColour (juce::TextButton::textColourOffId));
-    g.drawFittedText (button.getButtonText(), button.getLocalBounds().reduced (6, 0),
+
+    auto textBounds = button.getLocalBounds().reduced (6, 0);
+
+    if (iconName.isNotEmpty())
+    {
+        const int iconSize = juce::jmin (16, button.getHeight() - 8);
+
+        if (button.getWidth() < 68)
+        {
+            drawBundledIcon (g, iconName, button.getLocalBounds().toFloat().withSizeKeepingCentre (
+                (float) iconSize, (float) iconSize));
+            return;
+        }
+
+        drawBundledIcon (g, iconName, { (float) textBounds.getX() + 1.0f,
+                                       (float) textBounds.getCentreY() - iconSize * 0.5f,
+                                       (float) iconSize, (float) iconSize });
+        textBounds.removeFromLeft (iconSize + 6);
+    }
+
+    g.drawFittedText (button.getButtonText(), textBounds,
                       juce::Justification::centred, 1);
 }
 
@@ -793,6 +899,9 @@ void HeaderBar::mouseMove (const juce::MouseEvent& e)
         hoverMenu = found;
         repaint();
     }
+
+    static const char* hints[] { "File menu", "Edit menu", "View menu", "Help menu" };
+    setTooltip (juce::isPositiveAndBelow (found, 4) ? juce::String (hints[found]) : juce::String());
 }
 
 void HeaderBar::mouseExit (const juce::MouseEvent&)
@@ -802,6 +911,7 @@ void HeaderBar::mouseExit (const juce::MouseEvent&)
         hoverMenu = -1;
         repaint();
     }
+    setTooltip ({});
 }
 
 void HeaderBar::mouseDown (const juce::MouseEvent& e)
@@ -900,6 +1010,26 @@ void NavSidebar::paint (juce::Graphics& g)
         }
     }
 
+    if (! collapsed)
+    {
+        const auto bounds = juce::Rectangle<float> (8.0f,
+                                                     (float) toggleBounds().getY() - 68.0f,
+                                                     (float) getWidth() - 16.0f, 58.0f);
+        g.setColour (SCol::surface);
+        g.fillRoundedRectangle (bounds, 10.0f);
+        g.setColour (SCol::text);
+        g.setFont (uiFont (12.0f, true));
+        g.drawText ("Phone controller", bounds.getX() + 12.0f, bounds.getY() + 6.0f,
+                    bounds.getWidth() - 24.0f, 19.0f, juce::Justification::centredLeft);
+        g.setColour (phoneConnected ? SCol::success : SCol::muted);
+        g.fillEllipse (bounds.getX() + 12.0f, bounds.getY() + 34.0f, 8.0f, 8.0f);
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.0f));
+        g.drawText (phoneConnected ? "Connected" : "Not connected",
+                    bounds.getX() + 26.0f, bounds.getY() + 28.0f,
+                    bounds.getWidth() - 36.0f, 20.0f, juce::Justification::centredLeft);
+    }
+
     const auto tb = toggleBounds();
     g.setColour (SCol::muted);
     const float cx = collapsed ? (float) tb.getCentreX() : (float) tb.getX() + 20.0f;
@@ -926,6 +1056,25 @@ void NavSidebar::mouseMove (const juce::MouseEvent& e)
         hover = found;
         repaint();
     }
+
+    static const char* hints[] { "Build and arrange your controller widgets.",
+                                 "Mix and adjust your audio channels.",
+                                 "Connect devices and route audio or MIDI.",
+                                 "Configure devices, plugins, and appearance." };
+    if (juce::isPositiveAndBelow (found, 4))
+        setTooltip (hints[found]);
+    else if (! collapsed && juce::Rectangle<int> (8, getHeight() - 112, getWidth() - 16, 58).contains (e.getPosition()))
+        setTooltip ("See whether the Surface phone controller is connected.");
+    else
+        setTooltip ({});
+
+    static const char* hints[] { "Performance controls", "Mixer", "Plugin routing", "Settings" };
+    juce::String hintText;
+    if (juce::isPositiveAndBelow (found, 4))
+        hintText = hints[found];
+    else if (toggleBounds().contains (e.getPosition()))
+        hintText = "Collapse or expand navigation";
+    setTooltip (hintText);
 }
 
 void NavSidebar::mouseExit (const juce::MouseEvent&)
@@ -935,6 +1084,7 @@ void NavSidebar::mouseExit (const juce::MouseEvent&)
         hover = -1;
         repaint();
     }
+    setTooltip ({});
 }
 
 void NavSidebar::mouseDown (const juce::MouseEvent& e)
@@ -966,14 +1116,17 @@ StatusBar::StatusBar()
     setInterceptsMouseClicks (false, false);
 }
 
-void StatusBar::setState (const juce::String& leftText, const juce::String& rightText, bool midiActivity)
+void StatusBar::setState (const juce::String& leftText, const juce::String& rightText,
+                          bool midiActivity, const juce::String& contextualHint)
 {
-    if (left == leftText && right == rightText && midi == midiActivity)
+    if (left == leftText && right == rightText && midi == midiActivity
+        && hoverHint == contextualHint)
         return;
 
     left = leftText;
     right = rightText;
     midi = midiActivity;
+    hoverHint = contextualHint;
     repaint();
 }
 
@@ -981,21 +1134,28 @@ void StatusBar::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::panel);
 
-    g.setColour (SCol::border);
-    g.fillRect (0, 0, getWidth(), 1);
-
     g.setColour (SCol::muted);
-    g.setFont (uiFont (12.0f));
-    g.drawText (left, 14, 0, 700, getHeight(), juce::Justification::centredLeft);
+    g.setFont (uiFont (11.5f));
+    const int leftWidth = juce::jlimit (240, 480, getWidth() - 800);
+    g.drawText (left, 14, 0, leftWidth, getHeight(), juce::Justification::centredLeft, true);
 
-    const int textWidth = juce::jmin (360, (int) right.length() * 7 + 12);
-    const int textX = getWidth() - textWidth - 12;
+    const int hintWidth = juce::jlimit (220, 380, getWidth() / 4);
+    const int hintX = getWidth() - hintWidth - 14;
+    const int textX = leftWidth + 26;
+    const int textWidth = juce::jmax (130, hintX - textX - 22);
 
     g.setColour (midi ? SCol::primary : SCol::secondary);
     g.fillEllipse ((float) textX - 16.0f, (float) getHeight() * 0.5f - 4.0f, 8.0f, 8.0f);
 
     g.setColour (SCol::muted);
-    g.drawText (right, textX, 0, textWidth, getHeight(), juce::Justification::centredLeft);
+    g.drawText (right, textX, 0, textWidth, getHeight(), juce::Justification::centredLeft, true);
+
+    if (hoverHint.isNotEmpty())
+    {
+        g.setColour (SCol::text);
+        g.drawText (hoverHint, hintX, 0, hintWidth, getHeight(),
+                    juce::Justification::centredRight, true);
+    }
 }
 
 //==============================================================================
@@ -1095,10 +1255,9 @@ void WelcomeDialog::paint (juce::Graphics& g)
     g.fillAll (juce::Colours::black.withAlpha (0.55f));
 
     const juce::Rectangle<int> card (380, 190, 520, 420);
+    drawSoftShadow (g, card.toFloat(), 12.0f);
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (card.toFloat(), 12.0f);
-    g.setColour (SCol::border);
-    g.drawRoundedRectangle (card.toFloat().reduced (0.5f), 12.0f, 1.0f);
 
     g.setColour (SCol::text);
     g.setFont (uiFont (20.0f, true));
@@ -1114,10 +1273,9 @@ void WelcomeDialog::paint (juce::Graphics& g)
     {
         const bool on = (i == 0) == light;
         const auto r = (i == 0) ? lightRect : darkRect;
+        drawSoftShadow (g, r.toFloat(), 10.0f);
         g.setColour (on ? SCol::primary : SCol::surface);
         g.fillRoundedRectangle (r.toFloat(), 10.0f);
-        g.setColour (on ? SCol::primary : SCol::border);
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 10.0f, 1.0f);
         g.setColour (on ? juce::Colours::white : SCol::text);
         g.setFont (uiFont (13.0f, true));
         g.drawText (i == 0 ? "Light" : "Dark", r, juce::Justification::centred);
@@ -1132,10 +1290,9 @@ void WelcomeDialog::paint (juce::Graphics& g)
     {
         const bool on = (i == 0) ? ! starterLayout : starterLayout;
         const auto r = (i == 0) ? emptyRect : starterRect;
+        drawSoftShadow (g, r.toFloat(), 8.0f);
         g.setColour (on ? SCol::primary.withAlpha (0.18f) : SCol::surface);
         g.fillRoundedRectangle (r.toFloat(), 8.0f);
-        g.setColour (on ? SCol::primary : SCol::border);
-        g.drawRoundedRectangle (r.toFloat().reduced (0.5f), 8.0f, 1.0f);
         g.setColour (on ? SCol::primary : SCol::text);
         g.setFont (uiFont (12.5f, true));
         g.drawText (i == 0 ? "Start with an empty rig" : "Load a starter layout", r,
@@ -1296,7 +1453,7 @@ void GraphView::showAddMenu (juce::Point<int> screenPosition)
         juce::String error;
 
         if (safe->engine.addPlugin (list[index], error) < 0)
-            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                     "Could not load device",
                                                     error.isNotEmpty() ? error
                                                                        : juce::String ("Unknown error"));
@@ -1602,6 +1759,13 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
     const auto area = bounds.toFloat();
     const bool bypassed = node.bypassed.load();
 
+    if (selected)
+    {
+        g.setColour (SCol::primary.withAlpha (0.12f));
+        g.fillRoundedRectangle (area.expanded (3.0f), 9.0f);
+    }
+
+    drawSoftShadow (g, area, 7.0f);
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (area, 7.0f);
 
@@ -1609,9 +1773,6 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
     g.setColour (bypassed ? SCol::accent.withAlpha (0.05f)
                           : SCol::accent.withAlpha (selected ? 0.32f : 0.16f));
     g.fillRoundedRectangle (area.withHeight (24.0f), 7.0f);
-
-    g.setColour (SCol::line);
-    g.drawRoundedRectangle (area, 7.0f, selected ? 1.6f : 1.0f);
 
     g.setColour (bypassed ? SCol::dim : SCol::text);
     g.setFont (uiFont (13.0f, true));
@@ -1737,6 +1898,7 @@ void GraphView::mouseDrag (const juce::MouseEvent& e)
         cableEnd = e.getPosition();
         repaint();
     }
+    setTooltip ({});
 }
 
 void GraphView::mouseUp (const juce::MouseEvent& e)
@@ -1931,10 +2093,9 @@ void ChannelStrip::paint (juce::Graphics& g)
 {
     const auto area = getLocalBounds();
 
+    drawSoftShadow (g, area.toFloat(), 10.0f);
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (area.toFloat(), 10.0f);
-    g.setColour (SCol::border);
-    g.drawRoundedRectangle (area.toFloat().reduced (0.5f), 10.0f, 1.0f);
 
     g.setColour (SCol::text);
     g.setFont (uiFont (12.5f, true));
@@ -2306,8 +2467,6 @@ void PadButton::paint (juce::Graphics& g)
 
     g.setColour (active ? SCol::accentDim : SCol::panelAlt);
     g.fillRoundedRectangle (area, 6.0f);
-    g.setColour (active ? SCol::accent : SCol::line);
-    g.drawRoundedRectangle (area, 6.0f, 1.0f);
 
     g.setColour (active ? SCol::text : SCol::dim);
     g.setFont (uiFont (12.0f, true));
@@ -2809,7 +2968,7 @@ void VisualView::makeDefaultWidgets()
         knob.value = knobValues[i];
         knob.label = knobNames[i];
         knob.overrideColour = faderColours[i];
-        knob.bounds = { 4 + i * 120, 292, 80, 76 };
+        knob.bounds = { 10 + i * 98, 292, 80, 76 };
         widgets.push_back (knob);
     }
 }
@@ -3024,8 +3183,17 @@ void VisualView::resetWidgets()
 void VisualView::setEditMode (bool shouldEdit)
 {
     editMode = shouldEdit;
-    animating = true;
-    startTimerHz (60);
+    animating = AppConfig::get().animationsOn;
+
+    if (animating)
+        startTimerHz (60);
+    else
+    {
+        inspectorSlide = editMode ? 1.0f : 0.0f;
+        pressGlow = 0.0f;
+        startTimerHz (30);
+    }
+
     editButton.setButtonText (editMode ? "Done" : "Edit");
     editButton.setColour (juce::TextButton::buttonColourId,
                           editMode ? SCol::accentDim : SCol::panelAlt);
@@ -3225,6 +3393,15 @@ void VisualView::rebuildParameterList()
 
     if (widget != nullptr && widget->paramIndex >= 0)
         parameterBox.setSelectedId (widget->paramIndex + 1, juce::dontSendNotification);
+}
+void VisualView::mouseMove (const juce::MouseEvent& e)
+{
+    if (inspectorOpen && phoneRow.contains (e.getPosition()))
+        setTooltip ("Include this fader, knob, or button in the connected Surface phone-controller layout.");
+    else if (editMode && canvasArea.contains (e.getPosition()))
+        setTooltip ("Drag to move; drag the lower-right handle to resize. Right-click for widget actions.");
+    else
+        setTooltip ({});
 }
 
 int VisualView::widgetAt (juce::Point<int> position) const
@@ -3508,6 +3685,7 @@ void VisualView::syncFromPlugin()
 void VisualView::timerCallback()
 {
     engine.pumpMidiEvents();
+
     syncFromPlugin();
 
     // smoothed display values for MIDI / phone moves (never delays the real value)
@@ -3536,6 +3714,18 @@ void VisualView::timerCallback()
 
     if (displayMoved)
         repaint (canvasArea);
+    if (animating && ! AppConfig::get().animationsOn)
+    {
+        inspectorSlide = editMode ? 1.0f : 0.0f;
+        animating = false;
+        pressGlow = 0.0f;
+        resized();
+        repaint();
+    }
+
+    if (! AppConfig::get().animationsOn)
+        pressGlow = 0.0f;
+
     if (animating)
     {
         const float target = editMode ? 1.0f : 0.0f;
@@ -3751,7 +3941,7 @@ void VisualView::paintInspector (juce::Graphics& g)
         const bool on = widget != nullptr && widget->showOnPhone;
         g.setColour (SCol::text);
         g.setFont (uiFont (12.5f));
-        g.drawText ("Show on phone", x, phoneRow.getY(), 180, phoneRow.getHeight(),
+        g.drawText ("Send to phone controller", x, phoneRow.getY(), 210, phoneRow.getHeight(),
                     juce::Justification::centredLeft);
 
         const auto pill = juce::Rectangle<float> ((float) phoneRow.getRight() - 40.0f,
@@ -4400,9 +4590,9 @@ void VisualView::mouseUp (const juce::MouseEvent&)
     if (pressedWidget >= 0)
     {
         pressedWidget = -1;
-        pressGlow = 1.0f;
+        pressGlow = AppConfig::get().animationsOn ? 1.0f : 0.0f;
 
-        if (! animating)
+        if (pressGlow > 0.0f && ! animating)
             startTimerHz (30);
 
         repaint (canvasArea);
@@ -4720,7 +4910,7 @@ void DeviceBrowser::addRow (int row)
 
     if (engine.addPlugin (types[filtered[(size_t) row]], error) < 0)
     {
-        juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                 "Could not load device",
                                                 error.isNotEmpty() ? error
                                                                    : juce::String ("Unknown error"));
@@ -4802,10 +4992,13 @@ PluginWindow::PluginWindow (const juce::String& name, juce::AudioProcessorEditor
     : DocumentWindow (name, SCol::panel, DocumentWindow::closeButton
                                                | DocumentWindow::minimiseButton
                                                | DocumentWindow::maximiseButton),
+      pluginEditor (editor),
       placementKey (name.retainCharacters ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_()"))
 {
     setUsingNativeTitleBar (true);
     setContentOwned (editor, true);
+    naturalEditorWidth = editor != nullptr ? editor->getWidth() : 0;
+    naturalEditorHeight = editor != nullptr ? editor->getHeight() : 0;
 
     // always resizable, so the user can drag the window smaller if a plugin is huge
     setResizable (true, false);
@@ -4935,10 +5128,14 @@ void PluginWindow::fitToWorkArea (bool centreIfUnplaced)
     // logical pixels, so this already accounts for the system scaling
     const auto area = display->userBounds.toNearestInt();
 
-    // NEVER resize the window to the screen here. DocumentWindow resizes its
-    // content when the window shrinks, and an editor that enforces its own size
-    // inside resized() then loops forever - which is exactly what KORG's editor
-    // does. We only move the window so its title bar is reachable.
+    if (fitToScreen && pluginEditor != nullptr)
+    {
+        appliedEditorScale = fitScaleForCurrentDisplay();
+        pluginEditor->setScaleFactor (appliedEditorScale);
+    }
+
+    // Scale only oversized plugin editors; never force DocumentWindow to resize
+    // plugin content, which can loop for editors that enforce their own size.
     const int width = getWidth();
     const int height = getHeight();
 
@@ -4952,8 +5149,43 @@ void PluginWindow::fitToWorkArea (bool centreIfUnplaced)
 
     if (width > area.getWidth() || height > area.getHeight())
         juce::Logger::writeToLog ("[surface] plugin window " + juce::String (width) + "x"
-                                  + juce::String (height) + " is larger than the work area "
-                                  + area.toString() + "; left at natural size");
+                                  + juce::String (height) + " still exceeds the work area "
+                                  + area.toString());
+}
+
+float PluginWindow::fitScaleForCurrentDisplay() const
+{
+    auto& displays = juce::Desktop::getInstance().getDisplays();
+    auto* display = displays.getDisplayForRect (getBounds());
+
+    if (display == nullptr)
+        display = displays.getDisplayForPoint (juce::Desktop::getInstance().getMousePosition());
+
+    if (display == nullptr)
+        display = displays.getPrimaryDisplay();
+
+    if (display == nullptr || naturalEditorWidth <= 0 || naturalEditorHeight <= 0)
+        return 1.0f;
+
+    const auto area = display->userBounds.toNearestInt();
+    const float availableWidth = (float) juce::jmax (1, area.getWidth() - 24);
+    const float availableHeight = (float) juce::jmax (1, area.getHeight() - 72);
+    const float scale = juce::jmin (availableWidth / (float) naturalEditorWidth,
+                                    availableHeight / (float) naturalEditorHeight);
+    return juce::jlimit (0.25f, 1.0f, scale);
+}
+
+void PluginWindow::setFitToScreen (bool shouldFit)
+{
+    fitToScreen = shouldFit;
+
+    if (pluginEditor != nullptr)
+    {
+        appliedEditorScale = shouldFit ? fitScaleForCurrentDisplay() : 1.0f;
+        pluginEditor->setScaleFactor (appliedEditorScale);
+    }
+
+    clampInsideWorkArea();
 }
 
 //==============================================================================
@@ -4982,6 +5214,61 @@ const char* settingsSectionBlurb (int s)
     return lines[juce::jlimit (0, 7, s)];
 }
 } // namespace
+
+void ShortcutsPanel::paint (juce::Graphics& g)
+{
+    struct Shortcut
+    {
+        const char* action;
+        const char* keys;
+    };
+
+    const Shortcut groups[][5] {
+        { { "Save", "Ctrl + S" }, { "Save as", "Ctrl + Shift + S" }, { "Open session", "Ctrl + O" },
+          { "New session", "Ctrl + N" }, { "Quit", "Ctrl + Q" } },
+        { { "Visual", "Ctrl + 1" }, { "Mix", "Ctrl + 2" }, { "Wiring", "Ctrl + 3" },
+          { "Settings", "Ctrl + 4" }, { "Help", "F1 or ?" } },
+        { { "Add plugin", "Ctrl + P" }, { "Edit layout", "Ctrl + E" }, { "Duplicate node", "Ctrl + D" },
+          { "Metronome", "Space" }, { "Close / exit edit", "Escape" } }
+    };
+    const char* headings[] { "SESSIONS", "WORKSPACES", "CONTROLS" };
+    const float gap = 14.0f;
+    const float cardWidth = (getWidth() - gap * 2.0f) / 3.0f;
+    const float cardHeight = (float) getHeight();
+
+    for (int group = 0; group < 3; ++group)
+    {
+        const float x = group * (cardWidth + gap);
+        juce::Rectangle<float> card (x, 0.0f, cardWidth, cardHeight);
+        g.setColour (SCol::surface);
+        g.fillRoundedRectangle (card, 14.0f);
+        g.setColour (SCol::text);
+        g.setFont (uiFont (12.0f, true));
+        g.drawText (headings[group], card.reduced (16.0f).removeFromTop (34.0f),
+                    juce::Justification::centredLeft);
+
+        float y = 54.0f;
+        for (const auto& shortcut : groups[group])
+        {
+            const float availableWidth = cardWidth - 32.0f;
+            const float keyWidth = juce::jmin (125.0f,
+                (float) uiFont (9.5f, true).getStringWidth (shortcut.keys) + 16.0f);
+            const juce::Rectangle<float> key (x + cardWidth - 16.0f - keyWidth,
+                                              y + 7.0f, keyWidth, 26.0f);
+
+            g.setColour (SCol::text);
+            g.setFont (uiFont (11.5f));
+            g.drawText (shortcut.action, (int) x + 16, (int) y, (int) (availableWidth - keyWidth - 8.0f), 40,
+                        juce::Justification::centredLeft, true);
+            g.setColour (SCol::bg);
+            g.fillRoundedRectangle (key, 7.0f);
+            g.setColour (SCol::muted);
+            g.setFont (uiFont (9.5f, true));
+            g.drawText (shortcut.keys, key.toNearestInt(), juce::Justification::centred);
+            y += 74.0f;
+        }
+    }
+}
 
 SettingsView::SettingsView (Engine& e)
     : engine (e), audio (e.deviceManager(), 0, 2, 0, 2, false, false, true, false)
@@ -5059,6 +5346,7 @@ SettingsView::SettingsView (Engine& e)
         AppConfig::get().save();
     };
     addChildComponent (autoMidiInputs);
+    autoMidiInputs.setTooltip ("When enabled, newly available MIDI inputs are activated automatically the next time Surface starts.");
 
     panicButton.setColour (juce::TextButton::buttonColourId, SCol::danger);
     panicButton.setColour (juce::TextButton::textColourOffId, juce::Colours::white);
@@ -5145,6 +5433,7 @@ SettingsView::SettingsView (Engine& e)
         AppConfig::get().save();
     };
     addChildComponent (scanAtLaunch);
+    scanAtLaunch.setTooltip ("Scans configured plugin folders each time Surface starts. Turn this off to reduce startup time.");
 
     pluginOnTop.setClickingTogglesState (true);
     pluginOnTop.onClick = [this]
@@ -5156,13 +5445,18 @@ SettingsView::SettingsView (Engine& e)
             onPluginOnTopChanged();
     };
     addChildComponent (pluginOnTop);
+    pluginOnTop.setTooltip ("Keeps plugin editor windows above the Surface window.");
 
     fitPluginWindows.setClickingTogglesState (true);
     fitPluginWindows.onClick = [this]
     {
         AppConfig::get().fitPluginWindows = fitPluginWindows.getToggleState();
         AppConfig::get().save();
+
+        if (onPluginFitChanged)
+            onPluginFitChanged();
     };
+    fitPluginWindows.setTooltip ("Only reduces editors that exceed the current display's usable area.");
     addChildComponent (fitPluginWindows);
 
     pluginPathBox.onChange = [this] {};
@@ -5209,6 +5503,7 @@ SettingsView::SettingsView (Engine& e)
         AppConfig::get().save();
         applyAppearance();
     };
+    lightModeToggle.setTooltip ("Switches the app surfaces and Windows titlebar between light and dark.");
     addChildComponent (lightModeToggle);
 
     animationsToggle.setClickingTogglesState (true);
@@ -5217,7 +5512,19 @@ SettingsView::SettingsView (Engine& e)
         AppConfig::get().animationsOn = animationsToggle.getToggleState();
         AppConfig::get().save();
     };
+    animationsToggle.setButtonText ("Interface transitions and motion");
+    animationsToggle.setTooltip ("Turn off nonessential movement for reduced motion.");
     addChildComponent (animationsToggle);
+
+    hoverHintsToggle.setClickingTogglesState (true);
+    hoverHintsToggle.setToggleState (AppConfig::get().showHoverHints, juce::dontSendNotification);
+    hoverHintsToggle.onClick = [this]
+    {
+        AppConfig::get().showHoverHints = hoverHintsToggle.getToggleState();
+        AppConfig::get().save();
+    };
+    hoverHintsToggle.setTooltip ("Show a short explanation for the control under your pointer in the bottom status bar.");
+    addChildComponent (hoverHintsToggle);
 
     for (int r = 0; r < Theme::numRoles; ++r)
     {
@@ -5340,7 +5647,7 @@ SettingsView::SettingsView (Engine& e)
             juce::String error;
 
             if (! Theme::exportTheme (Theme::isLight(), file, error))
-                juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                         "Export theme", error);
         });
     };
@@ -5368,7 +5675,7 @@ SettingsView::SettingsView (Engine& e)
 
             if (! Theme::importTheme (Theme::isLight(), file, error))
             {
-                juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                         "Import theme", error);
                 return;
             }
@@ -5408,15 +5715,6 @@ SettingsView::SettingsView (Engine& e)
     addChildComponent (sessionInfo);
 
     // shortcuts / about ----------------------------------------------------
-    shortcutsInfo.setFont (uiFont (12.5f));
-    shortcutsInfo.setColour (juce::Label::textColourId, SCol::text);
-    shortcutsInfo.setJustificationType (juce::Justification::topLeft);
-    shortcutsInfo.setText ("Ctrl+S  Save          Ctrl+Shift+S  Save as          Ctrl+O  Open\n"
-                           "Ctrl+N  New session          Space  Start / stop metronome\n"
-                           "Ctrl+1  Visual          Ctrl+2  Mix          Ctrl+3  Wiring          Ctrl+4  Settings\n"
-                           "Ctrl+P  Add plugin          Ctrl+E  Edit layout          F1 or ?  This page\n"
-                           "Escape  Close dialog / leave edit mode          Ctrl+Q  Quit",
-                           juce::dontSendNotification);
     addChildComponent (shortcutsInfo);
 
     versionInfo.setFont (uiFont (12.5f));
@@ -5478,7 +5776,8 @@ void SettingsView::showSection (int index)
              &panicButton, &clearMidiMappings, &midiMonitor, &midiMapInfo,
              &pluginInfo, &scan, &clearPlugins, &scanAtLaunch, &pluginOnTop, &fitPluginWindows,
              &pluginPathBox, &addPluginPath, &removePluginPath,
-             &lightModeToggle, &animationsToggle, &resetAllRoles, &exportThemeButton, &importThemeButton,
+             &lightModeToggle, &animationsToggle, &hoverHintsToggle,
+             &resetAllRoles, &exportThemeButton, &importThemeButton,
              &save, &saveAs, &load, &fresh, &sessionInfo,
              &shortcutsInfo, &versionInfo, &openDataFolder, &openLog, &resetData })
         c->setVisible (section != routingSection
@@ -5504,7 +5803,7 @@ void SettingsView::showSection (int index)
 
     const bool appearance = section == appearanceSection;
 
-    for (auto* c : std::initializer_list<juce::Component*> { &lightModeToggle, &animationsToggle,
+    for (auto* c : std::initializer_list<juce::Component*> { &lightModeToggle, &animationsToggle, &hoverHintsToggle,
                                                              &resetAllRoles, &exportThemeButton, &importThemeButton })
         c->setVisible (appearance);
 
@@ -5550,6 +5849,7 @@ void SettingsView::refreshRoleRows()
 
     lightModeToggle.setToggleState (light, juce::dontSendNotification);
     animationsToggle.setToggleState (AppConfig::get().animationsOn, juce::dontSendNotification);
+    hoverHintsToggle.setToggleState (AppConfig::get().showHoverHints, juce::dontSendNotification);
 }
 
 void SettingsView::commitRoleHex (int role)
@@ -5571,6 +5871,9 @@ void SettingsView::commitRoleHex (int role)
         restyleTree (*top);
     refreshRoleRows();
     repaint();
+
+    if (onThemeChanged)
+        onThemeChanged();
 }
 
 void SettingsView::resetAppData()
@@ -5643,6 +5946,9 @@ void SettingsView::applyAppearance()
 
     refreshRoleRows();
     repaint();
+
+    if (onThemeChanged)
+        onThemeChanged();
 }
 
 void SettingsView::rebuildMidiInputs()
@@ -5782,10 +6088,9 @@ void SettingsView::paint (juce::Graphics& g)
 
     // sub-navigation card
     const juce::Rectangle<float> navCard (16.0f, 16.0f, 190.0f, (float) juce::jmax (240, getHeight() - 32));
+    drawSoftShadow (g, navCard, 10.0f);
     g.setColour (SCol::panel);
     g.fillRoundedRectangle (navCard, 10.0f);
-    g.setColour (SCol::border);
-    g.drawRoundedRectangle (navCard.reduced (0.5f), 10.0f, 1.0f);
 
     for (int i = 0; i < numSections; ++i)
     {
@@ -5909,7 +6214,8 @@ void SettingsView::resized()
     resetAllRoles.setBounds (250, 486, 100, 28);
     exportThemeButton.setBounds (360, 486, 120, 28);
     importThemeButton.setBounds (490, 486, 120, 28);
-    animationsToggle.setBounds (250, 526, 280, 24);
+    animationsToggle.setBounds (250, 526, 340, 24);
+    hoverHintsToggle.setBounds (250, 560, 440, 24);
 
     // session
     sessionInfo.setBounds (250, 112, 740, 22);
@@ -5923,7 +6229,7 @@ void SettingsView::resized()
         routing->setBounds (226, 96, juce::jmax (400, getWidth() - 256), juce::jmax (200, getHeight() - 112));
 
     // shortcuts / about
-    shortcutsInfo.setBounds (250, 116, 740, 180);
+    shortcutsInfo.setBounds (250, 116, 740, 480);
     versionInfo.setBounds (250, 112, 740, 110);
     audioHint.setBounds (250, 78, juce::jmax (400, getWidth() - 300), 22);
     openDataFolder.setBounds (250, 240, 140, 30);
@@ -5941,6 +6247,25 @@ void SettingsView::mouseDown (const juce::MouseEvent& e)
             return;
         }
     }
+}
+
+void SettingsView::mouseMove (const juce::MouseEvent& e)
+{
+    for (int i = 0; i < numSections; ++i)
+    {
+        if (juce::Rectangle<int> (26, 30 + i * 40, 170, 34).contains (e.getPosition()))
+        {
+            setTooltip (settingsSectionBlurb (i));
+            return;
+        }
+    }
+
+    setTooltip ({});
+}
+
+void SettingsView::mouseExit (const juce::MouseEvent&)
+{
+    setTooltip ({});
 }
 
 void SettingsView::timerCallback()
@@ -5981,7 +6306,7 @@ MetronomeView::MetronomeView (Engine& e)
             return;
 
         if (! engine.deleteMetronomeStyle (names[index]))
-            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
                                                     "Built-in style",
                                                     "The built-in style cannot be deleted.");
 
@@ -6044,10 +6369,18 @@ MetronomeView::MetronomeView (Engine& e)
                                     / (double) (tapTimes.size() - 1);
 
             if (interval > 50.0 && interval < 2000.0)
+            {
                 engine.setBpm (60000.0 / interval);
+                bpm.setValue (engine.getBpm(), juce::dontSendNotification);
+            }
         }
     };
     addAndMakeVisible (tapTempo);
+    tapTempo.setTooltip ("Tap several times to set the tempo.");
+    clickVolume.setTooltip ("Set the volume of the main metronome click.");
+    patternVolume.setTooltip ("Set the volume of the optional rhythm pattern.");
+    followClock.setTooltip ("Use incoming MIDI clock to follow an external tempo.");
+    sendClock.setTooltip ("Send Surface's MIDI clock to the selected MIDI output.");
 
     countInBox.addItem ("Off", 1);
     countInBox.addItem ("1 bar", 2);
@@ -6169,7 +6502,7 @@ void MetronomeView::promptAddStyle()
                 if (! safe->engine.addMetronomeStyle (safe->pendingName, safe->pendingClick,
                                                        patternFc.getResult(), error))
                 {
-                    juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                    juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                             "Could not add the style", error);
                     return;
                 }
@@ -6191,10 +6524,12 @@ void MetronomeView::paint (juce::Graphics& g)
         g.setFont (uiFont (13.0f, true));
         g.drawText ("Metronome", 8, 2, 100, 20, juce::Justification::centredLeft);
         g.setColour (SCol::muted);
-        g.setFont (uiFont (11.0f));
+        g.setFont (uiFont (11.5f));
         g.drawText ("Tempo", 8, 68, 64, 22, juce::Justification::centredLeft);
-        g.drawText ("Click", 8, 102, 82, 22, juce::Justification::centredLeft);
-        g.drawText ("Pattern", 300, 102, 80, 22, juce::Justification::centredLeft);
+        const int rightColumn = getWidth() / 2 + 8;
+        g.drawText ("Click volume", 8, 98, rightColumn - 20, 20, juce::Justification::centredLeft);
+        g.drawText ("Pattern volume", rightColumn, 98, getWidth() - rightColumn - 8, 20,
+                    juce::Justification::centredLeft);
         g.drawText ("Count-in", 8, 136, 76, 22, juce::Justification::centredLeft);
         return;
     }
@@ -6219,8 +6554,11 @@ void MetronomeView::resized()
         spacing.setBounds (290, 32, juce::jmax (120, width - 298), 26);
         bpm.setBounds (76, 66, juce::jmax (150, width - 180), 26);
         tapTempo.setBounds (width - 92, 66, 84, 26);
-        clickVolume.setBounds (82, 100, juce::jmax (120, width / 2 - 92), 26);
-        patternVolume.setBounds (380, 100, juce::jmax (120, width - 388), 26);
+        const int gap = 18;
+        const int columnWidth = juce::jmax (190, (width - 16 - gap) / 2);
+        const int rightColumn = 8 + columnWidth + gap;
+        clickVolume.setBounds (8, 118, columnWidth, 26);
+        patternVolume.setBounds (rightColumn, 118, juce::jmax (190, width - rightColumn - 8), 26);
         countInBox.setBounds (84, 134, 124, 26);
         followClock.setBounds (220, 134, 196, 26);
         sendClock.setBounds (426, 134, juce::jmax (120, width - 434), 26);
@@ -6322,6 +6660,8 @@ MainComponent::MainComponent (Engine& e)
     visualView->onOpenEditor = [this] (int nodeId) { openPluginEditor (nodeId); };
     visualView->onLayoutChanged = [this]
     {
+        sessionModified = true;
+
         if (link == nullptr)
             return;
 
@@ -6352,9 +6692,25 @@ MainComponent::MainComponent (Engine& e)
         for (auto& entry : pluginWindows)
             entry.second->setAlwaysOnTop (onTop);
     };
+    settingsView->onPluginFitChanged = [this]
+    {
+        const bool fit = AppConfig::get().fitPluginWindows;
+
+        for (auto& entry : pluginWindows)
+            entry.second->setFitToScreen (fit);
+    };
+    settingsView->onThemeChanged = [this]
+    {
+        if (auto* host = dynamic_cast<WindowHost*> (getTopLevelComponent()))
+            host->setWindowLightTheme (AppConfig::get().lightMode);
+    };
     stage.addChildComponent (*settingsView);
 
-    engine.onGraphChanged = [this] { refreshAll(); };
+    engine.onGraphChanged = [this]
+    {
+        sessionModified = true;
+        refreshAll();
+    };
 
     // MIDI Surface link (LINK-PROTOCOL v1)
     link = std::make_unique<AndroidLink>();
@@ -6706,7 +7062,7 @@ void MainComponent::openPluginEditor (int nodeId)
     if (pluginNode == nullptr || pluginNode->getInstance() == nullptr)
     {
         pluginWindows.erase (nodeId);
-        juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
                                                 "No editor", "This node has no plugin editor.");
         return;
     }
@@ -6739,7 +7095,7 @@ void MainComponent::openPluginEditor (int nodeId)
         {
             safe->pluginWindows.erase (nodeId);
             juce::Logger::writeToLog ("[surface] no editor for " + name);
-            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon,
                                                     "No editor",
                                                     name + " does not provide a custom editor.");
             return;
@@ -6969,7 +7325,7 @@ void MainComponent::showTabMenu (int menuIndex, juce::Component* anchor)
             menu.addItem (23, "Settings", true, currentTab == settings);
             menu.addSeparator();
             menu.addItem (24, "On-screen keyboard", true, AppConfig::get().keyboardVisible);
-            menu.addItem (25, "Subtle animations", true, AppConfig::get().animationsOn);
+            menu.addItem (25, "Interface transitions and motion", true, AppConfig::get().animationsOn);
             menu.addItem (26, "Keep Surface on top", true, AppConfig::get().mainWindowOnTop);
             menu.addSeparator();
             menu.addItem (30, "Add plugin...");
@@ -7076,7 +7432,7 @@ bool MainComponent::openSessionFile (const juce::File& file, bool showErrors)
         juce::Logger::writeToLog ("[surface] load failed for " + file.getFullPathName() + ": " + error);
 
         if (showErrors)
-            juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Load failed", error);
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "Load failed", error);
 
         return false;
     }
@@ -7091,25 +7447,54 @@ bool MainComponent::openSessionFile (const juce::File& file, bool showErrors)
     if (visualView != nullptr)
         visualView->refresh();
 
+    sessionModified = false;
+    engine.clearUnsavedSessionChanges();
     refreshAll();
 
     const auto warnings = engine.getLastLoadWarnings();
 
     if (warnings.isNotEmpty() && showErrors)
-        juce::NativeMessageBox::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
                                                 "Some devices are missing",
                                                 "These devices could not be loaded:\n\n" + warnings);
 
     return true;
 }
 
-void MainComponent::saveSession (bool saveAs)
+void MainComponent::saveSession (bool saveAs, std::function<void (bool)> onComplete)
 {
+    juce::Component::SafePointer<MainComponent> safe (this);
+    auto completeSave = [safe, onComplete] (const juce::File& file)
+    {
+        if (safe == nullptr)
+            return;
+
+        if (! safe->engine.saveSession (file))
+        {
+            juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon,
+                                                    "Save failed",
+                                                    "Surface could not save the session to:\n"
+                                                        + file.getFullPathName());
+            if (onComplete)
+                onComplete (false);
+            return;
+        }
+
+        safe->sessionFile = file;
+        safe->sessionModified = false;
+        safe->engine.clearUnsavedSessionChanges();
+        AppConfig::get().lastSessionFile = file.getFullPathName();
+        AppConfig::get().save();
+        safe->settingsView->setSessionFile (file);
+        safe->header.setRigTitle (file.getFileNameWithoutExtension() + "  " + kDot + "  open");
+        juce::Logger::writeToLog ("[surface] saved session to " + file.getFullPathName());
+        if (onComplete)
+            onComplete (true);
+    };
+
     if (! saveAs && sessionFile != juce::File() && sessionFile.existsAsFile())
     {
-        engine.saveSession (sessionFile);
-        settingsView->setSessionFile (sessionFile);
-        juce::Logger::writeToLog ("[surface] saved " + sessionFile.getFullPathName());
+        completeSave (sessionFile);
         return;
     }
 
@@ -7122,23 +7507,24 @@ void MainComponent::saveSession (bool saveAs)
     chooser->launchAsync (juce::FileBrowserComponent::saveMode
                               | juce::FileBrowserComponent::canSelectFiles
                               | juce::FileBrowserComponent::warnAboutOverwriting,
-                          [this, chooser] (const juce::FileChooser& fc)
+                          [safe, chooser, completeSave, onComplete] (const juce::FileChooser& fc)
                           {
+                              if (safe == nullptr)
+                                  return;
+
                               auto file = fc.getResult();
 
                               if (file == juce::File())
+                              {
+                                  if (onComplete)
+                                      onComplete (false);
                                   return;
+                              }
 
                               if (! file.hasFileExtension ("srf"))
                                   file = file.withFileExtension ("srf");
 
-                              sessionFile = file;
-                              engine.saveSession (file);
-                              AppConfig::get().lastSessionFile = file.getFullPathName();
-                              AppConfig::get().save();
-                              settingsView->setSessionFile (file);
-                              header.setRigTitle (file.getFileNameWithoutExtension() + "  " + kDot + "  open");
-                              juce::Logger::writeToLog ("[surface] saved session to " + file.getFullPathName());
+                              completeSave (file);
                           });
 }
 
@@ -7161,20 +7547,87 @@ void MainComponent::loadSession()
                               if (file == juce::File())
                                   return;
 
-                              safe->openSessionFile (file, true);
+                              safe->confirmUnsavedChanges ([safe, file] (bool proceed)
+                              {
+                                  if (safe != nullptr && proceed)
+                                      safe->openSessionFile (file, true);
+                              });
                           });
 }
 
-void MainComponent::newSession()
+void MainComponent::confirmUnsavedChanges (std::function<void (bool)> onResult)
+{
+    if (! sessionModified && ! engine.hasUnsavedSessionChanges())
+    {
+        onResult (true);
+        return;
+    }
+
+    if (quitPromptOpen)
+        return;
+
+    quitPromptOpen = true;
+    juce::Component::SafePointer<MainComponent> safe (this);
+    const auto options = juce::MessageBoxOptions()
+                             .withIconType (juce::MessageBoxIconType::WarningIcon)
+                             .withTitle ("Unsaved session")
+                             .withMessage ("Save your changes before continuing?")
+                             .withButton ("Save")
+                             .withButton ("Discard")
+                             .withButton ("Cancel")
+                             .withAssociatedComponent (this);
+    juce::AlertWindow::showAsync (options,
+        [safe, onResult] (int result)
+        {
+            if (safe == nullptr)
+                return;
+
+            safe->quitPromptOpen = false;
+            if (result == 1)
+            {
+                safe->saveSession (false, [safe, onResult] (bool saved)
+                {
+                    if (safe != nullptr)
+                        onResult (saved);
+                });
+            }
+            else
+                onResult (result == 2);
+        });
+}
+
+void MainComponent::requestQuit()
+{
+    confirmUnsavedChanges ([] (bool proceed)
+    {
+        if (proceed)
+            if (auto* app = juce::JUCEApplication::getInstance())
+                app->quit();
+    });
+}
+
+void MainComponent::startNewSession()
 {
     pluginWindows.clear();
     engine.newSession();
     sessionFile = juce::File();
     settingsView->setSessionFile (sessionFile);
     visualView->resetWidgets();
+    sessionModified = false;
+    engine.clearUnsavedSessionChanges();
     header.setRigTitle ("Untitled  " + kDot + "  new");
     refreshAll();
     setTab (visual);
+}
+
+void MainComponent::newSession()
+{
+    juce::Component::SafePointer<MainComponent> safe (this);
+    confirmUnsavedChanges ([safe] (bool proceed)
+    {
+        if (safe != nullptr && proceed)
+            safe->startNewSession();
+    });
 }
 
 void MainComponent::timerCallback()
@@ -7184,9 +7637,32 @@ void MainComponent::timerCallback()
     engine.writeAutosaveIfDirty();
 
     const bool midiActive = (juce::Time::getMillisecondCounterHiRes() - engine.getLastMidiActivityMs()) < 800.0;
-    const juce::String right = juce::String ("MIDI activity  " + kDot + "  Saved  " + kDot + "  Clock: ")
-                                   + (engine.isClockExternal() ? "external" : "internal");
-    statusBar.setState (engine.getStatusBarText(), right, midiActive);
+    const bool phoneConnected = link != nullptr && link->hasClient();
+    sidebar.setPhoneConnected (phoneConnected);
+    const juce::String right = juce::String ("MIDI  " + kDot + "  Clock: ")
+                                   + (engine.isClockExternal() ? "external" : "internal")
+                                   + "  " + kDot + "  Phone: "
+                                   + (phoneConnected ? "connected" : "offline");
+
+    juce::String hoverHint;
+    if (AppConfig::get().showHoverHints)
+    {
+        auto* hovered = juce::Desktop::getInstance().getMainMouseSource().getComponentUnderMouse();
+        while (hovered != nullptr && hoverHint.isEmpty())
+        {
+            hoverHint = hovered->getTooltip();
+            hovered = hovered->getParentComponent();
+        }
+    }
+
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (cachedAudioStatus.isEmpty() || now - lastAudioStatusRefreshMs >= 500.0)
+    {
+        cachedAudioStatus = engine.getStatusBarText();
+        lastAudioStatusRefreshMs = now;
+    }
+
+    statusBar.setState (cachedAudioStatus, right, midiActive, hoverHint);
 
     // value sync for the phone (TCP only; USB CC is not available out of Windows)
     if (link != nullptr && link->hasClient() && visualView != nullptr)
