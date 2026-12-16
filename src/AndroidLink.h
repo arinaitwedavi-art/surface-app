@@ -1,22 +1,32 @@
-// AndroidLink.h - desktop side of the Surface <-> MIDI Surface link (protocol v1).
+// AndroidLink.h - desktop side of the Surface <-> MIDI Surface link (protocol v1 + v1.1 additions).
 //
 // Contract: midi-surface/LINK-PROTOCOL.md. Raw TCP, IPv4 LAN, UTF-8, one JSON
-// object per line, port 47832. The desktop is the server.
+// object per line, port 47832. The desktop is the server. The phone is the client.
 //
-// Pairing: the phone sends {"type":"hello","protocol":1,"code":"123456"} and
-// receives {"type":"welcome",...} plus a {"type":"layout",...}. It then keeps a
-// token for reconnects. Heartbeat: phone pings every 5 s, we pong.
+// Pairing: the desktop rotates a short-lived 6-digit code every
+// pairingLifetimeSeconds; the phone can scan it from the "Connect phone" QR
+// (never a permanent token) or type it together with the address. On success
+// the desktop returns a persistent token that the phone stores for reconnects.
+// Heartbeat: phone pings every 5 s, we pong.
+//
+// Additive v1 fields understood here:
+//   hello  {..., "values":"link"}  - the phone carries all control values over TCP
+//   welcome {..., "serverName", "serverId"} - identifies the paired desktop
+// UDP discovery (optional, port 47833): {"type":"discover","protocol":1} ->
+//   {"type":"surface","protocol":1,"name":...,"port":47832,"serverId":...}
 #pragma once
 
 #include <juce_core/juce_core.h>
 
 #if JUCE_WINDOWS
  #include <winsock2.h>
+ #include <ws2tcpip.h>
  #include <iphlpapi.h>
  #pragma comment(lib, "iphlpapi.lib")
 #endif
 
 #include <atomic>
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -29,23 +39,28 @@ public:
     struct Sink
     {
         std::function<juce::String()> buildLayout;                  // full layout JSON object
-        std::function<void (const juce::String& id, float v)> onSet; // phone moved a no-CC widget
+        std::function<void (const juce::String& id, float v)> onSet; // phone moved a widget
         std::function<void (const juce::String& id)> onLearn;       // phone wants to learn a widget
         std::function<void (int ch, int cc, int v)> onCc;           // phone sent a controller move
     };
 
-    AndroidLink() : juce::Thread ("Surface android link") {}
+    AndroidLink() : juce::Thread ("Surface android link")
+    {
+        loadStore();
+        refreshPairingCode();
+    }
+
     ~AndroidLink() override { stop(); }
 
     static constexpr int port = 47832;
+    static constexpr int discoveryPort = 47833;
+    static constexpr int pairingLifetimeSeconds = 120;
 
     void start (Sink newSink)
     {
         sink = std::move (newSink);
-        pairingCode = juce::String (juce::Random::getSystemRandom().nextInt (900000) + 100000);
-        lastPairingCode() = pairingCode;
-        token = juce::String::toHexString (juce::Random::getSystemRandom().nextInt64())
-                    .paddedLeft ('0', 16);
+        loadStore();
+        refreshPairingCode();
         startThread (juce::Thread::Priority::low);
     }
 
@@ -56,10 +71,80 @@ public:
     }
 
     bool hasClient() const noexcept { return clientConnected.load(); }
-    juce::String getPairingCode() const { return pairingCode; }
+    bool clientUsesLinkValues() const noexcept { return valuesOverLink.load(); }
 
-    // the code shown in Settings; set when the server starts
-    static juce::String& lastPairingCode() { static juce::String code; return code; }
+    juce::String getServerId() const
+    {
+        const juce::ScopedLock lock (stateLock);
+        return serverId;
+    }
+
+    juce::String getServerName() const
+    {
+        const juce::ScopedLock lock (stateLock);
+        return serverName;
+    }
+
+    juce::String getPairingCode() const
+    {
+        const juce::ScopedLock lock (stateLock);
+        ensureCodeCurrentLocked();
+        return pairingCode;
+    }
+
+    int getPairingSecondsLeft() const
+    {
+        const juce::ScopedLock lock (stateLock);
+        ensureCodeCurrentLocked();
+        return (int) juce::jmax<juce::int64> (0, (juce::int64) std::ceil ((pairingCodeExpiresMs - (double) juce::Time::currentTimeMillis()) / 1000.0));
+    }
+
+    juce::int64 getPairingExpiryMs() const
+    {
+        const juce::ScopedLock lock (stateLock);
+        ensureCodeCurrentLocked();
+        return (juce::int64) pairingCodeExpiresMs;
+    }
+
+    juce::String refreshPairingCode()
+    {
+        const juce::ScopedLock lock (stateLock);
+        rotateCodeLocked();
+        return pairingCode;
+    }
+
+    int getTokenCount() const
+    {
+        const juce::ScopedLock lock (stateLock);
+        return tokens.size();
+    }
+
+    void forgetPhones()
+    {
+        const juce::ScopedLock lock (stateLock);
+        tokens.clear();
+        saveStoreLocked();
+    }
+
+    // QR payload placed in the Windows "Connect phone" panel. Contains the
+    // short-lived pairing code and expiry, never a stored token.
+    juce::String buildQrPayload (const juce::String& host) const
+    {
+        const juce::ScopedLock lock (stateLock);
+        ensureCodeCurrentLocked();
+
+        juce::DynamicObject::Ptr o (new juce::DynamicObject());
+        o->setProperty ("v", 1);
+        o->setProperty ("proto", 1);
+        o->setProperty ("host", host);
+        o->setProperty ("port", port);
+        o->setProperty ("code", pairingCode);
+        o->setProperty ("expires", (juce::int64) pairingCodeExpiresMs);
+        o->setProperty ("serverId", serverId);
+        o->setProperty ("name", serverName);
+        return juce::JSON::toString (juce::var (o.get()), false);
+    }
+
     int getRevision() const noexcept { return revision.load(); }
 
     void bumpRevision() noexcept { revision.fetch_add (1); }
@@ -156,7 +241,6 @@ public:
         return allAddresses()[0];
     }
 
-
     // queue a line for the phone; false means the queue is full and the line
     // was not taken, so the caller can retry instead of losing the update
     bool send (const juce::String& line)
@@ -178,9 +262,176 @@ public:
     }
 
 private:
+    void loadStore()
+    {
+        const juce::ScopedLock lock (stateLock);
+        const auto file = storeFile();
+        tokens.clear();
+        serverId = {};
+        serverName = juce::SystemStats::getComputerName();
+
+        if (file.existsAsFile())
+        {
+            juce::StringArray lines;
+            lines.addLines (file.loadFileAsString());
+
+            for (const auto& raw : lines)
+            {
+                const auto line = raw.trim();
+
+                if (line.startsWith ("serverId "))
+                    serverId = line.fromFirstOccurrenceOf ("serverId ", false, false).trim();
+                else if (line.startsWith ("token "))
+                {
+                    const auto t = line.fromFirstOccurrenceOf ("token ", false, false).trim();
+
+                    if (t.isNotEmpty() && ! tokens.contains (t))
+                        tokens.add (t);
+                }
+            }
+        }
+
+        if (serverId.isEmpty())
+        {
+            serverId = randomHex (8);
+            saveStoreLocked();
+        }
+    }
+
+    void saveStoreLocked() const
+    {
+        const auto file = storeFile();
+        file.getParentDirectory().createDirectory();
+
+        juce::StringArray lines;
+        lines.add ("serverId " + serverId);
+
+        for (const auto& t : tokens)
+            lines.add ("token " + t);
+
+        file.replaceWithText (lines.joinIntoString ("\n") + "\n");
+    }
+
+    juce::File storeFile() const
+    {
+        return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
+                   .getChildFile ("Surface")
+                   .getChildFile ("android-link.txt");
+    }
+
+    static juce::String randomHex (int bytes)
+    {
+        juce::String out;
+
+        for (int i = 0; i < bytes; ++i)
+            out << juce::String::toHexString (juce::Random::getSystemRandom().nextInt (256)).paddedLeft ('0', 2).substring (0, 2);
+
+        return out;
+    }
+
+    void rotateCodeLocked()
+    {
+        pairingCode = juce::String (juce::Random::getSystemRandom().nextInt (900000) + 100000);
+        pairingCodeExpiresMs = (double) juce::Time::currentTimeMillis() + (double) pairingLifetimeSeconds * 1000.0;
+        PairingCodeChanged();
+    }
+
+    void ensureCodeCurrentLocked() const
+    {
+        if (pairingCode.isEmpty() || (double) juce::Time::currentTimeMillis() >= pairingCodeExpiresMs)
+            const_cast<AndroidLink*> (this)->rotateCodeLocked();
+    }
+
+    void PairingCodeChanged() {}
+
+    juce::String mintTokenLocked()
+    {
+        auto token = randomHex (16);
+
+        while (tokens.contains (token))
+            token = randomHex (16);
+
+        tokens.add (token);
+        saveStoreLocked();
+        return token;
+    }
+
+#if JUCE_WINDOWS
+    void openDiscoverySocket()
+    {
+        closeDiscoverySocket();
+        udpSocket = ::socket (AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+
+        if (udpSocket == INVALID_SOCKET)
+            return;
+
+        u_long nonBlocking = 1;
+        ::ioctlsocket (udpSocket, FIONBIO, &nonBlocking);
+
+        sockaddr_in addr {};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl (INADDR_ANY);
+        addr.sin_port = htons ((u_short) discoveryPort);
+
+        if (::bind (udpSocket, reinterpret_cast<sockaddr*> (&addr), sizeof (addr)) == SOCKET_ERROR)
+        {
+            closeDiscoverySocket();
+            return;
+        }
+
+        juce::Logger::writeToLog ("[surface] android discovery listening on udp " + juce::String (discoveryPort));
+    }
+
+    void closeDiscoverySocket()
+    {
+        if (udpSocket != INVALID_SOCKET)
+        {
+            ::closesocket (udpSocket);
+            udpSocket = INVALID_SOCKET;
+        }
+    }
+
+    void pollDiscovery()
+    {
+        if (udpSocket == INVALID_SOCKET)
+            return;
+
+        for (int guard = 0; guard < 4; ++guard)
+        {
+            char buffer[512];
+            sockaddr_in from {};
+            int fromLen = (int) sizeof (from);
+
+            const int got = (int) ::recvfrom (udpSocket, buffer, (int) sizeof (buffer) - 1, 0,
+                                              reinterpret_cast<sockaddr*> (&from), &fromLen);
+
+            if (got <= 0)
+                break;
+
+            buffer[got] = 0;
+            const auto text = juce::String::fromUTF8 (buffer, got);
+
+            if (text.contains ("\"discover\""))
+            {
+                juce::DynamicObject::Ptr reply (new juce::DynamicObject());
+                reply->setProperty ("type", "surface");
+                reply->setProperty ("protocol", 1);
+                reply->setProperty ("name", getServerName());
+                reply->setProperty ("port", port);
+                reply->setProperty ("serverId", getServerId());
+                const auto json = juce::JSON::toString (juce::var (reply.get()), false);
+
+                ::sendto (udpSocket, json.toRawUTF8(), (int) json.getNumBytesAsUTF8(), 0,
+                          reinterpret_cast<const sockaddr*> (&from), fromLen);
+            }
+        }
+    }
+#endif
+
     void run() override
     {
         juce::StreamingSocket server;
+
         if (! server.createListener (port, "0.0.0.0"))
         {
             juce::Logger::writeToLog ("[surface] android link could not listen on "
@@ -188,21 +439,39 @@ private:
             return;
         }
 
-        juce::Logger::writeToLog ("[surface] android link on " + allAddresses().joinIntoString (" / ")
-                                  + " port " + juce::String (port) + " code " + pairingCode);
+       #if JUCE_WINDOWS
+        openDiscoverySocket();
+       #endif
+
+        {
+            const juce::ScopedLock lock (stateLock);
+            ensureCodeCurrentLocked();
+            juce::Logger::writeToLog ("[surface] android link on " + allAddresses().joinIntoString (" / ")
+                                      + " port " + juce::String (port) + " code " + pairingCode);
+        }
 
         std::unique_ptr<juce::StreamingSocket> client;
         double lastTraffic = juce::Time::getMillisecondCounterHiRes();
 
         while (! threadShouldExit())
         {
+           #if JUCE_WINDOWS
+            pollDiscovery();
+           #endif
+
+            {
+                const juce::ScopedLock lock (stateLock);
+                ensureCodeCurrentLocked();
+            }
+
             if (client == nullptr)
             {
                 if (threadShouldExit())
                     break;
 
-                // bounded wait so stop() is never stuck in accept
-                if (server.waitUntilReady (true, 200) <= 0)
+                // bounded wait so stop() is never stuck in accept and discovery
+                // stays responsive while no phone is connected
+                if (server.waitUntilReady (true, 80) <= 0)
                     continue;
 
                 client.reset (server.waitForNextConnection());
@@ -270,6 +539,7 @@ private:
                     client.reset();
                     lineBytes.clear();
                     clientConnected.store (false);
+                    valuesOverLink.store (false);
                     continue;
                 }
             }
@@ -280,6 +550,7 @@ private:
                 client.reset();
                 lineBytes.clear();
                 clientConnected.store (false);
+                valuesOverLink.store (false);
                 continue;
             }
 
@@ -292,6 +563,7 @@ private:
                 client.reset();
                 lineBytes.clear();
                 clientConnected.store (false);
+                valuesOverLink.store (false);
                 continue;
             }
 
@@ -312,6 +584,10 @@ private:
         client.reset();
         server.close();
         clientConnected.store (false);
+        valuesOverLink.store (false);
+       #if JUCE_WINDOWS
+        closeDiscoverySocket();
+       #endif
     }
 
     void handleLine (juce::StreamingSocket& socket, const juce::String& line)
@@ -342,10 +618,32 @@ private:
                 return;
             }
 
-            const auto code = parsed.getProperty ("code", {}).toString();
-            const auto sentToken = parsed.getProperty ("token", {}).toString();
+            const auto code = parsed.getProperty ("code", {}).toString().trim();
+            const auto sentToken = parsed.getProperty ("token", {}).toString().trim();
 
-            const bool ok = (! token.isEmpty() && sentToken == token) || (code == pairingCode);
+            juce::String welcomeToken;
+            juce::String welcomeServerId, welcomeServerName;
+            bool ok = false;
+            bool usedToken = false;
+
+            {
+                const juce::ScopedLock lock (stateLock);
+                ensureCodeCurrentLocked();
+
+                const bool tokenOk = ! sentToken.isEmpty() && tokens.contains (sentToken);
+                const bool codeOk = ! code.isEmpty() && code == pairingCode
+                                    && (double) juce::Time::currentTimeMillis() < pairingCodeExpiresMs;
+
+                ok = tokenOk || codeOk;
+                usedToken = tokenOk;
+
+                if (ok)
+                {
+                    welcomeToken = tokenOk ? sentToken : mintTokenLocked();
+                    welcomeServerId = serverId;
+                    welcomeServerName = serverName;
+                }
+            }
 
             if (! ok)
             {
@@ -358,8 +656,12 @@ private:
                 if (++failedAttempts >= 5)
                     lockedOutUntil = now + 60000.0;
 
-                writeLine (socket, R"({"type":"error","code":"bad_code","message":"Wrong pairing code"})");
-                juce::Logger::writeToLog ("[surface] android link: bad pairing code");
+                const bool staleCode = ! code.isEmpty();
+                const auto err = staleCode
+                    ? R"({"type":"error","code":"bad_code","message":"Pairing code wrong or expired - scan the new QR in Surface"})"
+                    : R"({"type":"error","code":"bad_token","message":"This phone is not paired - scan the QR in Surface"})";
+                writeLine (socket, err);
+                juce::Logger::writeToLog ("[surface] android link: pairing failed");
                 return;
             }
 
@@ -367,13 +669,16 @@ private:
 
             authenticated = true;
             clientConnected.store (true);
+            valuesOverLink.store (parsed.getProperty ("values", {}).toString() == "link");
 
             juce::DynamicObject::Ptr welcome (new juce::DynamicObject());
             welcome->setProperty ("type", "welcome");
             welcome->setProperty ("protocol", 1);
             welcome->setProperty ("server", "Surface");
+            welcome->setProperty ("serverName", welcomeServerName);
+            welcome->setProperty ("serverId", welcomeServerId);
             welcome->setProperty ("rig", juce::String());
-            welcome->setProperty ("token", token);
+            welcome->setProperty ("token", welcomeToken);
             welcome->setProperty ("revision", (int) revision.load());
 
             writeLine (socket, juce::JSON::toString (juce::var (welcome.get()), true));
@@ -381,7 +686,8 @@ private:
             if (sink.buildLayout)
                 writeLine (socket, sink.buildLayout());
 
-            juce::Logger::writeToLog ("[surface] android link: phone paired");
+            juce::Logger::writeToLog (juce::String ("[surface] android link: phone paired")
+                                      + (usedToken ? " (token)" : " (code)"));
             return;
         }
 
@@ -441,9 +747,7 @@ private:
 
     int indexOfNewline() const
     {
-        const auto size = (int) lineBytes.size();
-
-        for (int i = 0; i < size; ++i)
+        for (int i = 0; i < (int) lineBytes.size(); ++i)
             if (lineBytes[(size_t) i] == '\n')
                 return i;
 
@@ -461,8 +765,16 @@ private:
 
     Sink sink;
     std::atomic<bool> clientConnected { false };
+    std::atomic<bool> valuesOverLink { false };
     std::atomic<int> revision { 1 };
-    juce::String pairingCode, token;
+
+    mutable juce::CriticalSection stateLock;
+    mutable juce::String pairingCode;
+    mutable double pairingCodeExpiresMs = 0.0;
+    bool storeLoaded = false;
+    juce::String serverId, serverName;
+    juce::StringArray tokens;
+
     juce::CriticalSection queueLock;
     juce::StringArray pending;
     std::vector<char> lineBytes;
@@ -472,6 +784,11 @@ private:
     double failedWindowStart = 0.0;
     double lockedOutUntil = 0.0;
     double connectTime = 0.0;
+
+   #if JUCE_WINDOWS
+    SOCKET udpSocket = INVALID_SOCKET;
+   #endif
 };
 
 } // namespace surface
+

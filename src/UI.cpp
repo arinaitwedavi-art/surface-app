@@ -1,4 +1,5 @@
 #include "UI.h"
+#include "qrcodegen.hpp"
 
 #if SURFACE_HAS_LOGO
  #include <BinaryData.h>
@@ -5482,14 +5483,14 @@ namespace
 {
 const char* settingsSectionTitle (int s)
 {
-    static const char* names[8] { "Audio", "MIDI", "Routing", "Plugins", "Appearance",
-                                  "Session", "Shortcuts", "About" };
-    return names[juce::jlimit (0, 7, s)];
+    static const char* names[9] { "Audio", "MIDI", "Routing", "Plugins", "Appearance",
+                                  "Session", "Shortcuts", "About", "Connect phone" };
+    return names[juce::jlimit (0, 8, s)];
 }
 
 const char* settingsSectionBlurb (int s)
 {
-    static const char* lines[8]
+    static const char* lines[9]
     {
         "Choose the device and buffer used for playback.",
         "MIDI inputs, channel filter and hardware CC mappings.",
@@ -5498,9 +5499,10 @@ const char* settingsSectionBlurb (int s)
         "Colours, theme and motion.",
         "Save, load and reopen sessions.",
         "Keyboard shortcuts.",
-        "Version, logs and data folders."
+        "Version, logs and data folders.",
+        "Pair the MIDI Surface phone app with this PC over your local Wi-Fi."
     };
-    return lines[juce::jlimit (0, 7, s)];
+    return lines[juce::jlimit (0, 8, s)];
 }
 } // namespace
 
@@ -6032,6 +6034,43 @@ SettingsView::SettingsView (Engine& e)
     resetData.onClick = [this] { resetAppData(); };
     addChildComponent (resetData);
 
+    // connect phone ---------------------------------------------------------
+    phoneRefresh.onClick = [this]
+    {
+        if (androidLink != nullptr)
+            androidLink->refreshPairingCode();
+
+        repaint();
+    };
+    addChildComponent (phoneRefresh);
+
+    phoneNextAddress.onClick = [this]
+    {
+        const auto addresses = AndroidLink::allAddresses();
+        phoneAddressIndex = addresses.isEmpty() ? 0 : (phoneAddressIndex + 1) % addresses.size();
+        resized();
+        repaint();
+    };
+    addChildComponent (phoneNextAddress);
+
+    phoneForget.onClick = [this]
+    {
+        if (androidLink == nullptr)
+            return;
+
+        const auto result = juce::NativeMessageBox::showOkCancelBox (
+            juce::MessageBoxIconType::WarningIcon, "Forget paired phones",
+            "Remove every saved phone token? Phones will need to scan the QR code again.",
+            this, nullptr);
+
+        if (result)
+        {
+            androidLink->forgetPhones();
+            repaint();
+        }
+    };
+    addChildComponent (phoneForget);
+
     rebuildMidiInputs();
     rebuildPluginPaths();
     refreshRoleRows();
@@ -6078,7 +6117,7 @@ void SettingsView::showSection (int index)
                        && section != audioSection && section != pluginsSection
                        && section != appearanceSection && section != sessionSection
                        && section != midiSection && section != shortcutsSection
-                       && section != aboutSection);
+                       && section != aboutSection && section != phoneSection);
 
     const bool midi = section == midiSection;
     for (auto* c : std::initializer_list<juce::Component*> { &midiChannel, &midiTranspose, &midiVelocity,
@@ -6116,6 +6155,14 @@ void SettingsView::showSection (int index)
 
     for (auto* c : std::initializer_list<juce::Component*> { &versionInfo, &openDataFolder, &openLog, &resetData })
         c->setVisible (section == aboutSection);
+
+    {
+        const bool phone = section == phoneSection;
+        const bool multipleAddresses = AndroidLink::allAddresses().size() > 1;
+        phoneRefresh.setVisible (phone);
+        phoneForget.setVisible (phone);
+        phoneNextAddress.setVisible (phone && multipleAddresses);
+    }
 
     if (routing != nullptr)
         routing->setVisible (section == routingSection);
@@ -6452,6 +6499,124 @@ void SettingsView::paint (juce::Graphics& g)
         g.drawText ("Driver type, device, sample rate, buffer size and channels. Use the ASIO control panel for the driver's own settings.",
                     250, 668, 760, 18, juce::Justification::centredLeft, true);
     }
+
+    if (section == phoneSection)
+        paintPhonePanel (g);
+}
+
+void SettingsView::paintPhonePanel (juce::Graphics& g)
+{
+    if (androidLink == nullptr)
+        return;
+
+    auto addresses = AndroidLink::allAddresses();
+
+    if (addresses.isEmpty())
+        addresses.add ("127.0.0.1");
+
+    phoneAddressIndex = juce::jlimit (0, addresses.size() - 1, phoneAddressIndex);
+    const auto host = addresses[phoneAddressIndex];
+    const auto code = androidLink->getPairingCode();
+    const int secondsLeft = androidLink->getPairingSecondsLeft();
+    const auto payload = androidLink->buildQrPayload (host);
+    const bool connected = androidLink->hasClient();
+
+    // QR card (never contains a token, only the short-lived pairing code)
+    const juce::Rectangle<int> qrArea (250, 122, 252, 252);
+    g.setColour (juce::Colours::white);
+    g.fillRoundedRectangle (qrArea.toFloat(), 16.0f);
+
+    try
+    {
+        const auto qr = qrcodegen::QrCode::encodeText (payload.toRawUTF8(), qrcodegen::QrCode::Ecc::MEDIUM);
+        const int n = qr.getSize();
+        const int modules = n + 8;                 // 4-module quiet zone on each side
+        const float cell = 218.0f / (float) modules;
+        const float x0 = (float) qrArea.getX() + ((float) qrArea.getWidth() - cell * (float) modules) * 0.5f;
+        const float y0 = (float) qrArea.getY() + ((float) qrArea.getHeight() - cell * (float) modules) * 0.5f;
+
+        g.setColour (juce::Colours::black);
+
+        for (int y = 0; y < n; ++y)
+            for (int x = 0; x < n; ++x)
+                if (qr.getModule (x, y))
+                    g.fillRect (x0 + (float) (x + 4) * cell, y0 + (float) (y + 4) * cell,
+                                cell + 0.35f, cell + 0.35f);
+    }
+    catch (...)
+    {
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (12.0f));
+        g.drawText ("QR could not be generated", qrArea, juce::Justification::centred);
+    }
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (12.0f));
+    g.drawFittedText ("Scan this QR in MIDI Surface, or enter the address, port and short-lived code under Enter IP & code manually.",
+                      250, 384, 264, 34, juce::Justification::centredTop, 2);
+
+    const int x = 540;
+    const int right = juce::jmax (900, getWidth() - 36);
+    const int textW = juce::jmax (280, right - x);
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (11.0f));
+    g.drawFittedText ("Open MIDI Surface on Android and choose Use Surface desktop. The phone and this PC must be on the same Wi-Fi.",
+                      x, 114, juce::jmax (320, right - x), 32, juce::Justification::topLeft, 2);
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (11.0f));
+    g.drawText ("Desktop address", x, 154, 260, 16, juce::Justification::centredLeft);
+
+    g.setColour (SCol::text);
+    g.setFont (uiFont (21.0f, true));
+    g.drawText (host, x, 168, 270, 30, juce::Justification::centredLeft);
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (12.5f));
+    g.drawText ("Port " + juce::String (AndroidLink::port) + "  " + kDot + "  Protocol v1  " + kDot + "  TCP / IPv4 LAN",
+                x, 204, 480, 18, juce::Justification::centredLeft);
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (11.0f));
+    g.drawText ("Short-lived pairing code", x, 236, 260, 16, juce::Justification::centredLeft);
+
+    g.setColour (SCol::accent);
+    g.setFont (uiFont (34.0f, true));
+    const auto spaced = code.length() >= 6 ? code.substring (0, 3) + " " + code.substring (3, 6) : code;
+    g.drawText (spaced, x, 250, 220, 46, juce::Justification::centredLeft);
+
+    const int mins = secondsLeft / 60;
+    const int secs = secondsLeft % 60;
+    const auto countdown = "expires in " + juce::String (mins) + ":" + juce::String (secs).paddedLeft ('0', 2);
+    g.setColour (secondsLeft <= 15 ? SCol::danger : SCol::muted);
+    g.setFont (uiFont (12.5f, secondsLeft <= 15));
+    g.drawText (countdown, x + 220, 264, 180, 20, juce::Justification::centredLeft);
+
+    // phone status
+    g.setColour (connected ? SCol::success : SCol::muted);
+    g.fillEllipse ((float) x, 316.0f, 9.0f, 9.0f);
+    g.setColour (connected ? SCol::success : SCol::muted);
+    g.setFont (uiFont (13.0f, connected));
+    const auto status = connected
+        ? (androidLink->clientUsesLinkValues() ? "Phone connected - layout and values live over Wi-Fi"
+                                                 : "Phone connected")
+        : "Waiting for a phone";
+    g.drawText (status, x + 16, 308, textW - 16, 24, juce::Justification::centredLeft);
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (11.5f));
+    const int tokens = androidLink->getTokenCount();
+    juce::String second = tokens > 0 ? (juce::String (tokens) + (tokens == 1 ? " phone token stored" : " phone tokens stored"))
+                                     : juce::String ("No phones paired yet");
+    if (addresses.size() > 1)
+        second << "  " << kDot << "  " << juce::String (phoneAddressIndex + 1) + " of " + juce::String (addresses.size()) + " addresses";
+    g.drawText (second, x, 332, textW, 18, juce::Justification::centredLeft);
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (11.0f));
+    g.drawFittedText ("The code rotates every 2 minutes; the QR contains only this short-lived code and never a stored token. If the phone cannot connect, allow Surface through Windows Firewall on Private networks (TCP 47832 and UDP 47833) and avoid guest or AP-isolated Wi-Fi.",
+                      x, 388, juce::jmax (320, right - x), 58, juce::Justification::topLeft, 4);
 }
 
 void SettingsView::resized()
@@ -6529,6 +6694,11 @@ void SettingsView::resized()
     openDataFolder.setBounds (250, 240, 140, 30);
     openLog.setBounds (400, 240, 130, 30);
     resetData.setBounds (550, 240, 160, 30);
+
+    // connect phone
+    phoneRefresh.setBounds (540, 358, 118, 28);
+    phoneForget.setBounds (666, 358, 180, 28);
+    phoneNextAddress.setBounds (760, 168, 138, 28);
 }
 
 void SettingsView::mouseDown (const juce::MouseEvent& e)
@@ -6569,6 +6739,9 @@ void SettingsView::timerCallback()
 
     if (section == midiSection || section == audioSection)
         refresh();
+
+    if (section == phoneSection)
+        repaint();
 }
 //==============================================================================
 MetronomeView::MetronomeView (Engine& e)
@@ -7077,6 +7250,7 @@ MainComponent::MainComponent (Engine& e)
 
     // MIDI Surface link (LINK-PROTOCOL v1)
     link = std::make_unique<AndroidLink>();
+    settingsView->setAndroidLink (link.get());
     {
         AndroidLink::Sink sink;
         juce::Component::SafePointer<MainComponent> safe (this);

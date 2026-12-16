@@ -728,6 +728,8 @@ public:
     void setSessionFile (const juce::File& file);
     void refresh();
 
+    void setAndroidLink (AndroidLink* l) { androidLink = l; }
+
     void openSection (int index);
 
     void paint (juce::Graphics&) override;
@@ -739,7 +741,7 @@ public:
 private:
     enum Section { audioSection, midiSection, routingSection, pluginsSection,
                    appearanceSection, sessionSection, shortcutsSection,
-                   aboutSection, numSections };
+                   aboutSection, phoneSection, numSections };
 
     void timerCallback() override;
     void showSection (int index);
@@ -815,6 +817,14 @@ private:
     juce::TextButton openDataFolder { "Open data folder" };
     juce::TextButton openLog { "Open log folder" };
     juce::TextButton resetData { "Reset app data..." };
+
+    // Connect phone (Android link)
+    AndroidLink* androidLink = nullptr;
+    int phoneAddressIndex = 0;
+    juce::TextButton phoneRefresh { "New code" };
+    juce::TextButton phoneNextAddress { "Next address" };
+    juce::TextButton phoneForget { "Forget paired phones" };
+    void paintPhonePanel (juce::Graphics& g);
 
     std::shared_ptr<juce::FileChooser> chooser;
     juce::File sessionFile;
