@@ -1878,6 +1878,15 @@ void GraphView::mouseDown (const juce::MouseEvent& e)
     repaint();
 }
 
+void GraphView::mouseMove (const juce::MouseEvent& e)
+{
+    const auto hit = hitTest (e.getPosition());
+
+    if (hit.node >= 0)
+        setTooltip ("Drag to move this device. Double-click to open its editor. Right-click for options.");
+    else
+        setTooltip ("Right-click the canvas to add a device.");
+}
 void GraphView::mouseDrag (const juce::MouseEvent& e)
 {
     if (draggingNode >= 0)
