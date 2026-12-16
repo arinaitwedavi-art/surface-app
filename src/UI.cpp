@@ -6035,6 +6035,13 @@ SettingsView::SettingsView (Engine& e)
     addChildComponent (resetData);
 
     // connect phone ---------------------------------------------------------
+    phoneRefresh.setColour (juce::TextButton::buttonColourId, SCol::primary.withAlpha (0.22f));
+    phoneRefresh.setColour (juce::TextButton::textColourOffId, SCol::primary);
+    phoneNextAddress.setColour (juce::TextButton::buttonColourId, SCol::surface);
+    phoneNextAddress.setColour (juce::TextButton::textColourOffId, SCol::muted);
+    phoneForget.setColour (juce::TextButton::buttonColourId, SCol::danger.withAlpha (0.18f));
+    phoneForget.setColour (juce::TextButton::textColourOffId, SCol::danger);
+
     phoneRefresh.onClick = [this]
     {
         if (androidLink != nullptr)
@@ -6561,8 +6568,8 @@ void SettingsView::paintPhonePanel (juce::Graphics& g)
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (11.0f));
-    g.drawFittedText ("Open MIDI Surface on Android and choose Use Surface desktop. The phone and this PC must be on the same Wi-Fi.",
-                      x, 114, juce::jmax (320, right - x), 32, juce::Justification::topLeft, 2);
+    g.drawFittedText ("In MIDI Surface choose Use Surface desktop. Phone and PC must be on the same Wi-Fi.",
+                      x, 112, textW, 40, juce::Justification::topLeft, 3);
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (11.0f));
