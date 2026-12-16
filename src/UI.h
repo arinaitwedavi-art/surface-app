@@ -213,7 +213,11 @@ public:
             repaint();
         }
     }
-    void setMidiDevices (const juce::StringArray& devices);
+    void setMidiDevices (const juce::StringArray& devices,
+                         const juce::StringArray& identifiers,
+                         const juce::Array<bool>& inputs,
+                         const juce::Array<bool>& active);
+    std::function<void (int)> onMidiDeviceClick;
     bool isCollapsed() const noexcept { return collapsed; }
 
     void paint (juce::Graphics&) override;
@@ -228,10 +232,14 @@ private:
     juce::Rectangle<int> midiDevicesBounds() const;
     int selected = 0;
     int hover = -1;
+    int hoveredMidiDevice = -1;
     int hoverToggle = 0;
     bool collapsed = false;
     bool phoneConnected = false;
     juce::StringArray midiDevices;
+    juce::StringArray midiDeviceIdentifiers;
+    juce::Array<bool> midiDeviceInputs;
+    juce::Array<bool> midiDeviceActive;
     int midiDeviceScrollOffset = 0;
 };
 
@@ -341,7 +349,6 @@ public:
     explicit MixView (Engine&);
 
     void rebuild();
-    void refresh();
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -351,6 +358,8 @@ private:
     Engine& engine;
     juce::OwnedArray<ChannelStrip> strips;
     std::unique_ptr<MetronomeView> metronome;
+    juce::TextButton metronomeToggle { "Hide metronome" };
+    bool metronomeVisible = true;
 };
 
 class PadButton : public juce::Component
@@ -663,6 +672,7 @@ public:
     void refresh();
     void rebuildStyles();
     void setCompactMode (bool shouldBeCompact);
+    void setVerticalMode (bool shouldBeVertical);
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -689,6 +699,7 @@ private:
     juce::File pendingClick;
     juce::Array<juce::int64> tapTimes;
     bool compactMode = false;
+    bool verticalMode = false;
 };
 
 class ShortcutsPanel : public juce::Component
@@ -889,6 +900,8 @@ private:
     juce::int64 lastAudioStatusRefreshMs = 0;
     juce::String cachedMidiDeviceList;
     juce::int64 lastMidiDeviceRefreshMs = 0;
+    juce::StringArray cachedMidiDeviceIds;
+    juce::Array<bool> cachedMidiDeviceInputs;
 };
 
 } // namespace surface

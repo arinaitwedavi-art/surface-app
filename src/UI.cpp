@@ -135,6 +135,33 @@ void drawBundledIcon (juce::Graphics& g, const juce::String& name, juce::Rectang
                 fallback.getRight() - 4.0f, fallback.getCentreY(), 1.5f);
 }
 
+void drawAppMark (juce::Graphics& g, juce::Rectangle<float> bounds)
+{
+#if SURFACE_HAS_LOGO
+    static const juce::Image image = []
+    {
+        int dataSize = 0;
+        const char* data = BinaryData::getNamedResource ("surfacemark_png", dataSize);
+        if (data == nullptr || dataSize <= 0)
+        {
+            juce::Logger::writeToLog ("[surface] app mark image resource is missing");
+            return juce::Image();
+        }
+
+        return juce::ImageCache::getFromMemory (data, dataSize);
+    }();
+
+    if (image.isValid())
+    {
+        g.drawImageWithin (image, juce::roundToInt (bounds.getX()), juce::roundToInt (bounds.getY()),
+                           juce::roundToInt (bounds.getWidth()), juce::roundToInt (bounds.getHeight()),
+                           juce::RectanglePlacement::centred);
+        return;
+    }
+#endif
+    drawBundledIcon (g, "nav-visual", bounds);
+}
+
 const AccentPreset accentPresets[numAccentPresets] =
 {
     { "Teal",   0xff2dd4bf, 0xff1d6e66 },
@@ -863,8 +890,7 @@ void HeaderBar::paint (juce::Graphics& g)
 
     g.setColour (SCol::text);
     g.setFont (uiFont (14.0f, true));
-    drawBundledIcon (g, "nav-visual",
-                     { 14.0f, (float) getHeight() * 0.5f - 12.0f, 24.0f, 24.0f });
+    drawAppMark (g, { 14.0f, (float) getHeight() * 0.5f - 12.0f, 24.0f, 24.0f });
     g.setColour (SCol::text);
     g.drawText ("SURFACE", 48, 0, 132, getHeight(), juce::Justification::centredLeft);
 
@@ -1046,9 +1072,9 @@ void NavSidebar::paint (juce::Graphics& g)
                     bounds.getWidth() - 36.0f, 20.0f, juce::Justification::centredLeft);
 
         const auto devicesArea = midiDevicesBounds();
-        drawSoftShadow (g, devicesArea.toFloat(), 10.0f);
+        drawSoftShadow (g, devicesArea, 10.0f);
         g.setColour (SCol::surface);
-        g.fillRoundedRectangle (devicesArea.toFloat(), 10.0f);
+        g.fillRoundedRectangle (devicesArea, 10.0f);
         g.setColour (SCol::text);
         g.setFont (uiFont (12.0f, true));
         g.drawText ("MIDI devices", devicesArea.getX() + 12.0f, devicesArea.getY() + 7.0f,
@@ -1079,9 +1105,21 @@ void NavSidebar::paint (juce::Graphics& g)
                 if (y >= rows.getBottom())
                     break;
 
-                g.setColour (i % 2 == 0 ? SCol::text : SCol::muted);
+                if (i == hoveredMidiDevice)
+                {
+                    g.setColour (SCol::primary.withAlpha (0.10f));
+                    g.fillRoundedRectangle (juce::Rectangle<float> ((float) rows.getX() + 4.0f,
+                                                                    (float) y + 1.0f,
+                                                                    (float) rows.getWidth() - 8.0f,
+                                                                    (float) rowHeight - 2.0f),
+                                            6.0f);
+                }
+
+                g.setColour (midiDeviceActive[i] ? SCol::success : SCol::muted);
+                g.fillEllipse ((float) rows.getX() + 10.0f, (float) y + 9.0f, 7.0f, 7.0f);
+                g.setColour (midiDeviceActive[i] ? SCol::text : SCol::muted);
                 g.setFont (uiFont (10.5f));
-                g.drawText (midiDevices[i], rows.getX() + 12, y, rows.getWidth() - 24,
+                g.drawText (midiDevices[i], rows.getX() + 24, y, rows.getWidth() - 36,
                             rowHeight, juce::Justification::centredLeft, true);
             }
         }
@@ -1115,6 +1153,24 @@ void NavSidebar::mouseMove (const juce::MouseEvent& e)
         repaint();
     }
 
+    const auto deviceRows = midiDevicesBounds().withTrimmedTop (34).withTrimmedBottom (8);
+    int midiDevice = -1;
+    if (! collapsed && deviceRows.contains (e.getPosition()))
+    {
+        const int row = midiDeviceScrollOffset + (e.y - deviceRows.getY()) / 26;
+        if (juce::isPositiveAndBelow (row, midiDevices.size()))
+            midiDevice = row;
+    }
+
+    if (midiDevice != hoveredMidiDevice)
+    {
+        hoveredMidiDevice = midiDevice;
+        repaint (midiDevicesBounds());
+    }
+
+    setMouseCursor (midiDevice >= 0 ? juce::MouseCursor::PointingHandCursor
+                                    : juce::MouseCursor::NormalCursor);
+
     static const char* hints[] { "Connect devices and route audio or MIDI.",
                                  "Build and arrange your controller widgets.",
                                  "Mix and adjust your audio channels.",
@@ -1122,7 +1178,7 @@ void NavSidebar::mouseMove (const juce::MouseEvent& e)
     if (juce::isPositiveAndBelow (found, 4))
         setTooltip (hints[found]);
     else if (! collapsed && midiDevicesBounds().contains (e.getPosition()))
-        setTooltip ("Connected MIDI inputs and outputs. Scroll here to see the full list.");
+        setTooltip ("Click an input to enable or disable it; click an output to select it. Scroll to see all devices.");
     else if (! collapsed && juce::Rectangle<int> (8, getHeight() - 114, getWidth() - 16, 58).contains (e.getPosition()))
         setTooltip ("See whether the Surface phone controller is connected.");
     else if (toggleBounds().contains (e.getPosition()))
@@ -1133,9 +1189,10 @@ void NavSidebar::mouseMove (const juce::MouseEvent& e)
 
 void NavSidebar::mouseExit (const juce::MouseEvent&)
 {
-    if (hover != -1)
+    if (hover != -1 || hoveredMidiDevice != -1)
     {
         hover = -1;
+        hoveredMidiDevice = -1;
         repaint();
     }
     setTooltip ({});
@@ -1148,6 +1205,15 @@ void NavSidebar::mouseDown (const juce::MouseEvent& e)
         if (onToggleCollapse)
             onToggleCollapse();
 
+        return;
+    }
+
+    const auto deviceRows = midiDevicesBounds().withTrimmedTop (34).withTrimmedBottom (8);
+    if (! collapsed && deviceRows.contains (e.getPosition()))
+    {
+        const int row = midiDeviceScrollOffset + (e.y - deviceRows.getY()) / 26;
+        if (juce::isPositiveAndBelow (row, midiDevices.size()) && onMidiDeviceClick)
+            onMidiDeviceClick (row);
         return;
     }
 
@@ -1182,12 +1248,29 @@ juce::Rectangle<int> NavSidebar::midiDevicesBounds() const
     return { 8, top, getWidth() - 16, juce::jmax (0, phoneTop - top - 12) };
 }
 
-void NavSidebar::setMidiDevices (const juce::StringArray& devices)
+void NavSidebar::setMidiDevices (const juce::StringArray& devices,
+                                 const juce::StringArray& identifiers,
+                                 const juce::Array<bool>& inputs,
+                                 const juce::Array<bool>& active)
 {
-    if (midiDevices.joinIntoString ("\n") == devices.joinIntoString ("\n"))
+    bool unchanged = midiDevices.joinIntoString ("\n") == devices.joinIntoString ("\n")
+                  && midiDevices.size() == identifiers.size()
+                  && midiDeviceIdentifiers.size() == identifiers.size()
+                  && midiDeviceInputs.size() == inputs.size()
+                  && midiDeviceActive.size() == active.size();
+
+    for (int i = 0; unchanged && i < identifiers.size(); ++i)
+        unchanged = midiDeviceIdentifiers[i] == identifiers[i]
+                 && midiDeviceInputs[i] == inputs[i]
+                 && midiDeviceActive[i] == active[i];
+
+    if (unchanged)
         return;
 
     midiDevices = devices;
+    midiDeviceIdentifiers = identifiers;
+    midiDeviceInputs = inputs;
+    midiDeviceActive = active;
     const int visibleRows = juce::jmax (0, (midiDevicesBounds().getHeight() - 42) / 26);
     midiDeviceScrollOffset = juce::jlimit (0, juce::jmax (0, midiDevices.size() - visibleRows),
                                            midiDeviceScrollOffset);
@@ -2125,10 +2208,13 @@ ChannelStrip::ChannelStrip (Engine& e, int id)
 void ChannelStrip::resized()
 {
     const int stripWidth = getWidth();
+    const int faderY = 82;
+    const int faderHeight = juce::jmax (40, getHeight() - 124);
 
     if (isMaster())
     {
-        fader.setBounds (0, 28, stripWidth, juce::jmax (40, getHeight() - 74));
+        const int faderWidth = juce::jlimit (36, 50, stripWidth - 42);
+        fader.setBounds (4, faderY, faderWidth, faderHeight);
         return;
     }
 
@@ -2138,7 +2224,7 @@ void ChannelStrip::resized()
     soloButton.setBounds (buttonsX + buttonWidth + 6, 46, buttonWidth, 22);
 
     // fader on the left of the strip, meters on the right
-    fader.setBounds (4, 82, juce::jmax (24, getWidth() - 42), juce::jmax (40, getHeight() - 112));
+    fader.setBounds (4, faderY, juce::jmax (24, getWidth() - 42), faderHeight);
 }
 
 void ChannelStrip::refresh()
@@ -2199,7 +2285,7 @@ void ChannelStrip::paint (juce::Graphics& g)
 
     if (isMaster())
     {
-        const int faderBottom = 28 + juce::jmax (40, getHeight() - 74);
+        const int faderBottom = 82 + juce::jmax (40, getHeight() - 124);
         g.setColour (SCol::muted);
         g.setFont (uiFont (12.0f));
         g.drawText ("Out", area.getX(), faderBottom + 6, area.getWidth(), 18,
@@ -2212,7 +2298,8 @@ void ChannelStrip::paint (juce::Graphics& g)
     else
     {
         // 12 segment meter per channel, right of the fader
-        const juce::Rectangle<int> meterArea (getWidth() - 27, 82, 23, juce::jmax (60, getHeight() - 112));
+        const juce::Rectangle<int> meterArea (getWidth() - 27, 82, 23,
+                                              juce::jmax (40, getHeight() - 124));
         const int segH = 22;
         const int segGap = 4;
 
@@ -2337,7 +2424,18 @@ MixView::MixView (Engine& e)
 {
     setOpaque (true);
     metronome = std::make_unique<MetronomeView> (engine);
+    metronome->setVerticalMode (true);
     addAndMakeVisible (*metronome);
+    metronomeToggle.setColour (juce::TextButton::buttonColourId, SCol::surface);
+    metronomeToggle.setTooltip ("Show or hide the vertical metronome panel.");
+    metronomeToggle.onClick = [this]
+    {
+        metronomeVisible = ! metronomeVisible;
+        metronomeToggle.setButtonText (metronomeVisible ? "Hide metronome" : "Show metronome");
+        metronome->setVisible (metronomeVisible);
+        resized();
+    };
+    addAndMakeVisible (metronomeToggle);
     rebuild();
     startTimerHz (30);
 }
@@ -2359,13 +2457,6 @@ void MixView::rebuild()
     repaint();
 }
 
-void MixView::refresh()
-{
-    if (metronome != nullptr)
-        metronome->refresh();
-
-    repaint();
-}
 void MixView::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::bg);
@@ -2391,20 +2482,19 @@ void MixView::resized()
     const int masterW = 128;
     const int gap = 8;
     const int top = 74;
-    constexpr int metronomeGap = 16;
-    const bool compactMetronome = getHeight() < top + 28 + metronomeGap + 200 + 320;
-    const int metronomeHeight = compactMetronome ? 176 : 320;
-    const int stripHeight = juce::jmax (120, getHeight() - top - 28
-                                                - metronomeHeight - metronomeGap);
-    const int metronomeY = top + stripHeight + metronomeGap;
-    const int masterX = getWidth() - 22 - masterW;
+    const int metronomeWidth = metronomeVisible ? juce::jlimit (270, 320, getWidth() / 3) : 0;
+    const int mixerRight = getWidth() - 22 - (metronomeVisible ? metronomeWidth + 16 : 0);
+    const int stripHeight = juce::jmax (140, getHeight() - top - 24);
+    const int masterX = mixerRight - masterW;
+    metronomeToggle.setBounds (getWidth() - 22 - 148, 24, 148, 28);
+    metronome->setVisible (metronomeVisible);
 
     int stripW = 92;
 
     if (channels > 0)
     {
         const int available = masterX - 32 - gap;
-        stripW = juce::jlimit (56, 132, (available - gap * (channels - 1)) / channels);
+        stripW = juce::jlimit (48, 132, (available - gap * (channels - 1)) / channels);
     }
 
     int x = 32;
@@ -2421,8 +2511,8 @@ void MixView::resized()
         x += stripW + gap;
     }
 
-    metronome->setCompactMode (compactMetronome);
-    metronome->setBounds (32, metronomeY, juce::jmax (600, getWidth() - 64), metronomeHeight);
+    if (metronomeVisible)
+        metronome->setBounds (mixerRight + 16, top, metronomeWidth, juce::jmax (300, getHeight() - top - 18));
 }
 
 void MixView::timerCallback()
@@ -2914,6 +3004,7 @@ VisualView::VisualView (Engine& e)
 void VisualView::setKeyboardVisible (bool shouldShow)
 {
     AppConfig::get().keyboardVisible = shouldShow;
+    AppConfig::get().save();
 
     juce::Component* keys[] { &pitchLabel, &modLabel, &pitch, &mod, &octaveDown, &octaveUp };
 
@@ -3242,26 +3333,6 @@ void VisualView::bindToNode (int nodeId)
 
     for (const auto& pick : picks)
     {
-        if (pick.type != Widget::Type::knob)
-            continue;
-
-        Widget widget;
-        widget.id = nextWidgetId++;
-        widget.type = Widget::Type::knob;
-        widget.nodeId = nodeId;
-        widget.paramIndex = pick.index;
-        widget.label = pick.label;
-        widget.colour = (int) (widget.id % 10);
-        widget.bounds = nextPosition (knobSize, knobSize + 20, juce::jmax (2, (width - 32) / (knobSize + faderGap)));
-        widgets.push_back (widget);
-    }
-
-    inRow = 0;
-    x = 16;
-    y += 104;
-
-    for (const auto& pick : picks)
-    {
         if (pick.type != Widget::Type::button)
             continue;
 
@@ -3273,6 +3344,26 @@ void VisualView::bindToNode (int nodeId)
         widget.label = pick.label;
         widget.colour = (int) (widget.id % 10);
         widget.bounds = nextPosition (96, 34, juce::jmax (2, (width - 32) / 106));
+        widgets.push_back (widget);
+    }
+
+    inRow = 0;
+    x = 16;
+    y += 60;
+
+    for (const auto& pick : picks)
+    {
+        if (pick.type != Widget::Type::knob)
+            continue;
+
+        Widget widget;
+        widget.id = nextWidgetId++;
+        widget.type = Widget::Type::knob;
+        widget.nodeId = nodeId;
+        widget.paramIndex = pick.index;
+        widget.label = pick.label;
+        widget.colour = (int) (widget.id % 10);
+        widget.bounds = nextPosition (knobSize, knobSize + 20, juce::jmax (2, (width - 32) / (knobSize + faderGap)));
         widgets.push_back (widget);
     }
 
@@ -4093,6 +4184,23 @@ void VisualView::paint (juce::Graphics& g)
     g.setColour (SCol::background.withAlpha (editMode ? 0.42f : 0.22f));
     g.fillRoundedRectangle (card.translated (0.0f, 3.0f).expanded (2.0f), 12.0f);
 
+    if (AppConfig::get().keyboardVisible)
+    {
+        constexpr int keyboardBandHeight = 148;
+        const int keyboardY = cardArea.getBottom() - 12 - keyboardBandHeight;
+        const auto keyboardPanel = juce::Rectangle<float> ((float) cardArea.getX() + 16.0f,
+                                                            (float) keyboardY,
+                                                            (float) juce::jmax (0, cardArea.getWidth() - 32),
+                                                            (float) keyboardBandHeight);
+        drawSoftShadow (g, keyboardPanel, 10.0f);
+        g.setColour (SCol::surface.withAlpha (0.55f));
+        g.fillRoundedRectangle (keyboardPanel, 10.0f);
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (10.5f, true));
+        g.drawText ("8 OCTAVES", keyboardPanel.getX() + 132.0f, keyboardPanel.getY() + 1.0f,
+                    110.0f, 18.0f, juce::Justification::centredLeft);
+    }
+
     g.setColour (SCol::text);
     g.setFont (uiFont (16.0f, true));
     g.drawText ("Performance canvas", cardArea.getX() + 16, cardArea.getY() + 5, 300, 26, juce::Justification::centredLeft);
@@ -4342,18 +4450,18 @@ void VisualView::resized()
     editButton.setToggleState (editMode, juce::dontSendNotification);
     inspectorButton.setToggleState (inspectorOpen, juce::dontSendNotification);
 
-    constexpr int keyboardBandHeight = 120;
+    constexpr int keyboardBandHeight = 148;
     const int keyboardY = cardArea.getBottom() - 12 - keyboardBandHeight;
     const int canvasY = cardArea.getY() + 42;
     const int canvasBottom = AppConfig::get().keyboardVisible
                            ? keyboardY : cardArea.getBottom() - 12;
-    const int canvasHeight = juce::jlimit (300, 620, canvasBottom - canvasY - 8);
+    const int canvasHeight = juce::jmax (120, juce::jmin (620, canvasBottom - canvasY - 8));
     canvasArea = { cardArea.getX() + 16, canvasY,
                    juce::jmax (200, cardArea.getWidth() - 32), canvasHeight };
 
     const bool showKeyboard = AppConfig::get().keyboardVisible
                            && keyboard != nullptr
-                           && keyboardY > canvasArea.getBottom();
+                           && keyboardY - canvasY >= 128;
 
     juce::Component* keyboardControls[] { &pitchLabel, &modLabel, &pitch, &mod, &octaveDown, &octaveUp };
     for (auto* control : keyboardControls)
@@ -4379,7 +4487,7 @@ void VisualView::resized()
 
             const int kbX = x0 + 126;
             const int kbW = juce::jmax (120, canvasArea.getRight() - kbX);
-            keyboard->setBounds (kbX, keyboardY + 12, kbW, keyboardBandHeight - 24);
+            keyboard->setBounds (kbX, keyboardY + 20, kbW, keyboardBandHeight - 32);
             keyboard->setKeyWidth (juce::jmax (1.0f, (float) kbW / 56.0f));
         }
     }
@@ -4413,6 +4521,8 @@ void VisualView::resized()
 }
 void VisualView::mouseDown (const juce::MouseEvent& e)
 {
+    grabKeyboardFocus();
+
     if (! editMode)
     {
         if (auto* widget = findWidget (selectedWidget))
@@ -4780,6 +4890,61 @@ void VisualView::renameWidget (int id)
 
 bool VisualView::keyPressed (const juce::KeyPress& key)
 {
+    const auto code = key.getKeyCode();
+    const bool arrowLeft = code == juce::KeyPress::leftKey;
+    const bool arrowRight = code == juce::KeyPress::rightKey;
+    const bool arrowUp = code == juce::KeyPress::upKey;
+    const bool arrowDown = code == juce::KeyPress::downKey;
+
+    if (arrowLeft || arrowRight || arrowUp || arrowDown)
+    {
+        if (selectedWidget < 0 && editMode && ! widgets.empty())
+        {
+            selectedWidget = widgets.front().id;
+            updateInspector();
+        }
+
+        const int index = widgetIndex (selectedWidget);
+        if (index >= 0)
+        {
+            auto& widget = widgets[(size_t) index];
+
+            if (editMode)
+            {
+                const int step = key.getModifiers().isShiftDown() ? 10 : 1;
+                const int dx = (arrowLeft ? -step : 0) + (arrowRight ? step : 0);
+                const int dy = (arrowUp ? -step : 0) + (arrowDown ? step : 0);
+                const int logicalWidth = juce::roundToInt ((float) canvasArea.getWidth() / widgetScaleX());
+                const int maxX = juce::jmax (0, logicalWidth - widget.bounds.getWidth());
+                const int maxY = juce::jmax (0, canvasArea.getHeight() - widget.bounds.getHeight());
+                widget.bounds.setPosition (juce::jlimit (0, maxX, widget.bounds.getX() + dx),
+                                           juce::jlimit (0, maxY, widget.bounds.getY() + dy));
+                saveLayout();
+                repaint();
+                return true;
+            }
+
+            if (widget.type == Widget::Type::button)
+            {
+                const float value = arrowLeft || arrowDown ? 0.0f : 1.0f;
+                setWidgetValue (index, value);
+                if (widget.pairId >= 0)
+                    applyPairMute (widget);
+                saveLayout();
+                return true;
+            }
+
+            if (widget.type == Widget::Type::fader || widget.type == Widget::Type::knob)
+            {
+                const float step = key.getModifiers().isShiftDown() ? 0.01f : 0.05f;
+                const float delta = (arrowUp || arrowRight) ? step : -step;
+                setWidgetValue (index, widget.value + delta);
+                saveLayout();
+                return true;
+            }
+        }
+    }
+
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
         if (editMode && selectedWidget >= 0)
@@ -5339,15 +5504,19 @@ void ShortcutsPanel::paint (juce::Graphics& g)
         const char* keys;
     };
 
-    const Shortcut groups[][5] {
+    const Shortcut groups[][8] {
         { { "Save", "Ctrl + S" }, { "Save as", "Ctrl + Shift + S" }, { "Open session", "Ctrl + O" },
           { "New session", "Ctrl + N" }, { "Quit", "Ctrl + Q" } },
         { { "Visual", "Ctrl + 1" }, { "Mix", "Ctrl + 2" }, { "Wiring", "Ctrl + 3" },
-          { "Settings", "Ctrl + 4" }, { "Help", "F1 or ?" } },
+          { "Settings", "Ctrl + 4" }, { "Next / previous workspace", "Ctrl + ← / →" },
+          { "On-screen piano", "Ctrl + K" }, { "Help", "F1 or ?" } },
         { { "Add plugin", "Ctrl + P" }, { "Edit layout", "Ctrl + E" }, { "Duplicate node", "Ctrl + D" },
-          { "Metronome", "Space" }, { "Close / exit edit", "Escape" } }
+          { "Metronome", "Space" }, { "Move selected widget", "Arrow keys in Edit" },
+          { "Adjust selected control", "Arrow keys" }, { "Fine value adjustment", "Shift + arrows" },
+          { "Close overlay / exit edit", "Escape" } }
     };
     const char* headings[] { "SESSIONS", "WORKSPACES", "CONTROLS" };
+    const int itemCounts[] { 5, 7, 8 };
     const float gap = 14.0f;
     const float cardWidth = (getWidth() - gap * 2.0f) / 3.0f;
     const float cardHeight = (float) getHeight();
@@ -5364,8 +5533,9 @@ void ShortcutsPanel::paint (juce::Graphics& g)
                     juce::Justification::centredLeft);
 
         float y = 54.0f;
-        for (const auto& shortcut : groups[group])
+        for (int item = 0; item < itemCounts[group]; ++item)
         {
+            const auto& shortcut = groups[group][item];
             const float availableWidth = cardWidth - 32.0f;
             const float keyWidth = juce::jmin (125.0f,
                 (float) juce::GlyphArrangement::getStringWidth (uiFont (9.5f, true), juce::String (shortcut.keys)) + 16.0f);
@@ -5381,7 +5551,7 @@ void ShortcutsPanel::paint (juce::Graphics& g)
             g.setColour (SCol::muted);
             g.setFont (uiFont (9.5f, true));
             g.drawText (shortcut.keys, key.toNearestInt(), juce::Justification::centred);
-            y += 74.0f;
+            y += 52.0f;
         }
     }
 }
@@ -6641,6 +6811,23 @@ void MetronomeView::paint (juce::Graphics& g)
     g.setColour (SCol::muted);
     g.setFont (uiFont (compactMode ? 11.0f : 12.0f));
 
+    if (verticalMode)
+    {
+        const int width = getWidth();
+        g.setColour (SCol::text);
+        g.setFont (uiFont (14.0f, true));
+        g.drawText ("Metronome", 12, 8, width - 24, 22, juce::Justification::centredLeft);
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.0f));
+        g.drawText ("Style", 12, 36, width - 24, 18, juce::Justification::centredLeft);
+        g.drawText ("Spacing", 12, 178, width - 24, 18, juce::Justification::centredLeft);
+        g.drawText ("Tempo", 12, 232, width - 24, 18, juce::Justification::centredLeft);
+        g.drawText ("Click volume", 12, 292, width - 24, 18, juce::Justification::centredLeft);
+        g.drawText ("Pattern volume", 12, 350, width - 24, 18, juce::Justification::centredLeft);
+        g.drawText ("Count-in", 12, 408, width - 24, 18, juce::Justification::centredLeft);
+        return;
+    }
+
     if (compactMode)
     {
         g.setColour (SCol::text);
@@ -6666,6 +6853,26 @@ void MetronomeView::paint (juce::Graphics& g)
 
 void MetronomeView::resized()
 {
+    if (verticalMode)
+    {
+        const int width = getWidth();
+        const int innerWidth = juce::jmax (120, width - 24);
+        styleBox.setBounds (12, 54, innerWidth, 28);
+        addStyle.setBounds (12, 88, (innerWidth - 8) / 2, 26);
+        deleteStyle.setBounds (20 + (innerWidth - 8) / 2, 88, (innerWidth - 8) / 2, 26);
+        clickOn.setBounds (12, 120, innerWidth, 24);
+        patternOn.setBounds (12, 148, innerWidth, 24);
+        spacing.setBounds (12, 198, innerWidth, 28);
+        bpm.setBounds (12, 252, innerWidth - 88, 30);
+        tapTempo.setBounds (width - 88, 252, 76, 30);
+        clickVolume.setBounds (12, 312, innerWidth, 28);
+        patternVolume.setBounds (12, 370, innerWidth, 28);
+        countInBox.setBounds (12, 428, innerWidth, 28);
+        followClock.setBounds (12, 464, innerWidth, 24);
+        sendClock.setBounds (12, 494, innerWidth, 24);
+        return;
+    }
+
     if (compactMode)
     {
         const int width = getWidth();
@@ -6682,9 +6889,9 @@ void MetronomeView::resized()
         const int rightColumn = 8 + columnWidth + gap;
         clickVolume.setBounds (8, 118, columnWidth, 26);
         patternVolume.setBounds (rightColumn, 118, juce::jmax (190, width - rightColumn - 8), 26);
-        countInBox.setBounds (84, 134, 124, 26);
-        followClock.setBounds (220, 134, 196, 26);
-        sendClock.setBounds (426, 134, juce::jmax (120, width - 434), 26);
+        countInBox.setBounds (84, 156, 124, 26);
+        followClock.setBounds (220, 156, 196, 26);
+        sendClock.setBounds (426, 156, juce::jmax (120, width - 434), 26);
         return;
     }
 
@@ -6709,6 +6916,13 @@ void MetronomeView::resized()
 void MetronomeView::setCompactMode (bool shouldBeCompact)
 {
     compactMode = shouldBeCompact;
+    resized();
+    repaint();
+}
+
+void MetronomeView::setVerticalMode (bool shouldBeVertical)
+{
+    verticalMode = shouldBeVertical;
     resized();
     repaint();
 }
@@ -6750,6 +6964,28 @@ MainComponent::MainComponent (Engine& e)
         AppConfig::get().save();
         sidebar.setCollapsed (AppConfig::get().sidebarCollapsed);
         resized();
+    };
+    sidebar.onMidiDeviceClick = [this] (int index)
+    {
+        if (! juce::isPositiveAndBelow (index, cachedMidiDeviceIds.size())
+            || ! juce::isPositiveAndBelow (index, cachedMidiDeviceInputs.size()))
+            return;
+
+        const auto identifier = cachedMidiDeviceIds[index];
+
+        if (cachedMidiDeviceInputs[index])
+        {
+            auto& devices = engine.deviceManager();
+            devices.setMidiInputDeviceEnabled (identifier,
+                                               ! devices.isMidiInputDeviceEnabled (identifier));
+        }
+        else
+        {
+            engine.setMidiOutputDevice (engine.getMidiOutputDevice() == identifier
+                                            ? juce::String() : identifier);
+        }
+
+        lastMidiDeviceRefreshMs = 0;
     };
     stage.addAndMakeVisible (sidebar);
 
@@ -7295,6 +7531,20 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     {
         const int code = key.getKeyCode();
 
+        if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
+        {
+            const int direction = key == juce::KeyPress::rightKey ? 1 : -1;
+            setTab ((currentTab + direction + 4) % 4);
+            return true;
+        }
+
+        if (code == 'K' || code == 'k')
+        {
+            setTab (visual);
+            visualView->setKeyboardVisible (! AppConfig::get().keyboardVisible);
+            return true;
+        }
+
         if (code == 'S' || code == 's') { saveSession (mods.isShiftDown()); return true; }
         if (code == 'O' || code == 'o') { loadSession(); return true; }
         if (code == 'N' || code == 'n') { newSession(); return true; }
@@ -7767,18 +8017,37 @@ void MainComponent::timerCallback()
     {
         lastMidiDeviceRefreshMs = now;
         juce::StringArray devices;
+        juce::StringArray identifiers;
+        juce::Array<bool> inputs;
+        juce::Array<bool> active;
+        auto& midiDeviceManager = engine.deviceManager();
 
         for (const auto& device : juce::MidiInput::getAvailableDevices())
+        {
             devices.add ("IN   " + device.name);
+            identifiers.add (device.identifier);
+            inputs.add (true);
+            active.add (midiDeviceManager.isMidiInputDeviceEnabled (device.identifier));
+        }
 
         for (const auto& device : juce::MidiOutput::getAvailableDevices())
+        {
             devices.add ("OUT  " + device.name);
+            identifiers.add (device.identifier);
+            inputs.add (false);
+            active.add (engine.getMidiOutputDevice() == device.identifier);
+        }
 
-        const auto deviceList = devices.joinIntoString ("\n");
+        auto deviceList = devices.joinIntoString ("\n");
+        for (int i = 0; i < identifiers.size(); ++i)
+            deviceList += "\n" + identifiers[i] + (active[i] ? " 1" : " 0");
+
         if (deviceList != cachedMidiDeviceList)
         {
             cachedMidiDeviceList = deviceList;
-            sidebar.setMidiDevices (devices);
+            cachedMidiDeviceIds = identifiers;
+            cachedMidiDeviceInputs = inputs;
+            sidebar.setMidiDevices (devices, identifiers, inputs, active);
         }
     }
 

@@ -216,6 +216,7 @@ public:
             const BOOL dark = light ? FALSE : TRUE;
             const COLORREF caption = light ? RGB (250, 250, 252) : RGB (30, 32, 36);
             const COLORREF text = light ? RGB (35, 36, 40) : RGB (240, 241, 245);
+            const COLORREF border = light ? RGB (233, 238, 244) : RGB (21, 24, 29);
             const auto setAttribute = [hwnd] (DWORD attribute, const void* value, DWORD size)
             {
                 const auto result = DwmSetWindowAttribute (hwnd, attribute, value, size);
@@ -228,6 +229,10 @@ public:
             setAttribute (19, &dark, sizeof (dark));
             setAttribute (35, &caption, sizeof (caption));
             setAttribute (36, &text, sizeof (text));
+            const auto borderResult = DwmSetWindowAttribute (hwnd, 34, &border, sizeof (border));
+            if (FAILED (borderResult) && borderResult != E_INVALIDARG)
+                juce::Logger::writeToLog ("[surface] could not set Windows border colour: "
+                                          + juce::String ((int) borderResult));
         }
        #else
         juce::ignoreUnused (light);
