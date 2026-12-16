@@ -265,6 +265,7 @@ public:
     explicit GraphView (Engine&);
 
     std::function<void (int)> onOpenEditor;
+    std::function<void (int)> onOpenMidiInputSettings;
     std::function<void (int)> onRemoveNode;
     std::function<void (int)> onShowControls;
     std::function<void()> onRequestSettings;
@@ -869,6 +870,7 @@ private:
     void refreshAndroidLayout();
     void flushAndroidLayout();
     void openPluginEditor (int nodeId);
+    void openMidiInputSettings (int nodeId);
     void closePluginEditor (int nodeId);
     void openDeviceBrowser();
     void saveSession (bool saveAs, std::function<void (bool)> onComplete = {});
@@ -900,6 +902,7 @@ private:
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::unique_ptr<WelcomeDialog> welcomeDialog;
+    juce::Component::SafePointer<juce::DialogWindow> midiInputSettingsWindow;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;
     juce::File sessionFile;
     int currentTab = 0;

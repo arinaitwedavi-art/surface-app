@@ -6,6 +6,7 @@
 #include "Metronome.h"
 
 #include <atomic>
+#include <bitset>
 #include <functional>
 #include <map>
 #include <memory>
@@ -326,6 +327,30 @@ public:
     void setVelocityCurve (int curve) noexcept { velocityCurve.store (curve); }
     int getVelocityCurve() const noexcept { return velocityCurve.load(); }
 
+    // Per-input settings (double-click a MIDI input in Wiring)
+    struct MidiInputSettings
+    {
+        int transposeSemitones = 0;   // -24 .. +24
+        int channelFilter = 0;        // 0 = all, 1..16
+        bool blockNotes = false;
+        bool blockCc = false;
+        bool blockPitch = false;
+        bool blockProgram = false;
+        bool blockClock = false;
+        bool blockSysex = false;
+    };
+
+    MidiInputSettings getMidiInputSettings (const juce::String& deviceId) const;
+    void setMidiInputSettings (const juce::String& deviceId, const MidiInputSettings& settings);
+    bool isMidiInputNoteActive (const juce::String& deviceId, int note) const;
+    double getMidiInputLastActivityMs (const juce::String& deviceId) const;
+    int getMidiInputLastNote (const juce::String& deviceId) const;
+    juce::String getMidiInputLastText (const juce::String& deviceId) const;
+    void panicMidiInput (const juce::String& deviceId);
+
+    // Injecting a MIDI message from the phone link into the normal MIDI pipeline
+    void injectMidiMessage (const juce::MidiMessage& message);
+
     // MIDI learn: a hardware CC drives a plugin parameter
     bool beginCcLearn (int nodeId, int paramIndex);    void cancelCcLearn();
     bool isCcLearning() const noexcept { return ccLearning.load(); }
@@ -449,6 +474,21 @@ private:
     std::atomic<int> midiTranspose { 0 };
     std::atomic<bool> autoEnableMidi { true };
     std::atomic<int> velocityCurve { 0 };
+
+    struct MidiInputLive
+    {
+        std::bitset<128> activeNotes;
+        std::bitset<128> notesEverSeen;
+        double lastActivityMs = 0.0;
+        int lastNote = -1;
+        juce::String lastText;
+    };
+
+    mutable juce::SpinLock midiInputSettingsLock;
+    std::map<juce::String, MidiInputSettings> midiInputSettings;
+    std::map<juce::String, MidiInputLive> midiInputLive;
+    void loadMidiInputSettings();
+    void saveMidiInputSettings() const;
 
     std::atomic<float> masterGain { 1.0f };
     std::atomic<float> masterPeakL { 0.0f };

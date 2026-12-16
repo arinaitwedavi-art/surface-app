@@ -240,6 +240,7 @@ Engine::Engine()
     loadKnownPlugins();
     loadPluginSearchPaths();
     loadMidiMap();
+    loadMidiInputSettings();
     loadMetronomeStyles();
     setMetronomeStyle (activeMetronomeStyle);
 }
@@ -400,14 +401,82 @@ void Engine::audioDeviceStopped()
 
 void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::MidiMessage& message)
 {
-    midiCollector.addMessageToQueue (message);
+    const double now = juce::Time::getMillisecondCounterHiRes();
+    juce::MidiMessage processed = message;
 
-    lastMidiActivityMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
+    if (source != nullptr)
+    {
+        const auto deviceId = source->getIdentifier();
+        MidiInputSettings settings;
+
+        {
+            const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+            const auto found = midiInputSettings.find (deviceId);
+
+            if (found != midiInputSettings.end())
+                settings = found->second;
+
+            auto& live = midiInputLive[deviceId];
+            live.lastActivityMs = now;
+
+            if (message.isNoteOnOrOff())
+            {
+                const int note = juce::jlimit (0, 127, message.getNoteNumber());
+                const bool off = message.isNoteOff() || message.getVelocity() == 0;
+                live.lastNote = note;
+                live.notesEverSeen.set ((size_t) note);
+
+                if (off) live.activeNotes.reset ((size_t) note);
+                else     live.activeNotes.set ((size_t) note);
+
+                live.lastText = juce::String ("Note ") + juce::MidiMessage::getMidiNoteName (note, true, true, 3)
+                                + (off ? juce::String (" off") : "  vel " + juce::String (message.getVelocity()));
+            }
+            else if (message.isController())
+            {
+                live.lastText = "CC " + juce::String (message.getControllerNumber()) + " = "
+                                + juce::String (message.getControllerValue());
+            }
+            else if (message.isPitchWheel())
+            {
+                live.lastText = "Pitch " + juce::String (message.getPitchWheelValue());
+            }
+            else if (message.isProgramChange())
+            {
+                live.lastText = "Program " + juce::String (message.getProgramChangeNumber());
+            }
+            else if (message.isMidiClock())
+            {
+                live.lastText = "Clock";
+            }
+        }
+
+        bool blocked = false;
+
+        if (settings.channelFilter > 0 && message.getChannel() > 0
+            && message.getChannel() != settings.channelFilter)
+            blocked = true;
+
+        if (message.isNoteOnOrOff() && settings.blockNotes) blocked = true;
+        if (message.isController() && settings.blockCc) blocked = true;
+        if (message.isPitchWheel() && settings.blockPitch) blocked = true;
+        if (message.isProgramChange() && settings.blockProgram) blocked = true;
+        if (message.isMidiClock() && settings.blockClock) blocked = true;
+        if (message.isSysEx() && settings.blockSysex) blocked = true;
+
+        if (blocked)
+            return;
+
+        if (settings.transposeSemitones != 0 && message.isNoteOnOrOff())
+            processed.setNoteNumber (juce::jlimit (0, 127, message.getNoteNumber() + settings.transposeSemitones));
+    }
+
+    midiCollector.addMessageToQueue (message);
+    lastMidiActivityMs.store (now, std::memory_order_relaxed);
 
     // external MIDI clock: 24 ticks per quarter note
     if (message.isMidiClock())
     {
-        const double now = juce::Time::getMillisecondCounterHiRes();
         const double last = clockLastTickMs.load (std::memory_order_relaxed);
 
         if (last > 0.0 && now - last > 1.0 && now - last < 1500.0)
@@ -443,7 +512,138 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
         return;
 
     const juce::SpinLock::ScopedLockType lock (midiInLock);
-    perDeviceMidi[source->getIdentifier()].addEvent (message, 0);
+    perDeviceMidi[source->getIdentifier()].addEvent (processed, 0);
+}
+
+Engine::MidiInputSettings Engine::getMidiInputSettings (const juce::String& deviceId) const
+{
+    const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+    const auto found = midiInputSettings.find (deviceId);
+    return found != midiInputSettings.end() ? found->second : MidiInputSettings();
+}
+
+void Engine::setMidiInputSettings (const juce::String& deviceId, const MidiInputSettings& settings)
+{
+    if (deviceId.isEmpty())
+        return;
+
+    MidiInputSettings clean = settings;
+    clean.transposeSemitones = juce::jlimit (-24, 24, clean.transposeSemitones);
+    clean.channelFilter = juce::jlimit (0, 16, clean.channelFilter);
+
+    {
+        const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+        midiInputSettings[deviceId] = clean;
+    }
+
+    saveMidiInputSettings();
+}
+
+bool Engine::isMidiInputNoteActive (const juce::String& deviceId, int note) const
+{
+    if (note < 0 || note > 127) return false;
+    const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+    const auto found = midiInputLive.find (deviceId);
+    return found != midiInputLive.end() && found->second.activeNotes.test ((size_t) note);
+}
+
+double Engine::getMidiInputLastActivityMs (const juce::String& deviceId) const
+{
+    const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+    const auto found = midiInputLive.find (deviceId);
+    return found != midiInputLive.end() ? found->second.lastActivityMs : 0.0;
+}
+
+int Engine::getMidiInputLastNote (const juce::String& deviceId) const
+{
+    const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+    const auto found = midiInputLive.find (deviceId);
+    return found != midiInputLive.end() ? found->second.lastNote : -1;
+}
+
+juce::String Engine::getMidiInputLastText (const juce::String& deviceId) const
+{
+    const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+    const auto found = midiInputLive.find (deviceId);
+    return found != midiInputLive.end() ? found->second.lastText : juce::String();
+}
+
+void Engine::panicMidiInput (const juce::String& deviceId)
+{
+    {
+        const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+        const auto found = midiInputLive.find (deviceId);
+
+        if (found != midiInputLive.end())
+            found->second.activeNotes.reset();
+    }
+
+    panic();
+}
+
+void Engine::loadMidiInputSettings()
+{
+    const auto file = getAppDir().getChildFile ("midi-input-settings.xml");
+    if (! file.existsAsFile())
+        return;
+
+    auto xml = juce::XmlDocument::parse (file);
+    if (xml == nullptr)
+        return;
+
+    const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+
+    for (auto* element : xml->getChildWithTagNameIterator ("Input"))
+    {
+        const auto id = element->getStringAttribute ("device");
+        if (id.isEmpty())
+            continue;
+
+        MidiInputSettings s;
+        s.transposeSemitones = juce::jlimit (-24, 24, element->getIntAttribute ("transpose", 0));
+        s.channelFilter = juce::jlimit (0, 16, element->getIntAttribute ("channel", 0));
+        s.blockNotes = element->getBoolAttribute ("blockNotes", false);
+        s.blockCc = element->getBoolAttribute ("blockCc", false);
+        s.blockPitch = element->getBoolAttribute ("blockPitch", false);
+        s.blockProgram = element->getBoolAttribute ("blockProgram", false);
+        s.blockClock = element->getBoolAttribute ("blockClock", false);
+        s.blockSysex = element->getBoolAttribute ("blockSysex", false);
+        midiInputSettings[id] = s;
+    }
+}
+
+void Engine::saveMidiInputSettings() const
+{
+    std::map<juce::String, MidiInputSettings> copy;
+
+    {
+        const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+        copy = midiInputSettings;
+    }
+
+    juce::XmlElement root ("MidiInputSettings");
+
+    for (const auto& entry : copy)
+    {
+        auto* element = root.createNewChildElement ("Input");
+        element->setAttribute ("device", entry.first);
+        element->setAttribute ("transpose", entry.second.transposeSemitones);
+        element->setAttribute ("channel", entry.second.channelFilter);
+        element->setAttribute ("blockNotes", entry.second.blockNotes);
+        element->setAttribute ("blockCc", entry.second.blockCc);
+        element->setAttribute ("blockPitch", entry.second.blockPitch);
+        element->setAttribute ("blockProgram", entry.second.blockProgram);
+        element->setAttribute ("blockClock", entry.second.blockClock);
+        element->setAttribute ("blockSysex", entry.second.blockSysex);
+    }
+
+    getAppDir().getChildFile ("midi-input-settings.xml").replaceWithText (root.toString());
+}
+
+void Engine::injectMidiMessage (const juce::MidiMessage& message)
+{
+    midiCollector.addMessageToQueue (message);
+    lastMidiActivityMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
 }
 
 void Engine::sendMidiMessage (const juce::MidiMessage& message)

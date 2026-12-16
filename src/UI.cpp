@@ -1873,7 +1873,12 @@ GraphView::Hit GraphView::hitTest (juce::Point<int> position) const
 
     for (int i = (int) nodes.size(); --i >= 0;)
     {
-        if (nodeBounds (nodes[(size_t) i]->getId()).contains (position))
+        const auto bounds = nodeBounds (nodes[(size_t) i]->getId());
+
+        if (nodes[(size_t) i]->isMidiInput() && midiGearBounds (bounds).contains (position.toFloat()))
+            return { nodes[(size_t) i]->getId(), 3 };
+
+        if (bounds.contains (position))
             return { nodes[(size_t) i]->getId(), 0 };
     }
 
@@ -1920,6 +1925,11 @@ void GraphView::paint (juce::Graphics& g)
 
     for (auto* node : engine.getNodes())
         paintNode (g, *node, node->getId() == selectedNodeId);
+}
+
+static juce::Rectangle<float> midiGearBounds (juce::Rectangle<int> bounds)
+{
+    return juce::Rectangle<float> ((float) bounds.getRight() - 24.0f, (float) bounds.getY() + 4.0f, 17.0f, 17.0f);
 }
 
 void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
@@ -1971,6 +1981,13 @@ void GraphView::paintNode (juce::Graphics& g, Node& node, bool selected)
     g.drawText (subtitle, bounds.withTrimmedLeft (12).withTrimmedRight (40)
                               .withTrimmedTop (26).withHeight (18),
                 juce::Justification::centredLeft, true);
+
+    if (node.isMidiInput())
+    {
+        const auto gear = midiGearBounds (bounds);
+        g.setColour (SCol::text.withAlpha (selected ? 0.92f : 0.55f));
+        drawBundledIcon (g, "nav-settings", gear);
+    }
 
     // stereo meters, pre-fader, large enough to read at a glance
     const auto meterArea = juce::Rectangle<int> (bounds.getRight() - 34, bounds.getBottom() - 38, 24, 32);
@@ -2024,6 +2041,13 @@ void GraphView::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (hit.port == 3 && hit.node >= 2)
+    {
+        if (onOpenMidiInputSettings)
+            onOpenMidiInputSettings (hit.node);
+        return;
+    }
+
     if (hit.port == 2)
     {
         cableFrom = hit.node;
@@ -2051,7 +2075,9 @@ void GraphView::mouseMove (const juce::MouseEvent& e)
 {
     const auto hit = hitTest (e.getPosition());
 
-    if (hit.node >= 0)
+    if (hit.node >= 0 && dynamic_cast<MidiInputNode*> (engine.findNode (hit.node)) != nullptr)
+        setTooltip ("Drag to move this MIDI input. Double-click (or click the gear) for transpose, live notes and blocking.");
+    else if (hit.node >= 0)
         setTooltip ("Drag to move this device. Double-click to open its editor. Right-click for options.");
     else
         setTooltip ("Right-click the canvas to add a device.");
@@ -2099,7 +2125,12 @@ void GraphView::mouseDoubleClick (const juce::MouseEvent& e)
 {
     const auto hit = hitTest (e.getPosition());
 
-    if (hit.node >= 2 && onOpenEditor)
+    if (hit.node >= 2 && dynamic_cast<MidiInputNode*> (engine.findNode (hit.node)) != nullptr)
+    {
+        if (onOpenMidiInputSettings)
+            onOpenMidiInputSettings (hit.node);
+    }
+    else if (hit.node >= 2 && onOpenEditor)
         onOpenEditor (hit.node);
     else if (hit.node < 0)
         showAddMenu (e.getScreenPosition());
@@ -6378,6 +6409,13 @@ void SettingsView::rebuildPluginPaths()
 
 void SettingsView::refresh()
 {
+    phoneRefresh.setColour (juce::TextButton::buttonColourId, SCol::primary.withAlpha (0.20f));
+    phoneRefresh.setColour (juce::TextButton::textColourOffId, SCol::primary);
+    phoneNextAddress.setColour (juce::TextButton::buttonColourId, SCol::surface);
+    phoneNextAddress.setColour (juce::TextButton::textColourOffId, SCol::text);
+    phoneForget.setColour (juce::TextButton::buttonColourId, SCol::danger.withAlpha (0.16f));
+    phoneForget.setColour (juce::TextButton::textColourOffId, SCol::danger);
+
     if (section == audioSection)
     {
         if (auto* device = engine.deviceManager().getCurrentAudioDevice())
@@ -6568,7 +6606,7 @@ void SettingsView::paintPhonePanel (juce::Graphics& g)
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (11.0f));
-    g.drawFittedText ("In MIDI Surface choose Use Surface desktop. Phone and PC must be on the same Wi-Fi.",
+    g.drawFittedText ("In MIDI Surface choose Use Surface desktop. Use the same Wi-Fi, or a USB tethering cable connection.",
                       x, 112, textW, 40, juce::Justification::topLeft, 3);
 
     g.setColour (SCol::muted);
@@ -6622,8 +6660,8 @@ void SettingsView::paintPhonePanel (juce::Graphics& g)
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (11.0f));
-    g.drawFittedText ("The code rotates every 2 minutes; the QR contains only this short-lived code and never a stored token. If the phone cannot connect, allow Surface through Windows Firewall on Private networks (TCP 47832 and UDP 47833) and avoid guest or AP-isolated Wi-Fi.",
-                      x, 388, juce::jmax (320, right - x), 58, juce::Justification::topLeft, 4);
+    g.drawFittedText ("The code rotates every 2 minutes; the QR contains only this short-lived code and never a stored token. USB cable: turn on USB tethering on the phone, then use Next address if the USB network address is not shown. If the phone cannot connect, allow Surface through Windows Firewall on Private networks (TCP 47832 and UDP 47833) and avoid guest or AP-isolated Wi-Fi.",
+                      x, 388, juce::jmax (320, right - x), 70, juce::Justification::topLeft, 5);
 }
 
 void SettingsView::resized()
@@ -7114,6 +7152,295 @@ void MetronomeView::setVerticalMode (bool shouldBeVertical)
     resized();
     repaint();
 }
+//==============================================================================
+class MidiInputSettingsPanel : public juce::Component,
+                               private juce::Timer
+{
+public:
+    MidiInputSettingsPanel (Engine& e, juce::String id, juce::String name)
+        : engine (e), deviceId (std::move (id)), deviceName (std::move (name))
+    {
+        setOpaque (true);
+        setSize (520, 510);
+
+        for (int v = -24; v <= 24; ++v)
+            transposeBox.addItem ((v > 0 ? "+" : "") + juce::String (v), v + 25);
+        transposeBox.onChange = [this] { apply(); };
+        styleCombo (transposeBox);
+        addAndMakeVisible (transposeBox);
+
+        octDown.onClick = [this] { nudgeTranspose (-12); };
+        octUp.onClick = [this] { nudgeTranspose (12); };
+        for (auto* b : { &octDown, &octUp })
+        {
+            b->setColour (juce::TextButton::buttonColourId, SCol::surface);
+            b->setColour (juce::TextButton::textColourOffId, SCol::text);
+            addAndMakeVisible (*b);
+        }
+
+        channelBox.addItem ("All channels", 1);
+        for (int c = 1; c <= 16; ++c)
+            channelBox.addItem ("Channel " + juce::String (c), c + 1);
+        channelBox.onChange = [this] { apply(); };
+        styleCombo (channelBox);
+        addAndMakeVisible (channelBox);
+
+        const char* names[] { "Block notes", "Block CC", "Block pitch bend",
+                              "Block program change", "Block clock", "Block SysEx" };
+        juce::ToggleButton* toggles[] { &blockNotesBtn, &blockCcBtn, &blockPitchBtn,
+                                        &blockProgramBtn, &blockClockBtn, &blockSysexBtn };
+        for (int i = 0; i < 6; ++i)
+        {
+            toggles[i]->setButtonText (names[i]);
+            toggles[i]->setColour (juce::ToggleButton::textColourId, SCol::text);
+            toggles[i]->setColour (juce::ToggleButton::tickColourId, SCol::primary);
+            toggles[i]->onClick = [this] { apply(); };
+            addAndMakeVisible (*toggles[i]);
+        }
+
+        panicButton.setColour (juce::TextButton::buttonColourId, SCol::danger.withAlpha (0.18f));
+        panicButton.setColour (juce::TextButton::textColourOffId, SCol::danger);
+        panicButton.onClick = [this] { engine.panicMidiInput (deviceId); };
+        addAndMakeVisible (panicButton);
+
+        resetButton.setColour (juce::TextButton::buttonColourId, SCol::surface);
+        resetButton.setColour (juce::TextButton::textColourOffId, SCol::text);
+        resetButton.onClick = [this]
+        {
+            loadSettings (Engine::MidiInputSettings());
+            apply();
+        };
+        addAndMakeVisible (resetButton);
+
+        loadSettings (engine.getMidiInputSettings (deviceId));
+        startTimerHz (20);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (SCol::panel);
+
+        g.setColour (SCol::text);
+        g.setFont (uiFont (16.0f, true));
+        g.drawText ("MIDI input settings", 20, 12, 480, 24, juce::Justification::centredLeft);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (12.0f));
+        g.drawText (deviceName, 20, 36, 480, 18, juce::Justification::centredLeft, true);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (10.5f, true));
+        g.drawText ("TRANSPOSE THIS INPUT", 20, 64, 220, 16, juce::Justification::centredLeft);
+        g.drawText ("LISTEN ON", 20, 128, 220, 16, juce::Justification::centredLeft);
+        g.drawText ("IGNORE FROM THIS INPUT", 280, 64, 220, 16, juce::Justification::centredLeft);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.0f));
+        g.drawText ("semitones  (-24 to +24)", 310, 89, 170, 18, juce::Justification::centredLeft);
+
+        // live notes
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (10.5f, true));
+        g.drawText ("LIVE NOTES FROM THIS INPUT", 20, 246, 300, 16, juce::Justification::centredLeft);
+
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const bool active = (now - engine.getMidiInputLastActivityMs (deviceId)) < 350.0;
+        g.setColour (active ? SCol::success : SCol::secondary);
+        g.fillEllipse (474.0f, 248.0f, 9.0f, 9.0f);
+
+        g.setColour (SCol::surface.withAlpha (0.55f));
+        g.fillRoundedRectangle (20.0f, 268.0f, 480.0f, 174.0f, 8.0f);
+
+        paintPiano (g, juce::Rectangle<float> (38.0f, 292.0f, 444.0f, 68.0f));
+
+        g.setColour (SCol::text);
+        g.setFont (uiFont (12.0f));
+        const auto last = engine.getMidiInputLastText (deviceId);
+        g.drawText (last.isNotEmpty() ? last : "Play notes or move controls on this input to see them here.",
+                    38, 372, 444, 20, juce::Justification::centredLeft, true);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.0f));
+        g.drawText ("Transpose and blocking apply only to this MIDI input. Settings are saved automatically.",
+                    20, 452, 480, 16, juce::Justification::centredLeft, true);
+    }
+
+    void resized() override
+    {
+        transposeBox.setBounds (20, 84, 96, 28);
+        octDown.setBounds (124, 84, 82, 28);
+        octUp.setBounds (212, 84, 82, 28);
+        channelBox.setBounds (20, 148, 190, 28);
+
+        juce::ToggleButton* toggles[] { &blockNotesBtn, &blockCcBtn, &blockPitchBtn,
+                                        &blockProgramBtn, &blockClockBtn, &blockSysexBtn };
+        for (int i = 0; i < 6; ++i)
+            toggles[i]->setBounds (280, 86 + i * 25, 220, 22);
+
+        panicButton.setBounds (20, 470, 140, 28);
+        resetButton.setBounds (170, 470, 130, 28);
+    }
+
+private:
+    static void styleCombo (juce::ComboBox& box)
+    {
+        box.setColour (juce::ComboBox::backgroundColourId, SCol::surface);
+        box.setColour (juce::ComboBox::textColourId, SCol::text);
+        box.setColour (juce::ComboBox::outlineColourId, SCol::border);
+        box.setColour (juce::ComboBox::arrowColourId, SCol::muted);
+    }
+
+    static bool isBlackNote (int note)
+    {
+        switch (((note % 12) + 12) % 12)
+        {
+            case 1: case 3: case 6: case 8: case 10: return true;
+            default: return false;
+        }
+    }
+
+    void paintPiano (juce::Graphics& g, juce::Rectangle<float> area)
+    {
+        const int first = 48;   // C3
+        const int last = 83;    // B5
+        int whiteCount = 0;
+
+        for (int n = first; n <= last; ++n)
+            if (! isBlackNote (n))
+                ++whiteCount;
+
+        const float whiteW = area.getWidth() / (float) juce::jmax (1, whiteCount);
+        int wi = 0;
+
+        for (int n = first; n <= last; ++n)
+        {
+            if (isBlackNote (n))
+                continue;
+
+            const auto key = juce::Rectangle<float> (area.getX() + (float) wi * whiteW,
+                                                      area.getY(), whiteW - 1.0f, area.getHeight());
+            const bool on = engine.isMidiInputNoteActive (deviceId, n);
+            g.setColour (on ? SCol::primary : juce::Colour (0xffe8edf3));
+            g.fillRoundedRectangle (key, 2.0f);
+            g.setColour (SCol::bg.withAlpha (0.55f));
+            g.drawRoundedRectangle (key.reduced (0.5f), 2.0f, 1.0f);
+            ++wi;
+        }
+
+        wi = 0;
+
+        for (int n = first; n <= last; ++n)
+        {
+            if (! isBlackNote (n))
+            {
+                ++wi;
+                continue;
+            }
+
+            const float x = area.getX() + (float) wi * whiteW - whiteW * 0.32f;
+            const auto key = juce::Rectangle<float> (x, area.getY(), whiteW * 0.64f, area.getHeight() * 0.62f);
+            const bool on = engine.isMidiInputNoteActive (deviceId, n);
+            g.setColour (on ? SCol::tertiary : juce::Colour (0xff141a20));
+            g.fillRoundedRectangle (key, 2.0f);
+            g.setColour (SCol::bg.withAlpha (0.5f));
+            g.drawRoundedRectangle (key.reduced (0.5f), 2.0f, 1.0f);
+        }
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (10.0f));
+        int octave = 0;
+        wi = 0;
+        for (int n = first; n <= last; ++n)
+        {
+            if (isBlackNote (n)) continue;
+            if (n % 12 == 0)
+            {
+                const float x = area.getX() + (float) wi * whiteW;
+                g.drawText ("C" + juce::String (n / 12 - 1), (int) x, (int) area.getBottom() + 3, (int) (whiteW * 2.0f), 13,
+                            juce::Justification::centredLeft);
+                ++octave;
+            }
+            ++wi;
+        }
+    }
+
+    void loadSettings (const Engine::MidiInputSettings& s)
+    {
+        transposeBox.setSelectedId (juce::jlimit (-24, 24, s.transposeSemitones) + 25, juce::dontSendNotification);
+        channelBox.setSelectedId (juce::jlimit (0, 16, s.channelFilter) + 1, juce::dontSendNotification);
+        blockNotesBtn.setToggleState (s.blockNotes, juce::dontSendNotification);
+        blockCcBtn.setToggleState (s.blockCc, juce::dontSendNotification);
+        blockPitchBtn.setToggleState (s.blockPitch, juce::dontSendNotification);
+        blockProgramBtn.setToggleState (s.blockProgram, juce::dontSendNotification);
+        blockClockBtn.setToggleState (s.blockClock, juce::dontSendNotification);
+        blockSysexBtn.setToggleState (s.blockSysex, juce::dontSendNotification);
+    }
+
+    void apply()
+    {
+        Engine::MidiInputSettings s;
+        s.transposeSemitones = juce::jlimit (-24, 24, transposeBox.getSelectedId() - 25);
+        s.channelFilter = juce::jlimit (0, 16, channelBox.getSelectedId() - 1);
+        s.blockNotes = blockNotesBtn.getToggleState();
+        s.blockCc = blockCcBtn.getToggleState();
+        s.blockPitch = blockPitchBtn.getToggleState();
+        s.blockProgram = blockProgramBtn.getToggleState();
+        s.blockClock = blockClockBtn.getToggleState();
+        s.blockSysex = blockSysexBtn.getToggleState();
+        engine.setMidiInputSettings (deviceId, s);
+        repaint();
+    }
+
+    void nudgeTranspose (int delta)
+    {
+        int current = transposeBox.getSelectedId() - 25;
+        if (current < -24 || current > 24) current = 0;
+        current = juce::jlimit (-24, 24, current + delta);
+        transposeBox.setSelectedId (current + 25, juce::dontSendNotification);
+        apply();
+    }
+
+    void timerCallback() override
+    {
+        repaint();
+    }
+
+    Engine& engine;
+    juce::String deviceId, deviceName;
+    juce::ComboBox transposeBox, channelBox;
+    juce::TextButton octDown { "Oct -" }, octUp { "Oct +" };
+    juce::ToggleButton blockNotesBtn, blockCcBtn, blockPitchBtn, blockProgramBtn, blockClockBtn, blockSysexBtn;
+    juce::TextButton panicButton { "All notes off" };
+    juce::TextButton resetButton { "Reset input" };
+};
+
+void MainComponent::openMidiInputSettings (int nodeId)
+{
+    auto* midiNode = dynamic_cast<MidiInputNode*> (engine.findNode (nodeId));
+
+    if (midiNode == nullptr)
+        return;
+
+    if (midiInputSettingsWindow != nullptr)
+    {
+        midiInputSettingsWindow->toFront (true);
+        return;
+    }
+
+    auto* panel = new MidiInputSettingsPanel (engine, midiNode->getDeviceId(),
+                                             engine.findNode (nodeId)->getName());
+    juce::DialogWindow::LaunchOptions options;
+    options.content.setOwned (panel);
+    options.dialogTitle = "MIDI input - " + engine.findNode (nodeId)->getName();
+    options.dialogBackgroundColour = SCol::panel;
+    options.escapeKeyTriggersCloseButton = true;
+    options.useNativeTitleBar = true;
+    options.resizable = false;
+    options.componentToCentreAround = this;
+    midiInputSettingsWindow = options.launchAsync();
+}
+
+//==============================================================================
 MainComponent::MainComponent (Engine& e)
     : engine (e)
 {
@@ -7181,6 +7508,7 @@ MainComponent::MainComponent (Engine& e)
 
     graphView = std::make_unique<GraphView> (engine);
     graphView->onOpenEditor = [this] (int nodeId) { openPluginEditor (nodeId); };
+    graphView->onOpenMidiInputSettings = [this] (int nodeId) { openMidiInputSettings (nodeId); };
     graphView->onRemoveNode = [this] (int nodeId)
     {
         closePluginEditor (nodeId);
@@ -7300,6 +7628,44 @@ MainComponent::MainComponent (Engine& e)
                     safe->engine.injectCc (channel, cc, value);
             });
         };
+        sink.onMod = [safe] (int channel, int value)
+        {
+            juce::MessageManager::callAsync ([safe, channel, value]
+            {
+                if (safe != nullptr)
+                    safe->engine.injectMidiMessage (juce::MidiMessage::controllerEvent (
+                        juce::jlimit (1, 16, channel), 1, juce::jlimit (0, 127, value)));
+            });
+        };
+        sink.onPitch = [safe] (int channel, int value)
+        {
+            juce::MessageManager::callAsync ([safe, channel, value]
+            {
+                if (safe != nullptr)
+                    safe->engine.injectMidiMessage (juce::MidiMessage::pitchWheel (
+                        juce::jlimit (1, 16, channel), juce::jlimit (0, 16383, value)));
+            });
+        };
+        sink.onTranspose = [safe] (int semitones)
+        {
+            juce::MessageManager::callAsync ([safe, semitones]
+            {
+                if (safe == nullptr)
+                    return;
+
+                const int value = juce::jlimit (-24, 24, semitones);
+                safe->engine.setMidiTranspose (value);
+                AppConfig::get().midiTranspose = value;
+                AppConfig::get().save();
+
+                if (safe->settingsView != nullptr)
+                {
+                    safe->settingsView->refresh();
+                    safe->settingsView->repaint();
+                }
+            });
+        };
+        sink.getTranspose = [this] { return engine.getMidiTranspose(); };
 
         link->start (std::move (sink));
     }

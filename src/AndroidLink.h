@@ -42,6 +42,10 @@ public:
         std::function<void (const juce::String& id, float v)> onSet; // phone moved a widget
         std::function<void (const juce::String& id)> onLearn;       // phone wants to learn a widget
         std::function<void (int ch, int cc, int v)> onCc;           // phone sent a controller move
+        std::function<void (int ch, int v)> onMod;                  // phone mod wheel (CC1)
+        std::function<void (int ch, int v)> onPitch;                // phone pitch bend (0..16383)
+        std::function<void (int semitones)> onTranspose;            // phone changed MIDI transpose
+        std::function<int()> getTranspose;                          // current transpose sent in welcome
     };
 
     AndroidLink() : juce::Thread ("Surface android link")
@@ -678,6 +682,7 @@ private:
             welcome->setProperty ("serverName", welcomeServerName);
             welcome->setProperty ("serverId", welcomeServerId);
             welcome->setProperty ("rig", juce::String());
+            welcome->setProperty ("transpose", sink.getTranspose ? sink.getTranspose() : 0);
             welcome->setProperty ("token", welcomeToken);
             welcome->setProperty ("revision", (int) revision.load());
 
@@ -741,6 +746,35 @@ private:
             const int value = juce::jlimit (0, 127, (int) parsed.getProperty ("v", 0));
 
             sink.onCc (channel, cc, value);
+            return;
+        }
+
+        if (type == "mod" && sink.onMod)
+        {
+            if (! authenticated)
+                return;
+
+            sink.onMod (juce::jlimit (1, 16, (int) parsed.getProperty ("ch", 1)),
+                        juce::jlimit (0, 127, (int) parsed.getProperty ("v", 0)));
+            return;
+        }
+
+        if (type == "pitch" && sink.onPitch)
+        {
+            if (! authenticated)
+                return;
+
+            sink.onPitch (juce::jlimit (1, 16, (int) parsed.getProperty ("ch", 1)),
+                          juce::jlimit (0, 16383, (int) parsed.getProperty ("v", 8192)));
+            return;
+        }
+
+        if (type == "transpose" && sink.onTranspose)
+        {
+            if (! authenticated)
+                return;
+
+            sink.onTranspose (juce::jlimit (-24, 24, (int) parsed.getProperty ("semitones", 0)));
             return;
         }
     }
