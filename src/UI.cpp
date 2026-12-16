@@ -75,7 +75,9 @@ juce::Drawable* bundledIcon (const juce::String& name)
         return found->second.get();
 
     const auto identifier = name.replaceCharacter ('-', '_') + "_svg";
-    const juce::String candidates[] { identifier, "icons_" + identifier, "assets_icons_" + identifier };
+    // JUCE binary data drops dashes from resource names (nav-visual.svg -> navvisual_svg)
+    const juce::String compact = name.toLowerCase().replace ("-", "").replace ("_", "") + "_svg";
+    const juce::String candidates[] { compact, identifier, "icons_" + identifier, "assets_icons_" + identifier };
     std::unique_ptr<juce::Drawable> icon;
 
     for (const auto& resourceName : candidates)
