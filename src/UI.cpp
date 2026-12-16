@@ -1046,9 +1046,9 @@ void NavSidebar::paint (juce::Graphics& g)
                     bounds.getWidth() - 36.0f, 20.0f, juce::Justification::centredLeft);
 
         const auto devicesArea = midiDevicesBounds();
-        drawSoftShadow (g, devicesArea, 10.0f);
+        drawSoftShadow (g, devicesArea.toFloat(), 10.0f);
         g.setColour (SCol::surface);
-        g.fillRoundedRectangle (devicesArea, 10.0f);
+        g.fillRoundedRectangle (devicesArea.toFloat(), 10.0f);
         g.setColour (SCol::text);
         g.setFont (uiFont (12.0f, true));
         g.drawText ("MIDI devices", devicesArea.getX() + 12.0f, devicesArea.getY() + 7.0f,
