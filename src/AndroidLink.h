@@ -273,27 +273,27 @@ public:
               + ",\"cc\":" + juce::String (cc) + "}");
     }
 
-    void sendPerf (int mod, int pitch, int expression)
+    bool sendPerf (int mod, int pitch, int expression)
     {
-        send ("{\"type\":\"perf\",\"mod\":" + juce::String (mod) + ",\"pitch\":" + juce::String (pitch)
-              + ",\"expression\":" + juce::String (expression) + "}");
+        return send ("{\"type\":\"perf\",\"mod\":" + juce::String (mod) + ",\"pitch\":" + juce::String (pitch)
+                     + ",\"expression\":" + juce::String (expression) + "}");
     }
 
-    void sendNoteMonitor (bool on, int note, int velocity)
+    bool sendNoteMonitor (bool on, int note, int velocity)
     {
-        send ("{\"type\":\"note\",\"on\":" + juce::String (on ? "true" : "false")
-              + ",\"n\":" + juce::String (note) + ",\"v\":" + juce::String (velocity) + "}");
+        return send ("{\"type\":\"note\",\"on\":" + juce::String (on ? "true" : "false")
+                     + ",\"n\":" + juce::String (note) + ",\"v\":" + juce::String (velocity) + "}");
     }
 
-    void sendTransposeToPhone (int semitones)
+    bool sendTransposeToPhone (int semitones)
     {
-        send ("{\"type\":\"transpose\",\"semitones\":" + juce::String (semitones) + "}");
+        return send ("{\"type\":\"transpose\",\"semitones\":" + juce::String (semitones) + "}");
     }
 
-    void sendMetronomeToPhone (bool on, double bpm)
+    bool sendMetronomeToPhone (bool on, double bpm)
     {
-        send ("{\"type\":\"metronome\",\"on\":" + juce::String (on ? "true" : "false")
-              + ",\"bpm\":" + juce::String (bpm, 2) + "}");
+        return send ("{\"type\":\"metronome\",\"on\":" + juce::String (on ? "true" : "false")
+                     + ",\"bpm\":" + juce::String (bpm, 2) + "}");
     }
 
 private:
