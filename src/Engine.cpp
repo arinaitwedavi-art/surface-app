@@ -262,7 +262,36 @@ void Engine::startAudio()
         return;
 
     juce::Logger::writeToLog ("[surface] opening audio device");
-    const auto error = devices.initialiseWithDefaultDevices (0, 2);
+    juce::String audioStateText = pendingAudioStateXml;
+    pendingAudioStateXml.clear();
+
+    if (audioStateText.isEmpty())
+    {
+        const auto savedAudio = getAppDir().getChildFile ("audio-state.xml");
+
+        if (savedAudio.existsAsFile())
+            audioStateText = savedAudio.loadFileAsString();
+    }
+
+    juce::String error;
+    bool restored = false;
+
+    if (audioStateText.isNotEmpty())
+    {
+        auto savedXml = juce::XmlDocument::parse (audioStateText);
+
+        if (savedXml != nullptr && savedXml->hasTagName ("DEVICESETUP"))
+        {
+            error = devices.initialise (0, 2, savedXml.get(), true);
+            restored = error.isEmpty();
+
+            if (! restored)
+                juce::Logger::writeToLog ("[surface] saved audio settings failed: " + error);
+        }
+    }
+
+    if (! restored)
+        error = devices.initialiseWithDefaultDevices (0, 2);
 
     if (error.isNotEmpty())
     {
@@ -276,16 +305,26 @@ void Engine::startAudio()
 
     const auto midiDevices = juce::MidiInput::getAvailableDevices();
 
-    bool anyEnabled = false;
-
-    for (const auto& device : midiDevices)
-        if (devices.isMidiInputDeviceEnabled (device.identifier))
-            anyEnabled = true;
-
-    // first run: listen to every keyboard, unless the user turned that off
-    if (! anyEnabled && autoEnableMidi.load())
+    if (pendingMidiInputs)
+    {
         for (const auto& device : midiDevices)
-            devices.setMidiInputDeviceEnabled (device.identifier, true);
+            devices.setMidiInputDeviceEnabled (device.identifier, pendingMidiInputIds.contains (device.identifier));
+
+        pendingMidiInputs = false;
+    }
+    else
+    {
+        bool anyEnabled = false;
+
+        for (const auto& device : midiDevices)
+            if (devices.isMidiInputDeviceEnabled (device.identifier))
+                anyEnabled = true;
+
+        // first run: listen to every keyboard, unless the user turned that off
+        if (! anyEnabled && autoEnableMidi.load())
+            for (const auto& device : midiDevices)
+                devices.setMidiInputDeviceEnabled (device.identifier, true);
+    }
 
     devices.addMidiInputDeviceCallback (juce::String(), this);
     juce::Logger::writeToLog ("[surface] MIDI inputs: " + juce::String (midiDevices.size()));
@@ -309,10 +348,46 @@ void Engine::startAudio()
 
 void Engine::stopAudio()
 {
+    if (audioRunning.load (std::memory_order_relaxed))
+        saveAudioState();
+
     audioRunning.store (false);
     devices.removeAudioCallback (this);
     devices.removeMidiInputDeviceCallback (juce::String(), this);
     devices.closeAudioDevice();
+}
+
+void Engine::saveAudioState()
+{
+    if (auto xml = devices.createStateXml())
+    {
+        const auto file = getAppDir().getChildFile ("audio-state.xml");
+
+        if (! xml->writeTo (file))
+            juce::Logger::writeToLog ("[surface] could not save audio-state.xml");
+    }
+}
+
+void Engine::applyAudioStateXml (const juce::String& xmlText)
+{
+    if (xmlText.isEmpty())
+        return;
+
+    if (! audioRunning.load (std::memory_order_relaxed))
+    {
+        pendingAudioStateXml = xmlText;
+        return;
+    }
+
+    auto xml = juce::XmlDocument::parse (xmlText);
+
+    if (xml == nullptr || ! xml->hasTagName ("DEVICESETUP"))
+        return;
+
+    const auto err = devices.initialise (0, 2, xml.get(), true);
+
+    if (err.isNotEmpty())
+        juce::Logger::writeToLog ("[surface] session audio settings could not be applied: " + err);
 }
 
 void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
@@ -820,9 +895,15 @@ void Engine::pumpMidiEvents()
             break;
 
         const int index = scope.blockSize1 > 0 ? scope.startIndex1 : scope.startIndex2;
+        const auto& message = midiOutMessages[(size_t) index];
 
-        if (midiOut != nullptr)
-            midiOut->sendMessageNow (midiOutMessages[(size_t) index]);
+        {
+            const juce::ScopedLock lock (midiOutLock);
+
+            for (auto& entry : midiOuts)
+                if (entry.second != nullptr)
+                    entry.second->sendMessageNow (message);
+        }
     }
 
     auto read = midiReadIndex.load (std::memory_order_relaxed);
@@ -1237,13 +1318,20 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
 
     if (clockSend)
     {
-        juce::MidiOutput* rawOut = midiOut.get();
+        const juce::ScopedTryLock lock (midiOutLock);
 
-        if (rawOut != nullptr)
+        if (lock.isLocked())
         {
+            const auto sendClockMessage = [this] (const juce::MidiMessage& message)
+            {
+                for (auto& entry : midiOuts)
+                    if (entry.second != nullptr)
+                        entry.second->sendMessageNow (message);
+            };
+
             if (metroOn != lastMetronomeOn)
-                rawOut->sendMessageNow (metroOn ? juce::MidiMessage::midiStart()
-                                                : juce::MidiMessage::midiStop());
+                sendClockMessage (metroOn ? juce::MidiMessage::midiStart()
+                                          : juce::MidiMessage::midiStop());
 
             if (metroOn)
             {
@@ -1253,7 +1341,7 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
                 while (midiClockAccum >= tickSamples)
                 {
                     midiClockAccum -= tickSamples;
-                    rawOut->sendMessageNow (juce::MidiMessage::midiClock());
+                    sendClockMessage (juce::MidiMessage::midiClock());
                 }
             }
             else
@@ -1402,7 +1490,18 @@ void Engine::processGraph (int numSamples)
                 const auto found = deviceMidiSnapshot.find (midiNode->getDeviceId());
 
                 if (found != deviceMidiSnapshot.end())
+                {
+                    // hardware notes from dedicated input nodes also light the Visual piano
+                    for (const auto metadata : found->second)
+                    {
+                        const auto message = metadata.getMessage();
+
+                        if (message.isNoteOnOrOff() || message.isAllNotesOff())
+                            keyboard.processNextMidiEvent (message);
+                    }
+
                     node->midiBuffer.addEvents (found->second, 0, -1, 0);
+                }
             }
         }
 
@@ -1580,10 +1679,108 @@ int Engine::addMidiOutputNode()
     return id;
 }
 
+void Engine::toggleMidiOutputDevice (const juce::String& identifier)
+{
+    if (identifier.isEmpty())
+        return;
+
+    bool wasActive = false;
+
+    {
+        const juce::ScopedLock lock (midiOutLock);
+        wasActive = midiOuts.count (identifier) > 0;
+    }
+
+    if (wasActive)
+    {
+        std::unique_ptr<juce::MidiOutput> closing;
+
+        {
+            const juce::ScopedLock lock (midiOutLock);
+            const auto found = midiOuts.find (identifier);
+
+            if (found != midiOuts.end())
+            {
+                closing = std::move (found->second);
+                midiOuts.erase (found);
+            }
+        }
+
+        closing.reset();   // close outside the lock
+        juce::Logger::writeToLog ("[surface] midi out closed: " + identifier);
+        return;
+    }
+
+    std::unique_ptr<juce::MidiOutput> opened;
+
+    for (const auto& device : juce::MidiOutput::getAvailableDevices())
+    {
+        if (device.identifier != identifier)
+            continue;
+
+        opened = juce::MidiOutput::openDevice (device.identifier);
+        juce::Logger::writeToLog (opened != nullptr ? "[surface] midi out opened: " + device.name
+                                                    : "[surface] midi out failed: " + device.name);
+        break;
+    }
+
+    if (opened == nullptr)
+        return;
+
+    const juce::ScopedLock lock (midiOutLock);
+    midiOuts[identifier] = std::move (opened);
+}
+
+bool Engine::isMidiOutputDeviceActive (const juce::String& identifier) const
+{
+    const juce::ScopedLock lock (midiOutLock);
+    return midiOuts.count (identifier) > 0;
+}
+
+juce::StringArray Engine::getMidiOutputDevices() const
+{
+    juce::StringArray result;
+    const juce::ScopedLock lock (midiOutLock);
+
+    for (const auto& entry : midiOuts)
+        result.add (entry.first);
+
+    return result;
+}
+
+void Engine::setMidiOutputDevices (const juce::StringArray& identifiers)
+{
+    // close outputs that are not in the new set
+    std::vector<std::unique_ptr<juce::MidiOutput>> closing;
+
+    {
+        const juce::ScopedLock lock (midiOutLock);
+
+        for (auto it = midiOuts.begin(); it != midiOuts.end();)
+        {
+            if (identifiers.contains (it->first))
+            {
+                ++it;
+            }
+            else
+            {
+                closing.push_back (std::move (it->second));
+                it = midiOuts.erase (it);
+            }
+        }
+    }
+
+    closing.clear();
+
+    for (const auto& identifier : identifiers)
+        if (identifier.isNotEmpty() && ! isMidiOutputDeviceActive (identifier))
+            toggleMidiOutputDevice (identifier);
+}
+
 void Engine::setMidiOutputDevice (const juce::String& identifier)
 {
-    // open the port first: holding the graph lock across device creation makes
-    // the audio thread drop blocks for as long as the driver takes
+    // open the port first: holding the lock across device creation makes the
+    // audio thread drop blocks for as long as the driver takes
     std::unique_ptr<juce::MidiOutput> opened;
 
     if (identifier.isNotEmpty())
@@ -1601,14 +1798,26 @@ void Engine::setMidiOutputDevice (const juce::String& identifier)
         }
     }
 
-    const juce::SpinLock::ScopedLockType lock (graphLock);
-    midiOutIdentifier = identifier;
-    midiOut = std::move (opened);
+    std::unique_ptr<juce::MidiOutput> previous;
+    const juce::ScopedLock lock (midiOutLock);
+
+    for (auto& entry : midiOuts)
+        previous = std::move (entry.second);
+
+    midiOuts.clear();
+
+    if (opened != nullptr)
+        midiOuts[identifier] = std::move (opened);
 }
 
 juce::String Engine::getMidiOutputDevice() const
 {
-    return midiOutIdentifier;
+    const juce::ScopedLock lock (midiOutLock);
+
+    if (! midiOuts.empty())
+        return midiOuts.begin()->first;
+
+    return {};
 }
 
 void Engine::sendMidiOut (const juce::MidiMessage& message)
@@ -2274,6 +2483,57 @@ bool Engine::saveSession (const juce::File& file, bool includePluginState)
         tree.appendChild (ccTree, nullptr);
     }
 
+    // audio device setup travels with the session
+    if (auto audioXml = devices.createStateXml())
+    {
+        juce::ValueTree audioTree ("AudioState");
+        audioTree.setProperty ("xml", audioXml->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
+        tree.appendChild (audioTree, nullptr);
+    }
+
+    // global MIDI routing / shaping and enabled hardware devices
+    {
+        juce::ValueTree midiTree ("MidiRouting");
+        midiTree.setProperty ("channelFilter", midiChannelFilter.load (std::memory_order_relaxed), nullptr);
+        midiTree.setProperty ("transpose", midiTranspose.load (std::memory_order_relaxed), nullptr);
+        midiTree.setProperty ("velocityCurve", velocityCurve.load (std::memory_order_relaxed), nullptr);
+
+        for (const auto& input : juce::MidiInput::getAvailableDevices())
+        {
+            if (! devices.isMidiInputDeviceEnabled (input.identifier))
+                continue;
+
+            juce::ValueTree inputTree ("Input");
+            inputTree.setProperty ("device", input.identifier, nullptr);
+            midiTree.appendChild (inputTree, nullptr);
+        }
+
+        for (const auto& id : getMidiOutputDevices())
+        {
+            juce::ValueTree outputTree ("Output");
+            outputTree.setProperty ("device", id, nullptr);
+            midiTree.appendChild (outputTree, nullptr);
+        }
+
+        tree.appendChild (midiTree, nullptr);
+    }
+
+    // metronome state and options
+    {
+        juce::ValueTree metroTree ("Metronome");
+        metroTree.setProperty ("on", metronomeOn.load (std::memory_order_relaxed), nullptr);
+        metroTree.setProperty ("bpm", bpm.load (std::memory_order_relaxed), nullptr);
+        metroTree.setProperty ("style", activeMetronomeStyle, nullptr);
+        metroTree.setProperty ("clickVolume", (double) clickVolume.load (std::memory_order_relaxed), nullptr);
+        metroTree.setProperty ("patternVolume", (double) patternVolume.load (std::memory_order_relaxed), nullptr);
+        metroTree.setProperty ("patternEnabled", patternEnabled.load (std::memory_order_relaxed), nullptr);
+        metroTree.setProperty ("clickEveryN", clickEveryN.load (std::memory_order_relaxed), nullptr);
+        metroTree.setProperty ("countInBars", countInBars.load (std::memory_order_relaxed), nullptr);
+        metroTree.setProperty ("followClock", followExternalClock.load (std::memory_order_relaxed), nullptr);
+        metroTree.setProperty ("sendClock", sendMidiClock.load (std::memory_order_relaxed), nullptr);
+        tree.appendChild (metroTree, nullptr);
+    }
+
     bool saved = false;
     if (auto xml = tree.createXml())
     {
@@ -2331,6 +2591,19 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
     std::vector<std::array<int, 4>> savedCcs;                       // cc, channel, node, param
     juce::StringArray missing;
     int highestId = 1;
+
+    juce::String savedAudioXml;
+    bool savedMidiRouting = false;
+    int savedChannelFilter = 0, savedTranspose = 0, savedVelocityCurve = 0;
+    juce::StringArray savedMidiInputs, savedMidiOutputs;
+
+    bool savedMetro = false;
+    bool savedMetroOn = false, savedPatternEnabled = true;
+    bool savedFollowClock = false, savedSendClock = false;
+    double savedBpm = 120.0;
+    float savedClickVolume = 0.9f, savedPatternVolume = 0.7f;
+    int savedClickEveryN = 2, savedCountInBars = 0;
+    juce::String savedMetroStyle;
 
     const auto applySavedColours = [] (Node& node, const juce::XmlElement& child)
     {
@@ -2448,6 +2721,37 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
                                   child->getIntAttribute ("node", -1),
                                   child->getIntAttribute ("param", -1) });
         }
+        else if (child->hasTagName ("AudioState"))
+        {
+            savedAudioXml = child->getStringAttribute ("xml");
+        }
+        else if (child->hasTagName ("MidiRouting"))
+        {
+            savedMidiRouting = true;
+            savedChannelFilter = child->getIntAttribute ("channelFilter", 0);
+            savedTranspose = child->getIntAttribute ("transpose", 0);
+            savedVelocityCurve = child->getIntAttribute ("velocityCurve", 0);
+
+            for (auto* sub : child->getChildWithTagNameIterator ("Input"))
+                savedMidiInputs.add (sub->getStringAttribute ("device"));
+
+            for (auto* sub : child->getChildWithTagNameIterator ("Output"))
+                savedMidiOutputs.add (sub->getStringAttribute ("device"));
+        }
+        else if (child->hasTagName ("Metronome"))
+        {
+            savedMetro = true;
+            savedMetroOn = child->getBoolAttribute ("on", false);
+            savedBpm = child->getDoubleAttribute ("bpm", 120.0);
+            savedMetroStyle = child->getStringAttribute ("style");
+            savedClickVolume = (float) child->getDoubleAttribute ("clickVolume", 0.9);
+            savedPatternVolume = (float) child->getDoubleAttribute ("patternVolume", 0.7);
+            savedPatternEnabled = child->getBoolAttribute ("patternEnabled", true);
+            savedClickEveryN = child->getIntAttribute ("clickEveryN", 2);
+            savedCountInBars = child->getIntAttribute ("countInBars", 0);
+            savedFollowClock = child->getBoolAttribute ("followClock", false);
+            savedSendClock = child->getBoolAttribute ("sendClock", false);
+        }
     }
 
     lastLoadWarnings = missing.joinIntoString (", ");
@@ -2520,6 +2824,46 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
         saveMidiMap();
         juce::Logger::writeToLog ("[surface] restored " + juce::String ((int) ccMappings.size())
                                   + " CC mappings from the session");
+    }
+
+    if (savedAudioXml.isNotEmpty())
+        applyAudioStateXml (savedAudioXml);
+
+    if (savedMidiRouting)
+    {
+        setMidiChannelFilter (juce::jlimit (0, 16, savedChannelFilter));
+        setMidiTranspose (juce::jlimit (-24, 24, savedTranspose));
+        setVelocityCurve (juce::jlimit (0, 2, savedVelocityCurve));
+
+        if (audioRunning.load (std::memory_order_relaxed))
+        {
+            for (const auto& input : juce::MidiInput::getAvailableDevices())
+                devices.setMidiInputDeviceEnabled (input.identifier, savedMidiInputs.contains (input.identifier));
+        }
+        else
+        {
+            pendingMidiInputs = true;
+            pendingMidiInputIds = savedMidiInputs;
+        }
+
+        setMidiOutputDevices (savedMidiOutputs);
+    }
+
+    if (savedMetro)
+    {
+        setMetronomeOn (savedMetroOn);
+        setBpm (savedBpm);
+
+        if (savedMetroStyle.isNotEmpty() && getMetronomeStyles().contains (savedMetroStyle))
+            setMetronomeStyle (savedMetroStyle);
+
+        setClickVolume (juce::jlimit (0.0f, 1.5f, savedClickVolume));
+        setPatternVolume (juce::jlimit (0.0f, 1.5f, savedPatternVolume));
+        setPatternEnabled (savedPatternEnabled);
+        setClickEveryNBeats (savedClickEveryN);
+        setCountInBars (savedCountInBars);
+        setFollowExternalClock (savedFollowClock);
+        setSendMidiClock (savedSendClock);
     }
 
     notifyGraphChanged();

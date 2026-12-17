@@ -218,6 +218,8 @@ public:
                          const juce::Array<bool>& inputs,
                          const juce::Array<bool>& active);
     std::function<void (int)> onMidiDeviceClick;
+    std::function<void (int)> onMidiDeviceDoubleClick;
+    std::function<void()> onPhoneDoubleClick;
     bool isCollapsed() const noexcept { return collapsed; }
 
     void paint (juce::Graphics&) override;
@@ -230,10 +232,14 @@ private:
     juce::Rectangle<int> itemBounds (int i) const;
     juce::Rectangle<int> toggleBounds() const;
     juce::Rectangle<int> midiDevicesBounds() const;
+    juce::Rectangle<int> phoneBounds() const;
     int selected = 0;
     int hover = -1;
     int hoveredMidiDevice = -1;
     int hoverToggle = 0;
+    int lastMidiClickRow = -1;
+    juce::uint32 lastMidiClickMs = 0;
+    juce::uint32 lastPhoneClickMs = 0;
     bool collapsed = false;
     bool phoneConnected = false;
     juce::StringArray midiDevices;
@@ -777,7 +783,7 @@ private:
     juce::ComboBox midiChannel;
     juce::ComboBox midiTranspose;
     juce::ComboBox midiVelocity;
-    juce::ComboBox midiOutput;
+    juce::OwnedArray<juce::ToggleButton> midiOutputButtons;
     juce::StringArray midiOutputIds;
     juce::TextButton midiRefresh { "Rescan" };
     juce::ToggleButton autoMidiInputs { "Enable every MIDI input at launch" };
@@ -851,6 +857,8 @@ private:
     juce::TextButton continueButton { "Continue" };
 };
 
+class PopupHost;
+
 class MainComponent : public juce::Component,
                       private juce::Timer
 {
@@ -872,6 +880,11 @@ private:
     void flushAndroidLayout();
     void openPluginEditor (int nodeId);
     void openMidiInputSettings (int nodeId);
+    void openMidiInputSettingsForDevice (const juce::String& deviceId, const juce::String& deviceName);
+    void openMidiOutputSettings (const juce::String& deviceId, const juce::String& deviceName);
+    void openConnectPhonePopup();
+    void showPopup (std::unique_ptr<juce::Component> content);
+    void closePopup();
     void closePluginEditor (int nodeId);
     void openDeviceBrowser();
     void saveSession (bool saveAs, std::function<void (bool)> onComplete = {});
@@ -911,7 +924,7 @@ private:
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::unique_ptr<WelcomeDialog> welcomeDialog;
-    juce::Component::SafePointer<juce::DialogWindow> midiInputSettingsWindow;
+    std::unique_ptr<PopupHost> popupHost;
     std::map<int, std::unique_ptr<PluginWindow>> pluginWindows;
     juce::File sessionFile;
     int currentTab = 0;
@@ -924,6 +937,7 @@ private:
     juce::String cachedMidiDeviceList;
     juce::int64 lastMidiDeviceRefreshMs = 0;
     juce::StringArray cachedMidiDeviceIds;
+    juce::StringArray cachedMidiDeviceNames;
     juce::Array<bool> cachedMidiDeviceInputs;
 };
 

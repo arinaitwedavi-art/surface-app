@@ -288,9 +288,14 @@ public:
     void loadPluginSearchPaths();
     void panic();
 
-    // MIDI hardware output, used by MIDI Out nodes and CC feedback
-    void setMidiOutputDevice (const juce::String& identifier);
-    juce::String getMidiOutputDevice() const;
+    // MIDI hardware output, used by MIDI Out nodes and CC feedback.
+    // Several outputs can be active at once; every MIDI Out node broadcasts to all of them.
+    void setMidiOutputDevice (const juce::String& identifier);      // exclusive helper
+    void toggleMidiOutputDevice (const juce::String& identifier);
+    bool isMidiOutputDeviceActive (const juce::String& identifier) const;
+    juce::StringArray getMidiOutputDevices() const;
+    void setMidiOutputDevices (const juce::StringArray& identifiers);
+    juce::String getMidiOutputDevice() const;                      // first active output (legacy)
     void sendMidiOut (const juce::MidiMessage&);
 
     // metronome
@@ -423,6 +428,8 @@ private:
     juce::Colour colourForNode (int index) const;
     void notifyGraphChanged();
     void markSessionChanged() noexcept;
+    void saveAudioState();
+    void applyAudioStateXml (const juce::String& xmlText);
 
     std::vector<Entry> entries;
     std::vector<std::pair<int, int>> connections;
@@ -505,7 +512,8 @@ private:
     std::atomic<float> masterPeakL { 0.0f };
     std::atomic<float> masterPeakR { 0.0f };
 
-    std::unique_ptr<juce::MidiOutput> midiOut;
+    juce::CriticalSection midiOutLock;
+    std::map<juce::String, std::unique_ptr<juce::MidiOutput>> midiOuts;
     std::atomic<double> lastMidiActivityMs { 0.0 };
     std::atomic<float> cpuUsage { 0.0f };
     std::atomic<bool> followExternalClock { false };
@@ -518,8 +526,10 @@ private:
     double countInBeatsLeft = 0.0;      // audio thread only
     double midiClockAccum = 0.0;        // audio thread only
     bool lastMetronomeOn = false;       // audio thread only
-    juce::String midiOutIdentifier;
     juce::String audioError;
+    juce::String pendingAudioStateXml;
+    bool pendingMidiInputs = false;
+    juce::StringArray pendingMidiInputIds;
 
     juce::AbstractFifo midiOutFifo { 2048 };
     std::array<juce::MidiMessage, 2048> midiOutMessages;

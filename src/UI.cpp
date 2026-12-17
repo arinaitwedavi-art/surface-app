@@ -870,7 +870,7 @@ void HeaderBar::setRigTitle (const juce::String& title)
     rigTitle = title;
 
     if (rigTitle.isEmpty())
-        rigTitle = "Untitled  " + kBullet + "";
+        rigTitle = "Untitled";
 
     repaint();
 }
@@ -1054,9 +1054,7 @@ void NavSidebar::paint (juce::Graphics& g)
 
     if (! collapsed)
     {
-        const auto bounds = juce::Rectangle<float> (8.0f,
-                                                     (float) toggleBounds().getY() - 68.0f,
-                                                     (float) getWidth() - 16.0f, 58.0f);
+        const auto bounds = phoneBounds().toFloat();
         drawSoftShadow (g, bounds, 10.0f);
         g.setColour (SCol::surface);
         g.fillRoundedRectangle (bounds, 10.0f);
@@ -1179,9 +1177,9 @@ void NavSidebar::mouseMove (const juce::MouseEvent& e)
     if (juce::isPositiveAndBelow (found, 4))
         setTooltip (hints[found]);
     else if (! collapsed && midiDevicesBounds().contains (e.getPosition()))
-        setTooltip ("Click an input to enable or disable it; click an output to select it. Scroll to see all devices.");
-    else if (! collapsed && juce::Rectangle<int> (8, getHeight() - 114, getWidth() - 16, 58).contains (e.getPosition()))
-        setTooltip ("See whether the Surface phone controller is connected.");
+        setTooltip ("Click an input or output to turn it on or off; double-click for its settings. You can enable more than one output. Scroll to see all devices.");
+    else if (! collapsed && phoneBounds().contains (e.getPosition()))
+        setTooltip ("Double-click Phone controller to show the Connect phone pairing panel.");
     else if (toggleBounds().contains (e.getPosition()))
         setTooltip ("Collapse or expand navigation");
     else
@@ -1209,12 +1207,56 @@ void NavSidebar::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
+    if (! collapsed && phoneBounds().contains (e.getPosition()))
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+
+        if (lastPhoneClickMs != 0 && now - lastPhoneClickMs <= 500)
+        {
+            lastPhoneClickMs = 0;
+
+            if (onPhoneDoubleClick)
+                onPhoneDoubleClick();
+        }
+        else
+        {
+            lastPhoneClickMs = now;
+        }
+        return;
+    }
+
     const auto deviceRows = midiDevicesBounds().withTrimmedTop (34).withTrimmedBottom (8);
     if (! collapsed && deviceRows.contains (e.getPosition()))
     {
         const int row = midiDeviceScrollOffset + (e.y - deviceRows.getY()) / 26;
-        if (juce::isPositiveAndBelow (row, midiDevices.size()) && onMidiDeviceClick)
-            onMidiDeviceClick (row);
+        if (juce::isPositiveAndBelow (row, midiDevices.size()))
+        {
+            const auto now = juce::Time::getMillisecondCounter();
+            const bool doubleClick = row == lastMidiClickRow
+                                     && lastMidiClickMs != 0
+                                     && now - lastMidiClickMs <= 500;
+
+            if (doubleClick)
+            {
+                lastMidiClickRow = -1;
+                lastMidiClickMs = 0;
+
+                // undo the first click's on/off toggle, then open the device's settings
+                if (onMidiDeviceClick)
+                    onMidiDeviceClick (row);
+
+                if (onMidiDeviceDoubleClick)
+                    onMidiDeviceDoubleClick (row);
+            }
+            else
+            {
+                lastMidiClickRow = row;
+                lastMidiClickMs = now;
+
+                if (onMidiDeviceClick)
+                    onMidiDeviceClick (row);
+            }
+        }
         return;
     }
 
@@ -1247,6 +1289,11 @@ juce::Rectangle<int> NavSidebar::midiDevicesBounds() const
     const int phoneTop = toggleBounds().getY() - 68;
     const int top = itemBounds (3).getBottom() + 16;
     return { 8, top, getWidth() - 16, juce::jmax (0, phoneTop - top - 12) };
+}
+
+juce::Rectangle<int> NavSidebar::phoneBounds() const
+{
+    return { 8, toggleBounds().getY() - 68, getWidth() - 16, 58 };
 }
 
 void NavSidebar::setMidiDevices (const juce::StringArray& devices,
@@ -5765,18 +5812,6 @@ SettingsView::SettingsView (Engine& e)
     };
     addChildComponent (midiVelocity);
 
-    midiOutput.addItem ("None", 1);
-    midiOutput.onChange = [this]
-    {
-        const int id = midiOutput.getSelectedId();
-
-        if (id <= 1)
-            engine.setMidiOutputDevice ({});
-        else if (juce::isPositiveAndBelow (id - 2, midiOutputIds.size()))
-            engine.setMidiOutputDevice (midiOutputIds[id - 2]);
-    };
-    addChildComponent (midiOutput);
-
     midiRefresh.onClick = [this] { rebuildMidiInputs(); };
     addChildComponent (midiRefresh);
 
@@ -6258,7 +6293,7 @@ void SettingsView::showSection (int index)
     audioHint.setVisible (section == audioSection);
 
     for (auto* c : std::initializer_list<juce::Component*> {
-             &midiChannel, &midiTranspose, &midiVelocity, &midiOutput, &midiRefresh, &autoMidiInputs,
+             &midiChannel, &midiTranspose, &midiVelocity, &midiRefresh, &autoMidiInputs,
              &panicButton, &clearMidiMappings, &midiMonitor, &midiMapInfo,
              &pluginInfo, &scan, &clearPlugins, &scanAtLaunch, &pluginOnTop, &fitPluginWindows,
              &pluginPathBox, &addPluginPath, &removePluginPath,
@@ -6274,12 +6309,15 @@ void SettingsView::showSection (int index)
 
     const bool midi = section == midiSection;
     for (auto* c : std::initializer_list<juce::Component*> { &midiChannel, &midiTranspose, &midiVelocity,
-                                                             &midiOutput, &midiRefresh, &autoMidiInputs,
+                                                             &midiRefresh, &autoMidiInputs,
                                                              &panicButton, &clearMidiMappings,
                                                              &midiMonitor, &midiMapInfo })
         c->setVisible (midi);
 
     for (auto* b : midiInputButtons)
+        b->setVisible (midi);
+
+    for (auto* b : midiOutputButtons)
         b->setVisible (midi);
 
     for (auto* c : std::initializer_list<juce::Component*> { &pluginInfo, &scan, &clearPlugins, &scanAtLaunch,
@@ -6470,36 +6508,28 @@ void SettingsView::rebuildMidiInputs()
     }
 
 
-    midiOutput.clear (juce::dontSendNotification);
-    midiOutput.addItem ("None", 1);
+    midiOutputButtons.clear();
     midiOutputIds.clear();
 
     for (const auto& out : juce::MidiOutput::getAvailableDevices())
     {
+        auto* button = midiOutputButtons.add (new juce::ToggleButton (out.name));
         midiOutputIds.add (out.identifier);
-        midiOutput.addItem (out.name, midiOutputIds.size() + 1);
-    }
+        button->setColour (juce::ToggleButton::textColourId, SCol::text);
+        button->setColour (juce::ToggleButton::tickColourId, SCol::primary);
+        button->setToggleState (engine.isMidiOutputDeviceActive (out.identifier), juce::dontSendNotification);
+        button->setClickingTogglesState (true);
 
-    {
-        const auto current = engine.getMidiOutputDevice();
-        const int index = midiOutputIds.indexOf (current);
-        midiOutput.setSelectedId (index >= 0 ? index + 2 : 1, juce::dontSendNotification);
-    }
+        const auto identifier = out.identifier;
+        button->onClick = [this, identifier, button]
+        {
+            engine.toggleMidiOutputDevice (identifier);
+            button->setToggleState (engine.isMidiOutputDeviceActive (identifier), juce::dontSendNotification);
+            resized();
+        };
 
-    midiOutput.clear (juce::dontSendNotification);
-    midiOutput.addItem ("None", 1);
-    midiOutputIds.clear();
-
-    for (const auto& out : juce::MidiOutput::getAvailableDevices())
-    {
-        midiOutputIds.add (out.identifier);
-        midiOutput.addItem (out.name, midiOutputIds.size() + 1);
-    }
-
-    {
-        const auto current = engine.getMidiOutputDevice();
-        const int index = midiOutputIds.indexOf (current);
-        midiOutput.setSelectedId (index >= 0 ? index + 2 : 1, juce::dontSendNotification);
+        addChildComponent (button, false);
+        button->setVisible (section == midiSection);
     }
 
     midiChannel.setSelectedId (engine.getMidiChannelFilter() + 1, juce::dontSendNotification);
@@ -6577,6 +6607,21 @@ void SettingsView::refresh()
         midiMonitor.setText (monitorText.isNotEmpty() ? monitorText : "No MIDI activity yet.",
                              juce::dontSendNotification);
         midiMapInfo.setText ("CC mappings:\n" + engine.describeCcMappings(), juce::dontSendNotification);
+
+        midiChannel.setSelectedId (engine.getMidiChannelFilter() + 1, juce::dontSendNotification);
+        midiTranspose.setSelectedId (engine.getMidiTranspose() + 25, juce::dontSendNotification);
+        midiVelocity.setSelectedId (engine.getVelocityCurve() + 1, juce::dontSendNotification);
+        autoMidiInputs.setToggleState (AppConfig::get().autoEnableMidiInputs, juce::dontSendNotification);
+
+        auto& devices = engine.deviceManager();
+
+        for (int i = 0; i < midiInputButtons.size() && i < midiInputIds.size(); ++i)
+            midiInputButtons[i]->setToggleState (devices.isMidiInputDeviceEnabled (midiInputIds[i]),
+                                                  juce::dontSendNotification);
+
+        for (int i = 0; i < midiOutputButtons.size() && i < midiOutputIds.size(); ++i)
+            midiOutputButtons[i]->setToggleState (engine.isMidiOutputDeviceActive (midiOutputIds[i]),
+                                                  juce::dontSendNotification);
     }
 
     if (section == pluginsSection && pluginPathBox.getNumItems() == 0)
@@ -6800,10 +6845,19 @@ void SettingsView::resized()
     midiChannel.setBounds (668, 132, 160, 26);
     midiTranspose.setBounds (668, 180, 160, 26);
     midiVelocity.setBounds (668, 228, 160, 26);
-    midiOutput.setBounds (668, 276, 240, 26);
-    panicButton.setBounds (668, 322, 84, 28);
-    clearMidiMappings.setBounds (760, 322, 130, 28);
-    midiMonitor.setBounds (668, 366, 340, 150);
+
+    const int outputRows = juce::jmax (1, (midiOutputButtons.size() + 1) / 2);
+    for (int i = 0; i < midiOutputButtons.size(); ++i)
+    {
+        const int col = i % 2;
+        const int row = i / 2;
+        midiOutputButtons[i]->setBounds (668 + col * 122, 278 + row * 24, 118, 22);
+    }
+
+    const int midiControlsY = 278 + outputRows * 24 + 6;
+    panicButton.setBounds (668, midiControlsY, 84, 28);
+    clearMidiMappings.setBounds (760, midiControlsY, 130, 28);
+    midiMonitor.setBounds (668, midiControlsY + 44, 340, juce::jmax (80, 600 - (midiControlsY + 44)));
 
     const int mapTop = juce::jmax (listBottom + 44, 380);
     midiMapInfo.setBounds (250, mapTop, 400, juce::jmax (40, 700 - mapTop));
@@ -7039,10 +7093,6 @@ MetronomeView::MetronomeView (Engine& e)
     };
     addAndMakeVisible (sendClock);
 
-    engine.setFollowExternalClock (AppConfig::get().followClock);
-    engine.setSendMidiClock (AppConfig::get().sendClock);
-    engine.setCountInBars (AppConfig::get().countInBars);
-
     rebuildStyles();
     refresh();
 }
@@ -7268,6 +7318,81 @@ void MetronomeView::setVerticalMode (bool shouldBeVertical)
     repaint();
 }
 //==============================================================================
+class PopupHost : public juce::Component
+{
+public:
+    PopupHost()
+    {
+        setWantsKeyboardFocus (true);
+    }
+
+    void setContent (std::unique_ptr<juce::Component> newContent)
+    {
+        content = std::move (newContent);
+
+        if (content != nullptr)
+        {
+            addAndMakeVisible (*content);
+            resized();
+        }
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (juce::Colours::black.withAlpha (0.52f));
+
+        if (content != nullptr)
+        {
+            const auto area = content->getBounds().toFloat().expanded (1.0f);
+            g.setColour (SCol::primary.withAlpha (0.24f));
+            g.drawRoundedRectangle (area, 12.0f, 1.0f);
+        }
+    }
+
+    void resized() override
+    {
+        if (content == nullptr)
+            return;
+
+        const int w = content->getWidth();
+        const int h = content->getHeight();
+        const int x = juce::jmax (0, (getWidth() - w) / 2);
+        const int y = juce::jmax (0, (getHeight() - h) / 2);
+        content->setBounds (x, y, w, h);
+    }
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (content != nullptr && ! content->getBounds().contains (e.getPosition()))
+            if (onOutsideClick)
+                onOutsideClick();
+    }
+
+    bool keyPressed (const juce::KeyPress& key) override
+    {
+        if (key == juce::KeyPress::escapeKey)
+        {
+            if (onOutsideClick)
+                onOutsideClick();
+            return true;
+        }
+
+        return false;
+    }
+
+    std::function<void()> onOutsideClick;
+
+private:
+    std::unique_ptr<juce::Component> content;
+};
+
+static void stylePopupButton (juce::TextButton& button, juce::Colour bg, juce::Colour fg)
+{
+    button.setColour (juce::TextButton::buttonColourId, bg);
+    button.setColour (juce::TextButton::textColourOffId, fg);
+}
+
+//==============================================================================
 class MidiInputSettingsPanel : public juce::Component,
                                private juce::Timer
 {
@@ -7276,7 +7401,7 @@ public:
         : engine (e), deviceId (std::move (id)), deviceName (std::move (name))
     {
         setOpaque (true);
-        setSize (520, 510);
+        setSize (580, 552);
 
         for (int v = -24; v <= 24; ++v)
             transposeBox.addItem ((v > 0 ? "+" : "") + juce::String (v), v + 25);
@@ -7327,9 +7452,19 @@ public:
         };
         addAndMakeVisible (resetButton);
 
+        stylePopupButton (closeButton, SCol::surface, SCol::text);
+        closeButton.onClick = [this]
+        {
+            if (onClose)
+                onClose();
+        };
+        addAndMakeVisible (closeButton);
+
         loadSettings (engine.getMidiInputSettings (deviceId));
         startTimerHz (20);
     }
+
+    std::function<void()> onClose;
 
     void paint (juce::Graphics& g) override
     {
@@ -7337,63 +7472,60 @@ public:
 
         g.setColour (SCol::text);
         g.setFont (uiFont (16.0f, true));
-        g.drawText ("MIDI input settings", 20, 12, 480, 24, juce::Justification::centredLeft);
+        g.drawText ("MIDI input settings", 20, 12, 440, 24, juce::Justification::centredLeft);
 
         g.setColour (SCol::muted);
         g.setFont (uiFont (12.0f));
-        g.drawText (deviceName, 20, 36, 480, 18, juce::Justification::centredLeft, true);
+        g.drawText (deviceName, 20, 36, 450, 18, juce::Justification::centredLeft, true);
 
         g.setColour (SCol::muted);
         g.setFont (uiFont (10.5f, true));
-        g.drawText ("TRANSPOSE THIS INPUT", 20, 64, 220, 16, juce::Justification::centredLeft);
+        g.drawText ("TRANSPOSE THIS INPUT", 20, 64, 260, 16, juce::Justification::centredLeft);
         g.drawText ("LISTEN ON", 20, 128, 220, 16, juce::Justification::centredLeft);
-        g.drawText ("IGNORE FROM THIS INPUT", 280, 64, 220, 16, juce::Justification::centredLeft);
-
-        g.setColour (SCol::muted);
-        g.setFont (uiFont (11.0f));
-        g.drawText ("semitones  (-24 to +24)", 310, 89, 170, 18, juce::Justification::centredLeft);
+        g.drawText ("IGNORE FROM THIS INPUT", 320, 64, 240, 16, juce::Justification::centredLeft);
 
         // live notes
         g.setColour (SCol::muted);
         g.setFont (uiFont (10.5f, true));
-        g.drawText ("LIVE NOTES FROM THIS INPUT", 20, 246, 300, 16, juce::Justification::centredLeft);
+        g.drawText ("LIVE NOTES FROM THIS INPUT", 20, 252, 300, 16, juce::Justification::centredLeft);
 
         const double now = juce::Time::getMillisecondCounterHiRes();
         const bool active = (now - engine.getMidiInputLastActivityMs (deviceId)) < 350.0;
         g.setColour (active ? SCol::success : SCol::secondary);
-        g.fillEllipse (474.0f, 248.0f, 9.0f, 9.0f);
+        g.fillEllipse (548.0f, 254.0f, 9.0f, 9.0f);
 
         g.setColour (SCol::surface.withAlpha (0.55f));
-        g.fillRoundedRectangle (20.0f, 268.0f, 480.0f, 174.0f, 8.0f);
+        g.fillRoundedRectangle (20.0f, 270.0f, 540.0f, 196.0f, 8.0f);
 
-        paintPiano (g, juce::Rectangle<float> (38.0f, 292.0f, 444.0f, 68.0f));
+        paintPiano (g, juce::Rectangle<float> (38.0f, 292.0f, 504.0f, 68.0f));
 
         g.setColour (SCol::text);
         g.setFont (uiFont (12.0f));
         const auto last = engine.getMidiInputLastText (deviceId);
-        g.drawText (last.isNotEmpty() ? last : "Play notes or move controls on this input to see them here.",
-                    38, 372, 444, 20, juce::Justification::centredLeft, true);
+        g.drawFittedText (last.isNotEmpty() ? last : "Play notes or move controls on this input to see them here.",
+                          38, 382, 504, 36, juce::Justification::centredLeft, 2);
 
         g.setColour (SCol::muted);
-        g.setFont (uiFont (11.0f));
-        g.drawText ("Transpose and blocking apply only to this MIDI input. Settings are saved automatically.",
-                    20, 452, 480, 16, juce::Justification::centredLeft, true);
+        g.setFont (uiFont (10.5f));
+        g.drawFittedText ("Transpose and blocking apply only to this MIDI input. Settings are saved automatically. Click outside to close.",
+                          20, 474, 540, 20, juce::Justification::centredLeft, 1);
     }
 
     void resized() override
     {
-        transposeBox.setBounds (20, 84, 96, 28);
-        octDown.setBounds (124, 84, 82, 28);
-        octUp.setBounds (212, 84, 82, 28);
+        transposeBox.setBounds (20, 84, 92, 28);
+        octDown.setBounds (120, 84, 78, 28);
+        octUp.setBounds (206, 84, 82, 28);
         channelBox.setBounds (20, 148, 190, 28);
 
         juce::ToggleButton* toggles[] { &blockNotesBtn, &blockCcBtn, &blockPitchBtn,
                                         &blockProgramBtn, &blockClockBtn, &blockSysexBtn };
         for (int i = 0; i < 6; ++i)
-            toggles[i]->setBounds (280, 86 + i * 25, 220, 22);
+            toggles[i]->setBounds (320, 88 + i * 25, 240, 22);
 
-        panicButton.setBounds (20, 470, 140, 28);
-        resetButton.setBounds (170, 470, 130, 28);
+        closeButton.setBounds (500, 12, 60, 26);
+        panicButton.setBounds (20, 506, 150, 28);
+        resetButton.setBounds (180, 506, 140, 28);
     }
 
 private:
@@ -7463,7 +7595,6 @@ private:
 
         g.setColour (SCol::muted);
         g.setFont (uiFont (10.0f));
-        int octave = 0;
         wi = 0;
         for (int n = first; n <= last; ++n)
         {
@@ -7473,7 +7604,6 @@ private:
                 const float x = area.getX() + (float) wi * whiteW;
                 g.drawText ("C" + juce::String (n / 12 - 1), (int) x, (int) area.getBottom() + 3, (int) (whiteW * 2.0f), 13,
                             juce::Justification::centredLeft);
-                ++octave;
             }
             ++wi;
         }
@@ -7527,32 +7657,336 @@ private:
     juce::ToggleButton blockNotesBtn, blockCcBtn, blockPitchBtn, blockProgramBtn, blockClockBtn, blockSysexBtn;
     juce::TextButton panicButton { "All notes off" };
     juce::TextButton resetButton { "Reset input" };
+    juce::TextButton closeButton { "Close" };
 };
+
+//==============================================================================
+class MidiOutputSettingsPanel : public juce::Component
+{
+public:
+    MidiOutputSettingsPanel (Engine& e, juce::String id, juce::String name)
+        : engine (e), deviceId (std::move (id)), deviceName (std::move (name))
+    {
+        setOpaque (true);
+        setSize (520, 300);
+
+        toggle.setButtonText ("Enable this MIDI output");
+        toggle.setColour (juce::ToggleButton::textColourId, SCol::text);
+        toggle.setColour (juce::ToggleButton::tickColourId, SCol::primary);
+        toggle.setClickingTogglesState (true);
+        toggle.setToggleState (engine.isMidiOutputDeviceActive (deviceId), juce::dontSendNotification);
+        toggle.onClick = [this]
+        {
+            engine.toggleMidiOutputDevice (deviceId);
+            toggle.setToggleState (engine.isMidiOutputDeviceActive (deviceId), juce::dontSendNotification);
+            repaint();
+        };
+        addAndMakeVisible (toggle);
+
+        stylePopupButton (closeButton, SCol::surface, SCol::text);
+        closeButton.onClick = [this]
+        {
+            if (onClose)
+                onClose();
+        };
+        addAndMakeVisible (closeButton);
+    }
+
+    std::function<void()> onClose;
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (SCol::panel);
+
+        g.setColour (SCol::text);
+        g.setFont (uiFont (16.0f, true));
+        g.drawText ("MIDI output settings", 20, 12, 420, 24, juce::Justification::centredLeft);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (12.0f));
+        g.drawText (deviceName, 20, 38, 480, 18, juce::Justification::centredLeft, true);
+
+        const bool active = engine.isMidiOutputDeviceActive (deviceId);
+        g.setColour (active ? SCol::success : SCol::muted);
+        g.setFont (uiFont (11.5f));
+        g.drawText (active ? "This output is ON" : "This output is OFF",
+                    20, 106, 460, 18, juce::Justification::centredLeft);
+
+        g.setColour (SCol::surface.withAlpha (0.55f));
+        g.fillRoundedRectangle (20.0f, 136.0f, 480.0f, 108.0f, 8.0f);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.5f));
+        g.drawFittedText ("Click an output in the MIDI devices list on the left to turn it on or off. You can enable more than one output: every MIDI Out node sends its MIDI to all enabled outputs. Double-click any input or output device for its settings.",
+                          36, 150, 448, 82, juce::Justification::topLeft, 4);
+    }
+
+    void resized() override
+    {
+        toggle.setBounds (20, 76, 300, 24);
+        closeButton.setBounds (424, 254, 76, 30);
+    }
+
+private:
+    Engine& engine;
+    juce::String deviceId, deviceName;
+    juce::ToggleButton toggle;
+    juce::TextButton closeButton { "Close" };
+};
+
+//==============================================================================
+class ConnectPhonePanel : public juce::Component,
+                          private juce::Timer
+{
+public:
+    explicit ConnectPhonePanel (AndroidLink& l) : link (l)
+    {
+        setOpaque (true);
+        setSize (780, 540);
+
+        stylePopupButton (refreshButton, SCol::primary.withAlpha (0.20f), SCol::primary);
+        stylePopupButton (nextAddressButton, SCol::surface, SCol::text);
+        stylePopupButton (forgetButton, SCol::danger.withAlpha (0.16f), SCol::danger);
+        stylePopupButton (closeButton, SCol::surface, SCol::text);
+
+        refreshButton.onClick = [this]
+        {
+            link.refreshPairingCode();
+            repaint();
+        };
+        addAndMakeVisible (refreshButton);
+
+        nextAddressButton.onClick = [this]
+        {
+            auto addresses = AndroidLink::allAddresses();
+            if (addresses.isEmpty())
+                addresses.add ("127.0.0.1");
+            addressIndex = (addressIndex + 1) % addresses.size();
+            resized();
+            repaint();
+        };
+        addAndMakeVisible (nextAddressButton);
+
+        forgetButton.onClick = [this]
+        {
+            const auto result = juce::NativeMessageBox::showOkCancelBox (
+                juce::MessageBoxIconType::WarningIcon, "Forget paired phones",
+                "Remove every saved phone token? Phones will need to scan the QR code again.",
+                this, nullptr);
+
+            if (result)
+            {
+                link.forgetPhones();
+                repaint();
+            }
+        };
+        addAndMakeVisible (forgetButton);
+
+        closeButton.onClick = [this]
+        {
+            if (onClose)
+                onClose();
+        };
+        addAndMakeVisible (closeButton);
+
+        resized();
+        startTimerHz (4);
+    }
+
+    std::function<void()> onClose;
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (SCol::panel);
+
+        g.setColour (SCol::text);
+        g.setFont (uiFont (17.0f, true));
+        g.drawText ("Connect phone", 24, 12, 500, 24, juce::Justification::centredLeft);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.5f));
+        g.drawText ("Double-click Phone controller in the left sidebar to open this panel. Click outside to close.",
+                    24, 38, 730, 18, juce::Justification::centredLeft, true);
+
+        auto addresses = AndroidLink::allAddresses();
+        if (addresses.isEmpty())
+            addresses.add ("127.0.0.1");
+        addressIndex = juce::jlimit (0, addresses.size() - 1, addressIndex);
+        const auto host = addresses[addressIndex];
+        const auto code = link.getPairingCode();
+        const int secondsLeft = link.getPairingSecondsLeft();
+        const auto payload = link.buildQrPayload (host);
+        const bool connected = link.hasClient();
+
+        const juce::Rectangle<int> qrArea (24, 76, 240, 240);
+        g.setColour (juce::Colours::white);
+        g.fillRoundedRectangle (qrArea.toFloat(), 14.0f);
+
+        try
+        {
+            const auto qr = qrcodegen::QrCode::encodeText (payload.toRawUTF8(), qrcodegen::QrCode::Ecc::MEDIUM);
+            const int n = qr.getSize();
+            const int modules = n + 8;
+            const float cell = 204.0f / (float) modules;
+            const float x0 = (float) qrArea.getX() + ((float) qrArea.getWidth() - cell * (float) modules) * 0.5f;
+            const float y0 = (float) qrArea.getY() + ((float) qrArea.getHeight() - cell * (float) modules) * 0.5f;
+
+            g.setColour (juce::Colours::black);
+
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x)
+                    if (qr.getModule (x, y))
+                        g.fillRect (x0 + (float) (x + 4) * cell, y0 + (float) (y + 4) * cell,
+                                    cell + 0.35f, cell + 0.35f);
+        }
+        catch (...)
+        {
+            g.setColour (SCol::muted);
+            g.setFont (uiFont (12.0f));
+            g.drawText ("QR could not be generated", qrArea, juce::Justification::centred);
+        }
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.5f));
+        g.drawFittedText ("Scan this QR in MIDI Surface, or enter the address, port and short-lived code under Enter IP & code manually.",
+                          24, 324, 240, 56, juce::Justification::centredTop, 3);
+
+        const int x = 300;
+        const int textW = juce::jmax (300, getWidth() - 24 - x);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (10.5f, true));
+        g.drawText ("DESKTOP ADDRESS", x, 72, 300, 16, juce::Justification::centredLeft);
+
+        g.setColour (SCol::text);
+        g.setFont (uiFont (22.0f, true));
+        g.drawText (host, x, 88, 300, 30, juce::Justification::centredLeft);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.5f));
+        g.drawText ("Port " + juce::String (AndroidLink::port) + "  " + kDot + "  Protocol v1  " + kDot + "  TCP / IPv4 LAN",
+                    x, 124, textW, 18, juce::Justification::centredLeft);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (10.5f, true));
+        g.drawText ("SHORT-LIVED PAIRING CODE", x, 158, 300, 16, juce::Justification::centredLeft);
+
+        g.setColour (SCol::accent);
+        g.setFont (uiFont (34.0f, true));
+        const auto spaced = code.length() >= 6 ? code.substring (0, 3) + " " + code.substring (3, 6) : code;
+        g.drawText (spaced, x, 172, 220, 46, juce::Justification::centredLeft);
+
+        const int mins = secondsLeft / 60;
+        const int secs = secondsLeft % 60;
+        const auto countdown = "expires in " + juce::String (mins) + ":" + juce::String (secs).paddedLeft ('0', 2);
+        g.setColour (secondsLeft <= 15 ? SCol::danger : SCol::muted);
+        g.setFont (uiFont (12.5f, secondsLeft <= 15));
+        g.drawText (countdown, x + 224, 186, 200, 20, juce::Justification::centredLeft);
+
+        g.setColour (connected ? SCol::success : SCol::muted);
+        g.fillEllipse ((float) x, 244.0f, 9.0f, 9.0f);
+        g.setFont (uiFont (13.0f, connected));
+        const auto status = connected
+            ? (link.clientUsesLinkValues() ? "Phone connected - layout and values live over Wi-Fi" : "Phone connected")
+            : "Waiting for a phone";
+        g.drawText (status, x + 16, 236, textW - 16, 24, juce::Justification::centredLeft);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.5f));
+        const int tokens = link.getTokenCount();
+        juce::String second = tokens > 0 ? (juce::String (tokens) + (tokens == 1 ? " phone token stored" : " phone tokens stored"))
+                                         : juce::String ("No phones paired yet");
+        if (addresses.size() > 1)
+            second << "  " << kDot << "  " << juce::String (addressIndex + 1) + " of " + juce::String (addresses.size()) + " addresses";
+        g.drawText (second, x, 262, textW, 18, juce::Justification::centredLeft);
+
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.5f));
+        g.drawFittedText ("In MIDI Surface choose Use Surface desktop. Use the same Wi-Fi, or a USB tethering cable connection. The code rotates every 2 minutes; the QR contains only this short-lived code and never a stored token. USB cable: turn on USB tethering on the phone, then use Next address if the USB network address is not shown. If the phone cannot connect, allow Surface through Windows Firewall on Private networks (TCP 47832 and UDP 47833) and avoid guest or AP-isolated Wi-Fi.",
+                          x, 296, textW, 112, juce::Justification::topLeft, 5);
+    }
+
+    void resized() override
+    {
+        nextAddressButton.setVisible (AndroidLink::allAddresses().size() > 1);
+        nextAddressButton.setBounds (612, 86, 144, 28);
+        refreshButton.setBounds (300, 488, 118, 30);
+        forgetButton.setBounds (426, 488, 196, 30);
+        closeButton.setBounds (640, 488, 108, 30);
+    }
+
+private:
+    void timerCallback() override
+    {
+        repaint();
+    }
+
+    AndroidLink& link;
+    int addressIndex = 0;
+    juce::TextButton refreshButton { "New code" };
+    juce::TextButton nextAddressButton { "Next address" };
+    juce::TextButton forgetButton { "Forget paired phones" };
+    juce::TextButton closeButton { "Close" };
+};
+
+void MainComponent::openMidiInputSettingsForDevice (const juce::String& deviceId, const juce::String& deviceName)
+{
+    if (deviceId.isEmpty())
+        return;
+
+    auto panel = std::make_unique<MidiInputSettingsPanel> (engine, deviceId, deviceName);
+    panel->onClose = [this] { closePopup(); };
+    showPopup (std::move (panel));
+}
 
 void MainComponent::openMidiInputSettings (int nodeId)
 {
     auto* midiNode = dynamic_cast<MidiInputNode*> (engine.findNode (nodeId));
 
-    if (midiNode == nullptr)
+    if (midiNode == nullptr || engine.findNode (nodeId) == nullptr)
         return;
 
-    if (midiInputSettingsWindow != nullptr)
-    {
-        midiInputSettingsWindow->toFront (true);
-        return;
-    }
+    openMidiInputSettingsForDevice (midiNode->getDeviceId(), engine.findNode (nodeId)->getName());
+}
 
-    auto* panel = new MidiInputSettingsPanel (engine, midiNode->getDeviceId(),
-                                             engine.findNode (nodeId)->getName());
-    juce::DialogWindow::LaunchOptions options;
-    options.content.setOwned (panel);
-    options.dialogTitle = "MIDI input - " + engine.findNode (nodeId)->getName();
-    options.dialogBackgroundColour = SCol::panel;
-    options.escapeKeyTriggersCloseButton = true;
-    options.useNativeTitleBar = true;
-    options.resizable = false;
-    options.componentToCentreAround = this;
-    midiInputSettingsWindow = options.launchAsync();
+void MainComponent::openMidiOutputSettings (const juce::String& deviceId, const juce::String& deviceName)
+{
+    auto panel = std::make_unique<MidiOutputSettingsPanel> (engine, deviceId, deviceName);
+    panel->onClose = [this] { closePopup(); };
+    showPopup (std::move (panel));
+}
+
+void MainComponent::openConnectPhonePopup()
+{
+    if (link == nullptr)
+        return;
+
+    auto panel = std::make_unique<ConnectPhonePanel> (*link);
+    panel->onClose = [this] { closePopup(); };
+    showPopup (std::move (panel));
+}
+
+void MainComponent::showPopup (std::unique_ptr<juce::Component> content)
+{
+    if (popupHost != nullptr)
+        popupHost.reset();
+
+    popupHost = std::make_unique<PopupHost>();
+    popupHost->setContent (std::move (content));
+    popupHost->onOutsideClick = [this] { closePopup(); };
+    stage.addAndMakeVisible (*popupHost);
+    popupHost->setBounds (stage.getLocalBounds());
+    popupHost->toFront (true);
+    popupHost->grabKeyboardFocus();
+}
+
+void MainComponent::closePopup()
+{
+    if (popupHost == nullptr)
+        return;
+
+    popupHost.reset();
+    grabKeyboardFocus();
 }
 
 //==============================================================================
@@ -7569,6 +8003,9 @@ MainComponent::MainComponent (Engine& e)
     engine.setMidiChannelFilter (AppConfig::get().midiChannelFilter);
     engine.setMidiTranspose (AppConfig::get().midiTranspose);
     engine.setVelocityCurve (AppConfig::get().velocityCurve);
+    engine.setFollowExternalClock (AppConfig::get().followClock);
+    engine.setSendMidiClock (AppConfig::get().sendClock);
+    engine.setCountInBars (AppConfig::get().countInBars);
 
     // the 1280 x 800 stage: scaled as a whole in resized()
     addAndMakeVisible (stage);
@@ -7595,6 +8032,7 @@ MainComponent::MainComponent (Engine& e)
         sidebar.setCollapsed (AppConfig::get().sidebarCollapsed);
         resized();
     };
+    sidebar.onPhoneDoubleClick = [this] { openConnectPhonePopup(); };
     sidebar.onMidiDeviceClick = [this] (int index)
     {
         if (! juce::isPositiveAndBelow (index, cachedMidiDeviceIds.size())
@@ -7611,11 +8049,27 @@ MainComponent::MainComponent (Engine& e)
         }
         else
         {
-            engine.setMidiOutputDevice (engine.getMidiOutputDevice() == identifier
-                                            ? juce::String() : identifier);
+            engine.toggleMidiOutputDevice (identifier);
         }
 
         lastMidiDeviceRefreshMs = 0;
+    };
+    sidebar.onMidiDeviceDoubleClick = [this] (int index)
+    {
+        if (! juce::isPositiveAndBelow (index, cachedMidiDeviceIds.size())
+            || ! juce::isPositiveAndBelow (index, cachedMidiDeviceInputs.size()))
+            return;
+
+        const auto identifier = cachedMidiDeviceIds[index];
+        juce::String name = juce::isPositiveAndBelow (index, cachedMidiDeviceNames.size())
+                                ? cachedMidiDeviceNames[index] : identifier;
+        if (name.startsWith ("IN   ") || name.startsWith ("OUT  "))
+            name = name.substring (5);
+
+        if (cachedMidiDeviceInputs[index])
+            openMidiInputSettingsForDevice (identifier, name);
+        else
+            openMidiOutputSettings (identifier, name);
     };
     stage.addAndMakeVisible (sidebar);
 
@@ -7934,7 +8388,7 @@ MainComponent::MainComponent (Engine& e)
 
     if (opened)
         header.setRigTitle (sessionFile != juce::File()
-                                ? sessionFile.getFileNameWithoutExtension() + "  " + kDot + "  open"
+                                ? sessionFile.getFileNameWithoutExtension()
                                 : juce::String ("Recovered session"));
 
     restyleTree (*this);
@@ -7974,6 +8428,26 @@ MainComponent::MainComponent (Engine& e)
             if (arg >= 0)
                 settingsView->openSection (arg);
         }
+    }
+
+    // diagnostics for popup screenshots: SURFACE_DIAG_POPUP=phone|input|output
+    const auto diagPopup = juce::SystemStats::getEnvironmentVariable ("SURFACE_DIAG_POPUP", {});
+
+    if (diagPopup == "phone")
+    {
+        openConnectPhonePopup();
+    }
+    else if (diagPopup == "input")
+    {
+        const auto inputs = juce::MidiInput::getAvailableDevices();
+        if (! inputs.isEmpty())
+            openMidiInputSettingsForDevice (inputs[0].identifier, inputs[0].name);
+    }
+    else if (diagPopup == "output")
+    {
+        const auto outputs = juce::MidiOutput::getAvailableDevices();
+        if (! outputs.isEmpty())
+            openMidiOutputSettings (outputs[0].identifier, outputs[0].name);
     }
 
     timerCallback();
@@ -8027,6 +8501,7 @@ MainComponent::MainComponent (Engine& e)
 
 MainComponent::~MainComponent()
 {
+    popupHost.reset();
     engine.onGraphChanged = nullptr;
     pluginWindows.clear();
 }
@@ -8252,10 +8727,24 @@ void MainComponent::resized()
 
     if (welcomeDialog != nullptr)
         welcomeDialog->setBounds (0, 0, W, H);
+
+    if (popupHost != nullptr)
+        popupHost->setBounds (stage.getLocalBounds());
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    if (popupHost != nullptr)
+    {
+        if (key == juce::KeyPress::escapeKey)
+        {
+            closePopup();
+            return true;
+        }
+
+        return false;
+    }
+
     const auto mods = key.getModifiers();
 
     if (key == juce::KeyPress (juce::KeyPress::F1Key) || key.getTextCharacter() == '?')
@@ -8555,7 +9044,7 @@ bool MainComponent::openSessionFile (const juce::File& file, bool showErrors)
     AppConfig::get().lastSessionFile = file.getFullPathName();
     AppConfig::get().save();
     settingsView->setSessionFile (file);
-    header.setRigTitle (file.getFileNameWithoutExtension() + "  " + kDot + "  open");
+    header.setRigTitle (file.getFileNameWithoutExtension());
     juce::Logger::writeToLog ("[surface] opened " + file.getFullPathName());
 
     if (visualView != nullptr)
@@ -8600,7 +9089,7 @@ void MainComponent::saveSession (bool saveAs, std::function<void (bool)> onCompl
         AppConfig::get().lastSessionFile = file.getFullPathName();
         AppConfig::get().save();
         safe->settingsView->setSessionFile (file);
-        safe->header.setRigTitle (file.getFileNameWithoutExtension() + "  " + kDot + "  open");
+        safe->header.setRigTitle (file.getFileNameWithoutExtension());
         juce::Logger::writeToLog ("[surface] saved session to " + file.getFullPathName());
         if (onComplete)
             onComplete (true);
@@ -8729,7 +9218,7 @@ void MainComponent::startNewSession()
     visualView->resetWidgets();
     sessionModified = false;
     engine.clearUnsavedSessionChanges();
-    header.setRigTitle ("Untitled  " + kDot + "  new");
+    header.setRigTitle ("Untitled");
     refreshAll();
     setTab (visual);
 }
@@ -8773,7 +9262,7 @@ void MainComponent::timerCallback()
             devices.add ("OUT  " + device.name);
             identifiers.add (device.identifier);
             inputs.add (false);
-            active.add (engine.getMidiOutputDevice() == device.identifier);
+            active.add (engine.isMidiOutputDeviceActive (device.identifier));
         }
 
         auto deviceList = devices.joinIntoString ("\n");
@@ -8784,6 +9273,7 @@ void MainComponent::timerCallback()
         {
             cachedMidiDeviceList = deviceList;
             cachedMidiDeviceIds = identifiers;
+            cachedMidiDeviceNames = devices;
             cachedMidiDeviceInputs = inputs;
             sidebar.setMidiDevices (devices, identifiers, inputs, active);
         }
