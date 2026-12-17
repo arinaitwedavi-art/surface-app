@@ -428,6 +428,7 @@ private:
     juce::Colour colourForNode (int index) const;
     void notifyGraphChanged();
     void markSessionChanged() noexcept;
+    juce::String createAudioStateXml() const;
     void saveAudioState();
     void applyAudioStateXml (const juce::String& xmlText);
 

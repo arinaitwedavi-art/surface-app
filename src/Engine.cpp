@@ -359,13 +359,42 @@ void Engine::stopAudio()
 
 void Engine::saveAudioState()
 {
-    if (auto xml = devices.createStateXml())
+    const auto xmlText = createAudioStateXml();
+
+    if (xmlText.isNotEmpty())
     {
         const auto file = getAppDir().getChildFile ("audio-state.xml");
 
-        if (! xml->writeTo (file))
+        if (! file.replaceWithText (xmlText))
             juce::Logger::writeToLog ("[surface] could not save audio-state.xml");
     }
+}
+
+juce::String Engine::createAudioStateXml() const
+{
+    if (auto xml = devices.createStateXml())
+        return xml->toString (juce::XmlElement::TextFormat().singleLine());
+
+    auto* device = devices.getCurrentAudioDevice();
+
+    if (device == nullptr)
+        return {};
+
+    const auto setup = devices.getAudioDeviceSetup();
+    juce::XmlElement xml ("DEVICESETUP");
+    xml.setAttribute ("deviceType", device->getTypeName());
+    xml.setAttribute ("audioOutputDeviceName", setup.outputDeviceName);
+    xml.setAttribute ("audioInputDeviceName", setup.inputDeviceName);
+    xml.setAttribute ("audioDeviceRate", device->getCurrentSampleRate());
+    xml.setAttribute ("audioDeviceBufferSize", device->getCurrentBufferSizeSamples());
+
+    if (! setup.useDefaultInputChannels)
+        xml.setAttribute ("audioDeviceInChans", setup.inputChannels.toString (2));
+
+    if (! setup.useDefaultOutputChannels)
+        xml.setAttribute ("audioDeviceOutChans", setup.outputChannels.toString (2));
+
+    return xml.toString (juce::XmlElement::TextFormat().singleLine());
 }
 
 void Engine::applyAudioStateXml (const juce::String& xmlText)
@@ -2484,11 +2513,15 @@ bool Engine::saveSession (const juce::File& file, bool includePluginState)
     }
 
     // audio device setup travels with the session
-    if (auto audioXml = devices.createStateXml())
     {
-        juce::ValueTree audioTree ("AudioState");
-        audioTree.setProperty ("xml", audioXml->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
-        tree.appendChild (audioTree, nullptr);
+        const auto audioXmlText = createAudioStateXml();
+
+        if (audioXmlText.isNotEmpty())
+        {
+            juce::ValueTree audioTree ("AudioState");
+            audioTree.setProperty ("xml", audioXmlText, nullptr);
+            tree.appendChild (audioTree, nullptr);
+        }
     }
 
     // global MIDI routing / shaping and enabled hardware devices

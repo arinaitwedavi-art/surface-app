@@ -6846,13 +6846,9 @@ void SettingsView::resized()
     midiTranspose.setBounds (668, 180, 160, 26);
     midiVelocity.setBounds (668, 228, 160, 26);
 
-    const int outputRows = juce::jmax (1, (midiOutputButtons.size() + 1) / 2);
+    const int outputRows = juce::jmax (1, midiOutputButtons.size());
     for (int i = 0; i < midiOutputButtons.size(); ++i)
-    {
-        const int col = i % 2;
-        const int row = i / 2;
-        midiOutputButtons[i]->setBounds (668 + col * 122, 278 + row * 24, 118, 22);
-    }
+        midiOutputButtons[i]->setBounds (668, 278 + i * 24, 240, 22);
 
     const int midiControlsY = 278 + outputRows * 24 + 6;
     panicButton.setBounds (668, midiControlsY, 84, 28);
@@ -8387,9 +8383,13 @@ MainComponent::MainComponent (Engine& e)
     }
 
     if (opened)
+    {
         header.setRigTitle (sessionFile != juce::File()
                                 ? sessionFile.getFileNameWithoutExtension()
                                 : juce::String ("Recovered session"));
+        sessionModified = false;
+        engine.clearUnsavedSessionChanges();
+    }
 
     restyleTree (*this);
 
@@ -8442,12 +8442,16 @@ MainComponent::MainComponent (Engine& e)
         const auto inputs = juce::MidiInput::getAvailableDevices();
         if (! inputs.isEmpty())
             openMidiInputSettingsForDevice (inputs[0].identifier, inputs[0].name);
+        else
+            openMidiInputSettingsForDevice ("diag-input", "Example MIDI input");
     }
     else if (diagPopup == "output")
     {
         const auto outputs = juce::MidiOutput::getAvailableDevices();
         if (! outputs.isEmpty())
             openMidiOutputSettings (outputs[0].identifier, outputs[0].name);
+        else
+            openMidiOutputSettings ("diag-output", "Example MIDI output");
     }
 
     timerCallback();
