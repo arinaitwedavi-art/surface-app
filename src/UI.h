@@ -900,9 +900,13 @@ private:
     int lastSentRevision = -1;
     bool androidLayoutPending = false;
     juce::int64 lastLayoutSendMs = 0;
+    bool lastLinkClient = false;
     int lastLinkMod = -1, lastLinkPitch = -1, lastLinkExpression = -1, lastLinkTranspose = -999;
     bool lastLinkMetroOn = false;
     double lastLinkMetroBpm = -1.0;
+    juce::String lastLinkMetroStyle;
+    double lastLinkClickVolume = -1.0, lastLinkPatternVolume = -1.0;
+    bool lastLinkPatternEnabled = false;
     std::bitset<128> lastLinkNotes;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;

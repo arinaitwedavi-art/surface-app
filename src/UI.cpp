@@ -3038,6 +3038,8 @@ VisualView::VisualView (Engine& e)
     setKeyboardVisible (AppConfig::get().keyboardVisible);
 
     layoutLoaded = loadLayout();
+    if (layoutLoaded)
+        repairPairings();
 
     updateInspector();
     startTimerHz (30);   // CC feedback and parameter sync
@@ -7821,8 +7823,32 @@ MainComponent::MainComponent (Engine& e)
                     safe->settingsView->refresh();
             });
         };
+        sink.onMetronomeSettings = [safe] (const juce::String& style, double clickVolume,
+                                            double patternVolume, bool patternEnabled)
+        {
+            juce::MessageManager::callAsync ([safe, style, clickVolume, patternVolume, patternEnabled]
+            {
+                if (safe == nullptr)
+                    return;
+
+                if (style.isNotEmpty() && safe->engine.getMetronomeStyles().contains (style))
+                    safe->engine.setMetronomeStyle (style);
+
+                safe->engine.setClickVolume ((float) juce::jlimit (0.0, 1.5, clickVolume));
+                safe->engine.setPatternVolume ((float) juce::jlimit (0.0, 1.5, patternVolume));
+                safe->engine.setPatternEnabled (patternEnabled);
+
+                if (safe->settingsView != nullptr)
+                    safe->settingsView->refresh();
+            });
+        };
         sink.getMetronomeOn = [this] { return engine.isMetronomeOn(); };
         sink.getMetronomeBpm = [this] { return engine.getBpm(); };
+        sink.getMetronomeStyle = [this] { return engine.getMetronomeStyle(); };
+        sink.getMetronomeStyles = [this] { return engine.getMetronomeStyles(); };
+        sink.getClickVolume = [this] { return (double) engine.getClickVolume(); };
+        sink.getPatternVolume = [this] { return (double) engine.getPatternVolume(); };
+        sink.isPatternEnabled = [this] { return engine.isPatternEnabled(); };
 
         link->start (std::move (sink));
     }
@@ -8799,7 +8825,27 @@ void MainComponent::timerCallback()
                 visualView->markAndroidValueSent (value.id, value.value);
 
     // performance / transpose / metronome / note monitor feedback to the phone dock
-    if (link != nullptr && link->hasClient())
+    const bool linkHasClient = link != nullptr && link->hasClient();
+
+    if (linkHasClient && ! lastLinkClient)
+    {
+        // a new phone connection starts with clean sentinels so the full live state is sent once
+        lastLinkMod = -1;
+        lastLinkPitch = -1;
+        lastLinkExpression = -1;
+        lastLinkTranspose = -999;
+        lastLinkMetroOn = ! engine.isMetronomeOn();
+        lastLinkMetroBpm = -1.0;
+        lastLinkMetroStyle = juce::String::fromUTF8 ("\x01");
+        lastLinkClickVolume = -1.0;
+        lastLinkPatternVolume = -1.0;
+        lastLinkPatternEnabled = ! engine.isPatternEnabled();
+        lastLinkNotes.reset();
+    }
+
+    lastLinkClient = linkHasClient;
+
+    if (linkHasClient)
     {
         const int mod = juce::jmax (0, engine.getLastModWheel());
         const int pitch = engine.getLastPitchBend();
@@ -8824,12 +8870,26 @@ void MainComponent::timerCallback()
 
         const bool metroOn = engine.isMetronomeOn();
         const double metroBpm = engine.getBpm();
-        if (metroOn != lastLinkMetroOn || std::abs (metroBpm - lastLinkMetroBpm) > 0.05)
+        const auto metroStyle = engine.getMetronomeStyle();
+        const double clickVol = (double) engine.getClickVolume();
+        const double patternVol = (double) engine.getPatternVolume();
+        const bool patternOn = engine.isPatternEnabled();
+
+        if (metroOn != lastLinkMetroOn
+            || std::abs (metroBpm - lastLinkMetroBpm) > 0.05
+            || metroStyle != lastLinkMetroStyle
+            || std::abs (clickVol - lastLinkClickVolume) > 0.005
+            || std::abs (patternVol - lastLinkPatternVolume) > 0.005
+            || patternOn != lastLinkPatternEnabled)
         {
-            if (link->sendMetronomeToPhone (metroOn, metroBpm))
+            if (link->sendMetronomeToPhone (metroOn, metroBpm, metroStyle, clickVol, patternVol, patternOn))
             {
                 lastLinkMetroOn = metroOn;
                 lastLinkMetroBpm = metroBpm;
+                lastLinkMetroStyle = metroStyle;
+                lastLinkClickVolume = clickVol;
+                lastLinkPatternVolume = patternVol;
+                lastLinkPatternEnabled = patternOn;
             }
         }
 

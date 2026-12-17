@@ -674,7 +674,6 @@ void Engine::saveMidiInputSettings() const
 
 void Engine::injectMidiMessage (const juce::MidiMessage& message)
 {
-    midiCollector.addMessageToQueue (message);
     lastMidiActivityMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
     recordPerformance (message);
 
@@ -686,6 +685,27 @@ void Engine::injectMidiMessage (const juce::MidiMessage& message)
         if (off) injectedActiveNotes.reset ((size_t) note);
         else injectedActiveNotes.set ((size_t) note);
     }
+
+    juce::MidiMessage shaped = message;
+
+    const int channelFilter = midiChannelFilter.load (std::memory_order_relaxed);
+    if (channelFilter != 0 && shaped.getChannel() != channelFilter)
+        return;
+
+    const int transpose = midiTranspose.load (std::memory_order_relaxed);
+    if (transpose != 0 && shaped.isNoteOnOrOff())
+        shaped.setNoteNumber (juce::jlimit (0, 127, shaped.getNoteNumber() + transpose));
+
+    const int curve = velocityCurve.load (std::memory_order_relaxed);
+    if (shaped.isNoteOn() && curve != 0)
+    {
+        const auto curveValue = curve == 1 ? 0.7f : 1.4f;
+        const auto scaled = std::pow (shaped.getVelocity() / 127.0f, curveValue) * 127.0f;
+        shaped.setVelocity ((juce::uint8) juce::jlimit (1, 127, (int) std::round (scaled)));
+    }
+
+    // uiMidi always feeds the graph input, even when dedicated MIDI input nodes are wired
+    uiMidi.addMessageToQueue (shaped);
 }
 
 void Engine::sendMidiMessage (const juce::MidiMessage& message)

@@ -51,8 +51,14 @@ public:
         std::function<void (int semitones)> onTranspose;            // phone changed MIDI transpose
         std::function<int()> getTranspose;                          // current transpose sent in welcome
         std::function<void (bool on, double bpm)> onMetronome;      // phone changed click / BPM
+        std::function<void (const juce::String& style, double clickVolume, double patternVolume, bool patternEnabled)> onMetronomeSettings;
         std::function<bool()> getMetronomeOn;
         std::function<double()> getMetronomeBpm;
+        std::function<juce::String()> getMetronomeStyle;
+        std::function<juce::StringArray()> getMetronomeStyles;
+        std::function<double()> getClickVolume;
+        std::function<double()> getPatternVolume;
+        std::function<bool()> isPatternEnabled;
     };
 
     AndroidLink() : juce::Thread ("Surface android link")
@@ -290,10 +296,18 @@ public:
         return send ("{\"type\":\"transpose\",\"semitones\":" + juce::String (semitones) + "}");
     }
 
-    bool sendMetronomeToPhone (bool on, double bpm)
+    bool sendMetronomeToPhone (bool on, double bpm, const juce::String& style,
+                               double clickVolume, double patternVolume, bool patternEnabled)
     {
-        return send ("{\"type\":\"metronome\",\"on\":" + juce::String (on ? "true" : "false")
-                     + ",\"bpm\":" + juce::String (bpm, 2) + "}");
+        juce::DynamicObject::Ptr o (new juce::DynamicObject());
+        o->setProperty ("type", "metronome");
+        o->setProperty ("on", on);
+        o->setProperty ("bpm", bpm);
+        o->setProperty ("style", style);
+        o->setProperty ("clickVolume", clickVolume);
+        o->setProperty ("patternVolume", patternVolume);
+        o->setProperty ("patternEnabled", patternEnabled);
+        return send (juce::JSON::toString (juce::var (o.get()), true));
     }
 
 private:
@@ -746,6 +760,15 @@ private:
             welcome->setProperty ("transpose", sink.getTranspose ? sink.getTranspose() : 0);
             welcome->setProperty ("metronomeOn", sink.getMetronomeOn ? sink.getMetronomeOn() : false);
             welcome->setProperty ("metronomeBpm", sink.getMetronomeBpm ? sink.getMetronomeBpm() : 120.0);
+            welcome->setProperty ("metronomeStyle", sink.getMetronomeStyle ? sink.getMetronomeStyle() : juce::String());
+            juce::Array<juce::var> styleList;
+            if (sink.getMetronomeStyles)
+                for (const auto& styleName : sink.getMetronomeStyles())
+                    styleList.add (styleName);
+            welcome->setProperty ("metronomeStyles", styleList);
+            welcome->setProperty ("clickVolume", sink.getClickVolume ? sink.getClickVolume() : 0.9);
+            welcome->setProperty ("patternVolume", sink.getPatternVolume ? sink.getPatternVolume() : 0.7);
+            welcome->setProperty ("patternEnabled", sink.isPatternEnabled ? sink.isPatternEnabled() : true);
             welcome->setProperty ("token", welcomeToken);
             welcome->setProperty ("revision", (int) revision.load());
 
@@ -863,13 +886,60 @@ private:
             return;
         }
 
-        if (type == "metronome" && sink.onMetronome)
+        if (type == "metronome")
         {
             if (! authenticated)
                 return;
 
-            sink.onMetronome ((bool) parsed.getProperty ("on", false),
-                              (double) parsed.getProperty ("bpm", 120.0));
+            const bool hasOn = parsed.hasProperty ("on");
+            const bool hasBpm = parsed.hasProperty ("bpm");
+
+            if ((hasOn || hasBpm) && sink.onMetronome)
+                sink.onMetronome ((bool) parsed.getProperty ("on", false),
+                                  (double) parsed.getProperty ("bpm", 120.0));
+
+            if (sink.onMetronomeSettings
+                && (parsed.hasProperty ("style") || parsed.hasProperty ("clickVolume")
+                    || parsed.hasProperty ("patternVolume") || parsed.hasProperty ("patternEnabled")))
+            {
+                sink.onMetronomeSettings (
+                    parsed.getProperty ("style", {}).toString(),
+                    juce::jlimit (0.0, 1.5, (double) parsed.getProperty ("clickVolume", 0.9)),
+                    juce::jlimit (0.0, 1.5, (double) parsed.getProperty ("patternVolume", 0.7)),
+                    (bool) parsed.getProperty ("patternEnabled", true));
+            }
+            return;
+        }
+
+        if (type == "unpair")
+        {
+            if (! authenticated)
+                return;
+
+            const auto sentToken = parsed.getProperty ("token", {}).toString().trim();
+            const auto clientId = parsed.getProperty ("clientId", {}).toString().trim();
+
+            {
+                const juce::ScopedLock lock (stateLock);
+
+                for (int i = tokens.size(); --i >= 0;)
+                {
+                    const auto t = tokens[i];
+                    const auto found = tokenClients.find (t);
+                    const bool byToken = ! sentToken.isEmpty() && t == sentToken;
+                    const bool byClient = ! clientId.isEmpty()
+                                          && found != tokenClients.end()
+                                          && found->second == clientId;
+
+                    if (byToken || byClient)
+                    {
+                        tokens.remove (i);
+                        tokenClients.erase (t);
+                    }
+                }
+
+                saveStoreLocked();
+            }
             return;
         }
 
