@@ -351,6 +351,12 @@ public:
     // Injecting a MIDI message from the phone link into the normal MIDI pipeline
     void injectMidiMessage (const juce::MidiMessage& message);
 
+    // Live performance / monitor state for phone dock feedback
+    std::bitset<128> getActiveMidiInputNotes() const;
+    int getLastModWheel() const noexcept { return lastModWheel.load (std::memory_order_relaxed); }
+    int getLastPitchBend() const noexcept { return lastPitchBend.load (std::memory_order_relaxed); }
+    int getLastExpression() const noexcept { return lastExpression.load (std::memory_order_relaxed); }
+
     // MIDI learn: a hardware CC drives a plugin parameter
     bool beginCcLearn (int nodeId, int paramIndex);    void cancelCcLearn();
     bool isCcLearning() const noexcept { return ccLearning.load(); }
@@ -474,6 +480,11 @@ private:
     std::atomic<int> midiTranspose { 0 };
     std::atomic<bool> autoEnableMidi { true };
     std::atomic<int> velocityCurve { 0 };
+    std::atomic<int> lastModWheel { -1 };
+    std::atomic<int> lastPitchBend { 8192 };
+    std::atomic<int> lastExpression { -1 };
+    std::bitset<128> injectedActiveNotes;
+    void recordPerformance (const juce::MidiMessage& message);
 
     struct MidiInputLive
     {

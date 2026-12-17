@@ -508,11 +508,43 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
         }
     }
 
+    recordPerformance (message);
+
     if (source == nullptr)
         return;
 
+    juce::MidiMessage nodeMessage = processed;
+    const int globalTranspose = midiTranspose.load (std::memory_order_relaxed);
+    if (globalTranspose != 0 && nodeMessage.isNoteOnOrOff())
+        nodeMessage.setNoteNumber (juce::jlimit (0, 127, nodeMessage.getNoteNumber() + globalTranspose));
+
     const juce::SpinLock::ScopedLockType lock (midiInLock);
-    perDeviceMidi[source->getIdentifier()].addEvent (processed, 0);
+    perDeviceMidi[source->getIdentifier()].addEvent (nodeMessage, 0);
+}
+
+void Engine::recordPerformance (const juce::MidiMessage& message)
+{
+    if (message.isController())
+    {
+        const int cc = message.getControllerNumber();
+        if (cc == 1) lastModWheel.store (message.getControllerValue(), std::memory_order_relaxed);
+        else if (cc == 11) lastExpression.store (message.getControllerValue(), std::memory_order_relaxed);
+    }
+    else if (message.isPitchWheel())
+    {
+        lastPitchBend.store (message.getPitchWheelValue(), std::memory_order_relaxed);
+    }
+}
+
+std::bitset<128> Engine::getActiveMidiInputNotes() const
+{
+    std::bitset<128> result;
+    const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+
+    for (const auto& entry : midiInputLive)
+        result |= entry.second.activeNotes;
+
+    return result | injectedActiveNotes;
 }
 
 Engine::MidiInputSettings Engine::getMidiInputSettings (const juce::String& deviceId) const
@@ -644,6 +676,16 @@ void Engine::injectMidiMessage (const juce::MidiMessage& message)
 {
     midiCollector.addMessageToQueue (message);
     lastMidiActivityMs.store (juce::Time::getMillisecondCounterHiRes(), std::memory_order_relaxed);
+    recordPerformance (message);
+
+    if (message.isNoteOnOrOff())
+    {
+        const int note = juce::jlimit (0, 127, message.getNoteNumber());
+        const juce::SpinLock::ScopedLockType lock (midiInputSettingsLock);
+        const bool off = message.isNoteOff() || message.getVelocity() == 0;
+        if (off) injectedActiveNotes.reset ((size_t) note);
+        else injectedActiveNotes.set ((size_t) note);
+    }
 }
 
 void Engine::sendMidiMessage (const juce::MidiMessage& message)

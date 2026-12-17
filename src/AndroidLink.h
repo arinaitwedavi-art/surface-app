@@ -27,6 +27,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -44,8 +45,14 @@ public:
         std::function<void (int ch, int cc, int v)> onCc;           // phone sent a controller move
         std::function<void (int ch, int v)> onMod;                  // phone mod wheel (CC1)
         std::function<void (int ch, int v)> onPitch;                // phone pitch bend (0..16383)
+        std::function<void (int ch, int v)> onExpression;           // phone expression (CC11)
+        std::function<void (int ch, int note, int vel)> onNoteOn;   // phone tiny piano key down
+        std::function<void (int ch, int note)> onNoteOff;           // phone tiny piano key up
         std::function<void (int semitones)> onTranspose;            // phone changed MIDI transpose
         std::function<int()> getTranspose;                          // current transpose sent in welcome
+        std::function<void (bool on, double bpm)> onMetronome;      // phone changed click / BPM
+        std::function<bool()> getMetronomeOn;
+        std::function<double()> getMetronomeBpm;
     };
 
     AndroidLink() : juce::Thread ("Surface android link")
@@ -127,6 +134,7 @@ public:
     {
         const juce::ScopedLock lock (stateLock);
         tokens.clear();
+        tokenClients.clear();
         saveStoreLocked();
     }
 
@@ -265,12 +273,36 @@ public:
               + ",\"cc\":" + juce::String (cc) + "}");
     }
 
+    void sendPerf (int mod, int pitch, int expression)
+    {
+        send ("{\"type\":\"perf\",\"mod\":" + juce::String (mod) + ",\"pitch\":" + juce::String (pitch)
+              + ",\"expression\":" + juce::String (expression) + "}");
+    }
+
+    void sendNoteMonitor (bool on, int note, int velocity)
+    {
+        send ("{\"type\":\"note\",\"on\":" + juce::String (on ? "true" : "false")
+              + ",\"n\":" + juce::String (note) + ",\"v\":" + juce::String (velocity) + "}");
+    }
+
+    void sendTransposeToPhone (int semitones)
+    {
+        send ("{\"type\":\"transpose\",\"semitones\":" + juce::String (semitones) + "}");
+    }
+
+    void sendMetronomeToPhone (bool on, double bpm)
+    {
+        send ("{\"type\":\"metronome\",\"on\":" + juce::String (on ? "true" : "false")
+              + ",\"bpm\":" + juce::String (bpm, 2) + "}");
+    }
+
 private:
     void loadStore()
     {
         const juce::ScopedLock lock (stateLock);
         const auto file = storeFile();
         tokens.clear();
+        tokenClients.clear();
         serverId = {};
         serverName = juce::SystemStats::getComputerName();
 
@@ -287,10 +319,15 @@ private:
                     serverId = line.fromFirstOccurrenceOf ("serverId ", false, false).trim();
                 else if (line.startsWith ("token "))
                 {
-                    const auto t = line.fromFirstOccurrenceOf ("token ", false, false).trim();
+                    const auto rest = line.fromFirstOccurrenceOf ("token ", false, false).trim();
+                    const auto t = rest.upToFirstOccurrenceOf (" ", false, false).trim();
+                    const auto client = rest.contains (" ") ? rest.fromFirstOccurrenceOf (" ", false, false).trim() : juce::String();
 
                     if (t.isNotEmpty() && ! tokens.contains (t))
+                    {
                         tokens.add (t);
+                        if (client.isNotEmpty()) tokenClients[t] = client;
+                    }
                 }
             }
         }
@@ -311,7 +348,11 @@ private:
         lines.add ("serverId " + serverId);
 
         for (const auto& t : tokens)
-            lines.add ("token " + t);
+        {
+            const auto found = tokenClients.find (t);
+            lines.add ("token " + t + (found != tokenClients.end() && found->second.isNotEmpty()
+                                           ? " " + found->second : juce::String()));
+        }
 
         file.replaceWithText (lines.joinIntoString ("\n") + "\n");
     }
@@ -348,14 +389,33 @@ private:
 
     void PairingCodeChanged() {}
 
-    juce::String mintTokenLocked()
+    juce::String mintTokenLocked (const juce::String& clientId)
     {
+        // one permanent token per phone: re-pairing replaces its previous token
+        if (clientId.isNotEmpty())
+        {
+            for (int i = tokens.size(); --i >= 0;)
+            {
+                const auto found = tokenClients.find (tokens[i]);
+
+                if (found != tokenClients.end() && found->second == clientId)
+                {
+                    tokenClients.erase (tokens[i]);
+                    tokens.remove (i);
+                }
+            }
+        }
+
         auto token = randomHex (16);
 
         while (tokens.contains (token))
             token = randomHex (16);
 
         tokens.add (token);
+
+        if (clientId.isNotEmpty())
+            tokenClients[token] = clientId;
+
         saveStoreLocked();
         return token;
     }
@@ -624,6 +684,7 @@ private:
 
             const auto code = parsed.getProperty ("code", {}).toString().trim();
             const auto sentToken = parsed.getProperty ("token", {}).toString().trim();
+            const auto clientId = parsed.getProperty ("clientId", {}).toString().trim();
 
             juce::String welcomeToken;
             juce::String welcomeServerId, welcomeServerName;
@@ -643,7 +704,7 @@ private:
 
                 if (ok)
                 {
-                    welcomeToken = tokenOk ? sentToken : mintTokenLocked();
+                    welcomeToken = tokenOk ? sentToken : mintTokenLocked (clientId);
                     welcomeServerId = serverId;
                     welcomeServerName = serverName;
                 }
@@ -683,6 +744,8 @@ private:
             welcome->setProperty ("serverId", welcomeServerId);
             welcome->setProperty ("rig", juce::String());
             welcome->setProperty ("transpose", sink.getTranspose ? sink.getTranspose() : 0);
+            welcome->setProperty ("metronomeOn", sink.getMetronomeOn ? sink.getMetronomeOn() : false);
+            welcome->setProperty ("metronomeBpm", sink.getMetronomeBpm ? sink.getMetronomeBpm() : 120.0);
             welcome->setProperty ("token", welcomeToken);
             welcome->setProperty ("revision", (int) revision.load());
 
@@ -769,6 +832,47 @@ private:
             return;
         }
 
+        if (type == "expression" && sink.onExpression)
+        {
+            if (! authenticated)
+                return;
+
+            sink.onExpression (juce::jlimit (1, 16, (int) parsed.getProperty ("ch", 1)),
+                               juce::jlimit (0, 127, (int) parsed.getProperty ("v", 0)));
+            return;
+        }
+
+        if (type == "noteOn" && sink.onNoteOn)
+        {
+            if (! authenticated)
+                return;
+
+            sink.onNoteOn (juce::jlimit (1, 16, (int) parsed.getProperty ("ch", 1)),
+                           juce::jlimit (0, 127, (int) parsed.getProperty ("n", 60)),
+                           juce::jlimit (0, 127, (int) parsed.getProperty ("v", 100)));
+            return;
+        }
+
+        if (type == "noteOff" && sink.onNoteOff)
+        {
+            if (! authenticated)
+                return;
+
+            sink.onNoteOff (juce::jlimit (1, 16, (int) parsed.getProperty ("ch", 1)),
+                            juce::jlimit (0, 127, (int) parsed.getProperty ("n", 60)));
+            return;
+        }
+
+        if (type == "metronome" && sink.onMetronome)
+        {
+            if (! authenticated)
+                return;
+
+            sink.onMetronome ((bool) parsed.getProperty ("on", false),
+                              (double) parsed.getProperty ("bpm", 120.0));
+            return;
+        }
+
         if (type == "transpose" && sink.onTranspose)
         {
             if (! authenticated)
@@ -808,6 +912,7 @@ private:
     bool storeLoaded = false;
     juce::String serverId, serverName;
     juce::StringArray tokens;
+    std::map<juce::String, juce::String> tokenClients;
 
     juce::CriticalSection queueLock;
     juce::StringArray pending;

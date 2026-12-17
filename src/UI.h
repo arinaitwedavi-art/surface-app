@@ -483,6 +483,7 @@ private:
     void removeSelectedWidget();
     void renameWidget (int id);
     void applyPairMute (Widget& button);
+    bool repairPairings();
     int widgetIndex (int id) const;
     void updateInspector();
     void rebuildDeviceList();
@@ -899,6 +900,10 @@ private:
     int lastSentRevision = -1;
     bool androidLayoutPending = false;
     juce::int64 lastLayoutSendMs = 0;
+    int lastLinkMod = -1, lastLinkPitch = -1, lastLinkExpression = -1, lastLinkTranspose = -999;
+    bool lastLinkMetroOn = false;
+    double lastLinkMetroBpm = -1.0;
+    std::bitset<128> lastLinkNotes;
     std::unique_ptr<SettingsView> settingsView;
     std::unique_ptr<DeviceBrowser> deviceBrowser;
     std::unique_ptr<WelcomeDialog> welcomeDialog;

@@ -3119,6 +3119,53 @@ bool VisualView::loadLayout()
     return ! widgets.empty();
 }
 
+bool VisualView::repairPairings()
+{
+    bool changed = false;
+
+    for (auto& button : widgets)
+    {
+        if (button.type != Widget::Type::button || button.pairId < 0)
+            continue;
+
+        const int centreX = button.bounds.getCentreX();
+        const Widget* best = nullptr;
+        int bestDistance = 100000;
+
+        for (const auto& fader : widgets)
+        {
+            if (fader.type != Widget::Type::fader)
+                continue;
+
+            // the mute belongs to the fader above it in the same column
+            if (fader.bounds.getBottom() > button.bounds.getBottom() + 6)
+                continue;
+
+            const int distance = std::abs (fader.bounds.getCentreX() - centreX);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = &fader;
+            }
+        }
+
+        if (best != nullptr && best->id != button.pairId
+            && bestDistance <= juce::jmax (80, best->bounds.getWidth()))
+        {
+            juce::Logger::writeToLog ("[surface] repaired mute pairing: widget " + juce::String (button.id)
+                                      + " (" + button.label + ") -> fader " + juce::String (best->id)
+                                      + " (" + best->label + ")");
+            button.pairId = best->id;
+            changed = true;
+        }
+    }
+
+    if (changed && layoutLoaded)
+        saveLayout();
+
+    return changed;
+}
+
 void VisualView::saveLayout()
 {
     if (! layoutLoaded)
@@ -3233,6 +3280,7 @@ void VisualView::refresh()
             makeDefaultWidgets();
 
         layoutLoaded = true;
+        repairPairings();
     }
 
     refreshSelectionText();
@@ -3744,29 +3792,92 @@ void VisualView::removeSelectedWidget()
 juce::String VisualView::buildAndroidLayout (int revision) const
 {
     juce::Array<juce::var> items;
-    int order = 0;
+    std::vector<const Widget*> visible;
+    std::vector<const Widget*> faders;
 
     for (const auto& widget : widgets)
-    {
-        if (! widget.showOnPhone || widget.type == Widget::Type::label)
-            continue;
+        if (widget.showOnPhone && widget.type != Widget::Type::label)
+            visible.push_back (&widget);
 
+    for (auto* widget : visible)
+        if (widget->type == Widget::Type::fader)
+            faders.push_back (widget);
+
+    // Phone order follows the Windows visual layout: top rows first, then left to right.
+    std::sort (visible.begin(), visible.end(), [] (const Widget* a, const Widget* b)
+    {
+        const int rowA = a->bounds.getY() / 40;
+        const int rowB = b->bounds.getY() / 40;
+        if (rowA != rowB) return rowA < rowB;
+        if (a->bounds.getX() != b->bounds.getX()) return a->bounds.getX() < b->bounds.getX();
+        return a->id < b->id;
+    });
+
+    const auto nearestFader = [&faders] (const Widget* w) -> const Widget*
+    {
+        const Widget* best = nullptr;
+        int bestDistance = 1000000;
+        for (auto* f : faders)
+        {
+            const int distance = std::abs (f->bounds.getCentreX() - w->bounds.getCentreX());
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = f;
+            }
+        }
+        return best;
+    };
+
+    int order = 0;
+
+    for (auto* widget : visible)
+    {
         auto* entry = new juce::DynamicObject();
-        entry->setProperty ("id", "w" + juce::String (widget.id));
-        entry->setProperty ("kind", widget.type == Widget::Type::knob ? "knob"
-                                : widget.type == Widget::Type::button ? "button" : "fader");
-        entry->setProperty ("label", widget.label);
-        entry->setProperty ("ch", juce::jlimit (1, 16, widget.channel));
+        entry->setProperty ("id", "w" + juce::String (widget->id));
+        entry->setProperty ("kind", widget->type == Widget::Type::knob ? "knob"
+                                  : widget->type == Widget::Type::button ? "button" : "fader");
+        entry->setProperty ("label", widget->label);
+        entry->setProperty ("ch", juce::jlimit (1, 16, widget->channel));
 
         // no CC means "no CC": omit the field instead of advertising CC 0
-        if (widget.cc >= 0)
-            entry->setProperty ("cc", juce::jlimit (0, 127, widget.cc));
+        if (widget->cc >= 0)
+            entry->setProperty ("cc", juce::jlimit (0, 127, widget->cc));
 
-        entry->setProperty ("v", (double) juce::jlimit (0.0f, 1.0f, widget.value));
-
-        entry->setProperty ("color", Theme::toHex (widgetColour (widget)));
+        entry->setProperty ("v", (double) juce::jlimit (0.0f, 1.0f, widget->value));
+        entry->setProperty ("color", Theme::toHex (widgetColour (*widget)));
         entry->setProperty ("order", order++);
         entry->setProperty ("showOnPhone", true);
+        entry->setProperty ("x", widget->bounds.getX());
+        entry->setProperty ("y", widget->bounds.getY());
+        entry->setProperty ("w", widget->bounds.getWidth());
+        entry->setProperty ("h", widget->bounds.getHeight());
+
+        const Widget* group = nullptr;
+        if (widget->type == Widget::Type::fader)
+        {
+            group = widget;
+        }
+        else if (widget->pairId >= 0)
+        {
+            for (auto* f : faders)
+                if (f->id == widget->pairId)
+                    group = f;
+            if (group == nullptr)
+                group = nearestFader (widget);
+        }
+        else
+        {
+            group = nearestFader (widget);
+        }
+
+        if (group != nullptr)
+        {
+            entry->setProperty ("group", "w" + juce::String (group->id));
+            if (widget->type == Widget::Type::button && widget->pairId >= 0)
+                entry->setProperty ("pair", "w" + juce::String (group->id));
+        }
+
         items.add (juce::var (entry));
     }
 
@@ -7668,6 +7779,50 @@ MainComponent::MainComponent (Engine& e)
             });
         };
         sink.getTranspose = [this] { return engine.getMidiTranspose(); };
+        sink.onExpression = [safe] (int channel, int value)
+        {
+            juce::MessageManager::callAsync ([safe, channel, value]
+            {
+                if (safe != nullptr)
+                    safe->engine.injectMidiMessage (juce::MidiMessage::controllerEvent (
+                        juce::jlimit (1, 16, channel), 11, juce::jlimit (0, 127, value)));
+            });
+        };
+        sink.onNoteOn = [safe] (int channel, int note, int velocity)
+        {
+            juce::MessageManager::callAsync ([safe, channel, note, velocity]
+            {
+                if (safe != nullptr)
+                    safe->engine.injectMidiMessage (juce::MidiMessage::noteOn (
+                        juce::jlimit (1, 16, channel), juce::jlimit (0, 127, note),
+                        (juce::uint8) juce::jlimit (1, 127, velocity)));
+            });
+        };
+        sink.onNoteOff = [safe] (int channel, int note)
+        {
+            juce::MessageManager::callAsync ([safe, channel, note]
+            {
+                if (safe != nullptr)
+                    safe->engine.injectMidiMessage (juce::MidiMessage::noteOff (
+                        juce::jlimit (1, 16, channel), juce::jlimit (0, 127, note)));
+            });
+        };
+        sink.onMetronome = [safe] (bool on, double bpm)
+        {
+            juce::MessageManager::callAsync ([safe, on, bpm]
+            {
+                if (safe == nullptr)
+                    return;
+
+                safe->engine.setMetronomeOn (on);
+                safe->engine.setBpm (juce::jlimit (30.0, 300.0, bpm));
+
+                if (safe->settingsView != nullptr)
+                    safe->settingsView->refresh();
+            });
+        };
+        sink.getMetronomeOn = [this] { return engine.isMetronomeOn(); };
+        sink.getMetronomeBpm = [this] { return engine.getBpm(); };
 
         link->start (std::move (sink));
     }
@@ -8642,6 +8797,52 @@ void MainComponent::timerCallback()
         for (const auto& value : visualView->buildAndroidValues())
             if (link->send (value.line))
                 visualView->markAndroidValueSent (value.id, value.value);
+
+    // performance / transpose / metronome / note monitor feedback to the phone dock
+    if (link != nullptr && link->hasClient())
+    {
+        const int mod = juce::jmax (0, engine.getLastModWheel());
+        const int pitch = engine.getLastPitchBend();
+        const int expression = juce::jmax (0, engine.getLastExpression());
+
+        if (mod != lastLinkMod || pitch != lastLinkPitch || expression != lastLinkExpression)
+        {
+            if (link->sendPerf (mod, pitch, expression))
+            {
+                lastLinkMod = mod;
+                lastLinkPitch = pitch;
+                lastLinkExpression = expression;
+            }
+        }
+
+        const int transpose = engine.getMidiTranspose();
+        if (transpose != lastLinkTranspose)
+        {
+            if (link->sendTransposeToPhone (transpose))
+                lastLinkTranspose = transpose;
+        }
+
+        const bool metroOn = engine.isMetronomeOn();
+        const double metroBpm = engine.getBpm();
+        if (metroOn != lastLinkMetroOn || std::abs (metroBpm - lastLinkMetroBpm) > 0.05)
+        {
+            if (link->sendMetronomeToPhone (metroOn, metroBpm))
+            {
+                lastLinkMetroOn = metroOn;
+                lastLinkMetroBpm = metroBpm;
+            }
+        }
+
+        const auto notes = engine.getActiveMidiInputNotes();
+        const auto changed = notes ^ lastLinkNotes;
+        if (changed.any())
+        {
+            for (int note = 0; note < 128; ++note)
+                if (changed.test ((size_t) note))
+                    link->sendNoteMonitor (notes.test ((size_t) note), note, notes.test ((size_t) note) ? 110 : 0);
+            lastLinkNotes = notes;
+        }
+    }
 
     // keep the cached layout's v fields current for the next pairing
     if (link != nullptr && link->hasClient())
