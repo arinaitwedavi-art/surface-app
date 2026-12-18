@@ -77,6 +77,14 @@ private:
     juce::Array<juce::File> extraPluginPaths;
     std::function<void()> finished;
 };
+
+// Pedals (sustain/portamento/sostenuto/soft/legato/hold 2) and channel-mode
+// messages must not be captured by MIDI learn: a sustain press while Learn is
+// armed should keep Learn waiting for a real fader/knob/controller.
+bool isCcLearnable (int cc) noexcept
+{
+    return ! ((cc >= 64 && cc <= 69) || (cc >= 120 && cc <= 127));
+}
 } // namespace
 
 //==============================================================================
@@ -593,22 +601,27 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
     // suspended (plugin editor open, device change) the CC would never be seen.
     if (message.isController() && ccLearning.load())
     {
-        const int nodeId = ccLearnNode.load();
-        const int paramIndex = ccLearnParam.load();
+        const int cc = message.getControllerNumber();
 
-        if (nodeId >= 0 && paramIndex >= 0)
+        // Sustain and pedals pass through normally, but never get learned.
+        if (isCcLearnable (cc))
         {
-            const int cc = message.getControllerNumber();
-            const int channel = message.getChannel();
+            const int nodeId = ccLearnNode.load();
+            const int paramIndex = ccLearnParam.load();
 
+            if (nodeId >= 0 && paramIndex >= 0)
             {
-                const juce::SpinLock::ScopedLockType lock (midiInLock);
-                setCcMapping (cc, channel, nodeId, paramIndex);
-            }
+                const int channel = message.getChannel();
 
-            learnedCc.store (cc);
-            learnedChannel.store (channel);
-            ccLearning.store (false);
+                {
+                    const juce::SpinLock::ScopedLockType lock (midiInLock);
+                    setCcMapping (cc, channel, nodeId, paramIndex);
+                }
+
+                learnedCc.store (cc);
+                learnedChannel.store (channel);
+                ccLearning.store (false);
+            }
         }
     }
 
@@ -821,19 +834,22 @@ void Engine::injectCc (int channel, int cc, int value)
 {
     if (ccLearning.load())
     {
-        const int nodeId = ccLearnNode.load();
-        const int paramIndex = ccLearnParam.load();
-
-        if (nodeId >= 0 && paramIndex >= 0)
+        if (isCcLearnable (cc))
         {
-            {
-                const juce::SpinLock::ScopedLockType lock (midiInLock);
-                setCcMapping (cc, channel, nodeId, paramIndex);
-            }
+            const int nodeId = ccLearnNode.load();
+            const int paramIndex = ccLearnParam.load();
 
-            learnedCc.store (cc);
-            learnedChannel.store (channel);
-            ccLearning.store (false);
+            if (nodeId >= 0 && paramIndex >= 0)
+            {
+                {
+                    const juce::SpinLock::ScopedLockType lock (midiInLock);
+                    setCcMapping (cc, channel, nodeId, paramIndex);
+                }
+
+                learnedCc.store (cc);
+                learnedChannel.store (channel);
+                ccLearning.store (false);
+            }
         }
 
         return;
