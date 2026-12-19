@@ -516,6 +516,7 @@ private:
     int pressedWidget = -1;
     int guideX = -1;
     int guideY = -1;
+    int syncTick = 0;
     mutable std::map<int, float> lastSentValues;
     mutable std::map<int, juce::int64> phoneTouchMs;
     mutable std::map<int, float> displayValues;   // smoothed for the eye only

@@ -67,6 +67,7 @@ protected:
     void setBufferSize (int channels, int samples)
     {
         buffer.setSize (channels, samples, false, true, true);
+        midiBuffer.ensureSize (8192);
     }
 
 private:
@@ -428,6 +429,7 @@ private:
     juce::Colour colourForNode (int index) const;
     void notifyGraphChanged();
     void markSessionChanged() noexcept;
+    juce::String initialiseAudioFallback();
     juce::String createAudioStateXml() const;
     void saveAudioState();
     void applyAudioStateXml (const juce::String& xmlText);

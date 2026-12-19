@@ -4096,7 +4096,13 @@ void VisualView::timerCallback()
 {
     engine.pumpMidiEvents();
 
-    syncFromPlugin();
+    // Polling a VST3 parameter set is surprisingly costly for some plugins;
+    // ~10 Hz is plenty for visual/phone feedback and keeps the audio thread free.
+    if (++syncTick >= 3)
+    {
+        syncTick = 0;
+        syncFromPlugin();
+    }
 
     // smoothed display values for MIDI / phone moves (never delays the real value)
     bool displayMoved = false;

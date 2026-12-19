@@ -140,11 +140,14 @@ bool PluginNode::isInstrument() const
 void PluginNode::prepare (double sampleRate, int blockSize)
 {
     setBufferSize (2, blockSize);
-    midiBuffer.ensureSize (2048);
+    midiBuffer.ensureSize (8192);
 
     if (plugin == nullptr)
         return;
 
+    // Some VST3 instruments only fully reset their DSP clocks/tuning when
+    // resources are released before they are prepared at a new format.
+    plugin->releaseResources();
     plugin->setRateAndBufferSizeDetails (sampleRate, blockSize);
     plugin->prepareToPlay (sampleRate, blockSize);
 
@@ -162,14 +165,14 @@ void PluginNode::process (juce::AudioBuffer<float>& audio, juce::MidiBuffer& mid
     if (adapter.getNumSamples() < numSamples)
         return;
 
-    adapter.clear();
+    adapter.clear (0, numSamples);
     const int channelsIn = juce::jmin (adapter.getNumChannels(), audio.getNumChannels());
     for (int ch = 0; ch < channelsIn; ++ch)
         adapter.copyFrom (ch, 0, audio, ch, 0, numSamples);
 
     plugin->processBlock (adapter, midi);
 
-    audio.clear();
+    audio.clear (0, numSamples);
     const int channelsOut = juce::jmin (audio.getNumChannels(), adapter.getNumChannels());
     for (int ch = 0; ch < channelsOut; ++ch)
         audio.copyFrom (ch, 0, adapter, ch, 0, numSamples);
@@ -299,7 +302,7 @@ void Engine::startAudio()
     }
 
     if (! restored)
-        error = devices.initialiseWithDefaultDevices (0, 2);
+        error = initialiseAudioFallback();
 
     if (error.isNotEmpty())
     {
@@ -365,6 +368,35 @@ void Engine::stopAudio()
     devices.closeAudioDevice();
 }
 
+juce::String Engine::initialiseAudioFallback()
+{
+    juce::String error = devices.initialiseWithDefaultDevices (0, 2);
+
+    if (error.isEmpty())
+        return {};
+
+    // A saved or previous device type can be unavailable (unplugged USB audio,
+    // a missing ASIO/PortAudio driver, etc.). Try every installed device type
+    // with its default output before giving up.
+    for (auto* type : devices.getAvailableDeviceTypes())
+    {
+        if (type == nullptr)
+            continue;
+
+        const auto typeName = type->getTypeName();
+        devices.setCurrentAudioDeviceType (typeName, true);
+        error = devices.initialiseWithDefaultDevices (0, 2);
+
+        if (error.isEmpty())
+        {
+            juce::Logger::writeToLog ("[surface] audio fallback to " + typeName);
+            return {};
+        }
+    }
+
+    return error;
+}
+
 void Engine::saveAudioState()
 {
     const auto xmlText = createAudioStateXml();
@@ -424,7 +456,13 @@ void Engine::applyAudioStateXml (const juce::String& xmlText)
     const auto err = devices.initialise (0, 2, xml.get(), true);
 
     if (err.isNotEmpty())
+    {
         juce::Logger::writeToLog ("[surface] session audio settings could not be applied: " + err);
+        const auto fallback = initialiseAudioFallback();
+
+        if (fallback.isNotEmpty())
+            juce::Logger::writeToLog ("[surface] audio fallback failed: " + fallback);
+    }
 }
 
 void Engine::audioDeviceAboutToStart (juce::AudioIODevice* device)
@@ -452,6 +490,10 @@ void Engine::applyDeviceFormat (juce::AudioIODevice* device)
         outputBuffer.setSize (2, blockSize, false, true, true);
         lastOutput.setSize (2, blockSize, false, true, true);
         lastOutput.clear();
+        incomingMidi.ensureSize (8192);
+        shapedMidi.ensureSize (8192);
+        uiMidiBuffer.ensureSize (8192);
+        filterScratch.ensureSize (8192);
     }
 
     if (metronome != nullptr && ! activeMetronomeStyle.isEmpty())
@@ -1238,6 +1280,8 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
                                                int numSamples,
                                                const juce::AudioIODeviceCallbackContext&)
 {
+    const juce::ScopedNoDenormals noDenormals;
+
     for (int ch = 0; ch < numOutputChannels; ++ch)
         if (outputChannelData[ch] != nullptr)
             juce::FloatVectorOperations::clear (outputChannelData[ch], numSamples);
