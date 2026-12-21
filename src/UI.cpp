@@ -8890,6 +8890,7 @@ MainComponent::MainComponent (Engine& e)
         else if (name == "mix")      setTab (mix);
         else if (name == "wiring")   setTab (wiring);
         else if (name == "visual")   setTab (visual);
+        else if (name == "rhythm")   setTab (rhythm);
         else if (name == "settings")
         {
             setTab (settings);
@@ -9293,7 +9294,18 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key.getTextCharacter() == ' ' && ! visualView->isEditing()
         && ! dynamic_cast<juce::TextEditor*> (getCurrentlyFocusedComponent()))
     {
-        engine.setMetronomeOn (! engine.isMetronomeOn());
+        if (engine.isRhythmPlaying())
+        {
+            // Shared transport: Space pauses both the rhythm and the metronome.
+            engine.setRhythmPlaying (false);
+            engine.setMetronomeOn (false);
+            juce::Logger::writeToLog ("[surface] space: paused rhythm and metronome");
+        }
+        else
+        {
+            engine.setMetronomeOn (! engine.isMetronomeOn());
+        }
+
         return true;
     }
 

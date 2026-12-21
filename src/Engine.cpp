@@ -339,6 +339,21 @@ bool Engine::isRhythmPartEnabled (int part) const noexcept
     return rhythmPlayer != nullptr && rhythmPlayer->isPartEnabled (part);
 }
 
+int Engine::getRhythmActiveVoices() const noexcept
+{
+    return rhythmPlayer != nullptr ? rhythmPlayer->getActiveVoiceCount() : 0;
+}
+
+int Engine::getRhythmTriggeredNotes() const noexcept
+{
+    return rhythmPlayer != nullptr ? rhythmPlayer->getTriggeredNoteCount() : 0;
+}
+
+float Engine::getRhythmOutputPeak() const noexcept
+{
+    return rhythmPlayer != nullptr ? rhythmPlayer->getOutputPeak() : 0.0f;
+}
+
 Engine::~Engine()
 {
     shuttingDown.store (true);

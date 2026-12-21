@@ -338,6 +338,9 @@ public:
     float getRhythmPartGain (int part) const noexcept;
     void setRhythmPartEnabled (int part, bool enabled) noexcept;
     bool isRhythmPartEnabled (int part) const noexcept;
+    int getRhythmActiveVoices() const noexcept;
+    int getRhythmTriggeredNotes() const noexcept;
+    float getRhythmOutputPeak() const noexcept;
 
     // MIDI input shaping
     void setAutoEnableMidiInputs (bool shouldEnable) noexcept { autoEnableMidi.store (shouldEnable); }

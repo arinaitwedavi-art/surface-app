@@ -1,5 +1,16 @@
 # Surface: changes in this build
 
+## Rhythm playback correctness and UI
+- **CASM channel mapping:** every style section now uses the Yamaha CASM map to route source MIDI channels to Drums, Percussion, Bass, Chords, Pad, Phrase 1 and Phrase 2, instead of assuming channels 9-16. Notes on channels 1-8 are no longer dropped or mis-assigned.
+- **SInt instruments, volumes and pan:** parses the Yamaha SInt section for each source channel's bank/program, CC7 volume, CC10 pan and MegaVoice flag. Tyros/XG addresses are resolved to GM sounds using JJazzLab's own `YamahaRefSynth.ins` table (embedded in the app).
+- **Full drum range:** the baked kit now contains every note the JJazzLab SoundFont renders (116 drum notes, including XG percussion notes below 27 and above 87 that were previously silent, such as the half-beat snare hits in LoveSong).
+- **All 85 GM instruments used by the style library** are baked from the JJazzLab SoundFont (no external JJazzLab dependency). Volume and velocity use the same squared curves as FluidSynth/JJazzLab, with per-channel pan and a separate soft-limited rhythm bus so stacked hits cannot clip into plugins.
+- **Category → Style → Search:** select a category folder first, then the beat inside it. The search box filters styles by name across every category. Import folder copies additional `.prs` styles into Surface's own library (`%APPDATA%\Surface\rhythms`).
+- **New flat button style:** dark/black when off, solid accent with white text when active, red for Stop. No more light-gray off buttons.
+- **Cleaner layout:** removed the INTRO/MAIN/ENDING row captions (labels stay inside the buttons), fixed the Fill button placement and disabled absent sections clearly. Faders are shorter, collapsible under **Levels**, and when hidden the freed space becomes a style-information panel. Faders match the Visual faders with Fine-fader smoothing, liquid crest/glow and touch ripple.
+- **Space bar:** starts/toggles the metronome when stopped; when the rhythm is playing it pauses both rhythm and metronome. Stop and finished Endings also stop the shared metronome.
+- Rhythm stays an internal audio player: it sends no MIDI, shares no channel with Visual/plugins and applies no learned CCs, so it cannot move Visual controls or trigger MIDI mappings.
+
 ## Rhythm section (fifth tab)
 - Added a fifth **Rhythm** tab using the same flat Surface controls.
 - **Metronome moved out of Mix into Rhythm.** One shared tempo bar: Play/Stop, BPM -/+, metronome On/Off (no confusing "click" wording) and metronome style.

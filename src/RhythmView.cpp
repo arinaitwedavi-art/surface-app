@@ -10,20 +10,22 @@ namespace surface
 {
 namespace
 {
+const juce::Colour rhythmOffBg (0xff1c222b);
+const juce::Colour rhythmOffText (0xffedf2f8);
+
 void styleRhythmButton (juce::TextButton& button, bool active, bool danger = false)
 {
-    const auto bg = active ? (danger ? SCol::danger.withAlpha (0.18f) : SCol::primary.withAlpha (0.16f))
-                           : SCol::bg;
-    const auto fg = active ? (danger ? SCol::danger : SCol::primary) : SCol::text;
+    const auto bg = active ? (danger ? SCol::danger : SCol::primary) : rhythmOffBg;
+    const auto fg = active ? juce::Colours::white : rhythmOffText;
     button.setColour (juce::TextButton::buttonColourId, bg);
+    button.setColour (juce::TextButton::buttonOnColourId, bg);
     button.setColour (juce::TextButton::textColourOffId, fg);
     button.setColour (juce::TextButton::textColourOnId, fg);
 }
 
 bool isStyleExtension (const juce::String& ext)
 {
-    return ext.equalsIgnoreCase (".prs") || ext.equalsIgnoreCase (".sty")
-           || ext.equalsIgnoreCase (".sst") || ext.equalsIgnoreCase (".bcs");
+    return ext.equalsIgnoreCase (".prs") || ext.equalsIgnoreCase (".sty");
 }
 
 void copyStylesRecursively (const juce::File& source, const juce::File& destination)
@@ -52,6 +54,7 @@ double rhythmFineAlpha (int mode, double dtMs) noexcept
 {
     static const double tauMs[6] { 0.0, 45.0, 135.0, 380.0, 950.0, 2400.0 };
     const int m = juce::jlimit (0, 5, mode);
+
     if (m == 0)
         return 1.0;
 
@@ -66,6 +69,20 @@ void drawCardShadow (juce::Graphics& g, juce::Rectangle<float> bounds, float rad
         g.fillRoundedRectangle (bounds.translated (0.0f, (float) layer * 0.7f),
                                 radius + (float) layer * 0.5f);
     }
+}
+
+juce::String displayStyleName (const juce::File& file)
+{
+    return file.getFileNameWithoutExtension();
+}
+
+void configureFlatCombo (juce::ComboBox& box)
+{
+    box.setColour (juce::ComboBox::backgroundColourId, SCol::bg);
+    box.setColour (juce::ComboBox::textColourId, SCol::text);
+    box.setColour (juce::ComboBox::outlineColourId, SCol::line);
+    box.setColour (juce::ComboBox::arrowColourId, SCol::muted);
+    box.setColour (juce::ComboBox::focusedOutlineColourId, SCol::primary);
 }
 } // namespace
 
@@ -82,37 +99,108 @@ RhythmView::RhythmView (Engine& e)
     mainSectionIndex.fill (-1);
     endingSectionIndex.fill (-1);
     levelsOpen = AppConfig::get().rhythmFadersOpen;
-    metronomeArmed = engine.isMetronomeOn();
-    lastEngineMetronomeOn = metronomeArmed;
-    lastMetronome = metronomeArmed;
+    debugRhythm = juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_DEBUG", {}) == "1";
     lastPlaying = engine.isRhythmPlaying();
+    lastMetronome = engine.isMetronomeOn();
     lastBpm = juce::roundToInt (engine.getBpm());
     lastCurrentSection = engine.getRhythmCurrentSection();
 
     for (int i = 0; i < numRhythmParts; ++i)
         engine.setRhythmPartGain (i, gainForLevel (partLevels[(size_t) i]));
 
-    styleBox.setTooltip ("Choose a Yamaha .prs style from the Surface rhythm library");
+    configureFlatCombo (categoryBox);
+    categoryBox.setTooltip ("Choose a style category first");
+    categoryBox.setTextWhenNothingSelected ("Category");
+    categoryBox.onChange = [this]
+    {
+        if (updatingControls)
+            return;
+
+        const int previous = currentStyleFileIndex;
+        rebuildStyleList (false);
+
+        if (currentStyleFileIndex != previous || currentStyleFileIndex < 0)
+            loadSelectedStyle();
+        else
+        {
+            updatePartButtons();
+            updateTransportControls();
+            repaint();
+        }
+    };
+    addAndMakeVisible (categoryBox);
+
+    configureFlatCombo (styleBox);
+    styleBox.setTooltip ("Choose a beat / style inside the selected category");
+    styleBox.setTextWhenNothingSelected ("No styles");
     styleBox.onChange = [this]
     {
         if (updatingControls)
             return;
-        loadSelectedStyle();
+
+        const int idx = styleBox.getSelectedItemIndex();
+
+        if (juce::isPositiveAndBelow (idx, (int) filteredStyles.size()))
+        {
+            const int fileIndex = filteredStyles[(size_t) idx];
+
+            if (fileIndex != currentStyleFileIndex)
+            {
+                currentStyleFileIndex = fileIndex;
+                loadSelectedStyle();
+            }
+        }
     };
-    styleBox.setColour (juce::ComboBox::backgroundColourId, SCol::bg);
-    styleBox.setColour (juce::ComboBox::textColourId, SCol::text);
-    styleBox.setColour (juce::ComboBox::outlineColourId, SCol::line);
-    styleBox.setColour (juce::ComboBox::arrowColourId, SCol::muted);
     addAndMakeVisible (styleBox);
 
+    searchBox.setMultiLine (false);
+    searchBox.setReturnKeyStartsNewLine (false);
+    searchBox.setIndents (8, 6);
+    searchBox.setFont (uiFont (13.0f));
+    searchBox.setColour (juce::TextEditor::backgroundColourId, SCol::bg);
+    searchBox.setColour (juce::TextEditor::textColourId, SCol::text);
+    searchBox.setColour (juce::TextEditor::outlineColourId, SCol::line);
+    searchBox.setColour (juce::TextEditor::focusedOutlineColourId, SCol::primary);
+    searchBox.setColour (juce::TextEditor::highlightColourId, SCol::primary.withAlpha (0.25f));
+    searchBox.setColour (juce::TextEditor::highlightedTextColourId, SCol::text);
+    searchBox.setColour (juce::CaretComponent::caretColourId, SCol::primary);
+    searchBox.setTextToShowWhenEmpty ("Search all styles...", SCol::muted);
+    searchBox.setTooltip ("Search styles by name across every category");
+    searchBox.onTextChange = [this]
+    {
+        if (updatingControls)
+            return;
+
+        const int previous = currentStyleFileIndex;
+        rebuildStyleList (true);
+
+        if (currentStyleFileIndex != previous || currentStyleFileIndex < 0)
+            loadSelectedStyle();
+        else
+            repaint();
+    };
+    searchBox.onReturnKey = [this]
+    {
+        searchBox.giveAwayKeyboardFocus();
+    };
+    searchBox.onEscapeKey = [this]
+    {
+        searchBox.clear();
+        searchBox.giveAwayKeyboardFocus();
+    };
+    addAndMakeVisible (searchBox);
+
+    refreshStyles.setTooltip ("Rescan the rhythm library");
+    styleRhythmButton (refreshStyles, false);
     refreshStyles.onClick = [this]
     {
         scanStyles();
         loadSelectedStyle();
-        repaint();
     };
     addAndMakeVisible (refreshStyles);
 
+    styleRhythmButton (addFolderButton, false);
+    addFolderButton.setTooltip ("Import a folder of Yamaha .prs styles into the Surface library");
     addFolderButton.onClick = [this]
     {
         folderChooser = std::make_unique<juce::FileChooser> (
@@ -126,6 +214,7 @@ RhythmView::RhythmView (Engine& e)
                 return;
 
             const auto folder = chooser.getResult();
+
             if (! folder.isDirectory())
                 return;
 
@@ -135,29 +224,44 @@ RhythmView::RhythmView (Engine& e)
             copyStylesRecursively (folder, dest);
             safe->scanStyles();
 
-            int chosen = -1;
+            int found = -1;
+
             for (int i = 0; i < (int) safe->styleFiles.size(); ++i)
                 if (safe->styleFiles[(size_t) i].isAChildOf (dest))
                 {
-                    chosen = i;
+                    found = i;
                     break;
                 }
 
-            if (chosen >= 0)
+            if (found >= 0)
             {
-                safe->styleBox.setSelectedItemIndex (chosen, juce::dontSendNotification);
+                safe->currentStyleFileIndex = found;
+                const auto cat = safe->categoryForFile (safe->styleFiles[(size_t) found]);
+
+                for (int c = 0; c < safe->categories.size(); ++c)
+                    if (safe->categories[c] == cat)
+                    {
+                        safe->updatingControls = true;
+                        safe->categoryBox.setSelectedItemIndex (c, juce::dontSendNotification);
+                        safe->updatingControls = false;
+                        break;
+                    }
+
+                safe->rebuildStyleList (true);
                 safe->loadSelectedStyle();
             }
-            else if (! safe->styleFiles.empty())
+            else if (safe->currentStyleFileIndex < 0)
             {
                 safe->loadSelectedStyle();
             }
+
             safe->repaint();
         });
     };
     addAndMakeVisible (addFolderButton);
 
-    playButton.setTooltip ("Start or stop the rhythm and shared tempo");
+    styleRhythmButton (playButton, true);
+    playButton.setTooltip ("Start or stop the rhythm; Stop also pauses the metronome");
     playButton.onClick = [this]
     {
         const bool start = ! engine.isRhythmPlaying();
@@ -171,18 +275,17 @@ RhythmView::RhythmView (Engine& e)
             {
                 if (! stylesScanned)
                     scanStyles();
+
                 loadSelectedStyle();
             }
 
-            engine.setRhythmPlaying (true);
-            engine.setMetronomeOn (metronomeArmed);
-            lastEngineMetronomeOn = engine.isMetronomeOn();
+            if (engine.getRhythmStyle() != nullptr)
+                engine.setRhythmPlaying (true);
         }
         else
         {
             engine.setRhythmPlaying (false);
             engine.setMetronomeOn (false);
-            lastEngineMetronomeOn = false;
         }
 
         updateTransportControls();
@@ -190,6 +293,7 @@ RhythmView::RhythmView (Engine& e)
     };
     addAndMakeVisible (playButton);
 
+    styleRhythmButton (bpmDown, false);
     bpmDown.setTooltip ("Decrease tempo");
     bpmDown.onClick = [this]
     {
@@ -199,6 +303,7 @@ RhythmView::RhythmView (Engine& e)
     };
     addAndMakeVisible (bpmDown);
 
+    styleRhythmButton (bpmUp, false);
     bpmUp.setTooltip ("Increase tempo");
     bpmUp.onClick = [this]
     {
@@ -208,17 +313,17 @@ RhythmView::RhythmView (Engine& e)
     };
     addAndMakeVisible (bpmUp);
 
-    metronomeToggle.setTooltip ("Metronome on or off for this tempo");
+    styleRhythmButton (metronomeToggle, false);
+    metronomeToggle.setTooltip ("Metronome on or off for the shared tempo");
     metronomeToggle.onClick = [this]
     {
-        metronomeArmed = ! metronomeArmed;
-        engine.setMetronomeOn (metronomeArmed);
-        lastEngineMetronomeOn = engine.isMetronomeOn();
+        engine.setMetronomeOn (! engine.isMetronomeOn());
         updateTransportControls();
         repaint();
     };
     addAndMakeVisible (metronomeToggle);
 
+    configureFlatCombo (metroStyleBox);
     metroStyleBox.setTooltip ("Metronome style");
     metroStyleBox.onChange = [this]
     {
@@ -231,24 +336,20 @@ RhythmView::RhythmView (Engine& e)
         if (juce::isPositiveAndBelow (idx, names.size()))
             engine.setMetronomeStyle (names[idx]);
     };
-    metroStyleBox.setColour (juce::ComboBox::backgroundColourId, SCol::bg);
-    metroStyleBox.setColour (juce::ComboBox::textColourId, SCol::text);
-    metroStyleBox.setColour (juce::ComboBox::outlineColourId, SCol::line);
-    metroStyleBox.setColour (juce::ComboBox::arrowColourId, SCol::muted);
     addAndMakeVisible (metroStyleBox);
 
-    auto setupPreset = [this] (juce::TextButton& b, int preset)
+    auto setupPreset = [this] (juce::TextButton& b, int preset, const juce::String& tip)
     {
+        styleRhythmButton (b, false);
+        b.setTooltip (tip);
         b.onClick = [this, preset] { setPreset (preset); };
         addAndMakeVisible (b);
     };
-    setupPreset (presetDrums, 0);
-    setupPreset (presetDrumsBass, 1);
-    setupPreset (presetFull, 2);
-    presetDrums.setTooltip ("Only drums and percussion");
-    presetDrumsBass.setTooltip ("Drums, percussion and bass");
-    presetFull.setTooltip ("All style parts");
+    setupPreset (presetDrums, 0, "Only drums and percussion");
+    setupPreset (presetDrumsBass, 1, "Drums, percussion and bass");
+    setupPreset (presetFull, 2, "All style parts");
 
+    styleRhythmButton (levelsToggle, levelsOpen);
     levelsToggle.setTooltip ("Show or hide the part volume faders");
     levelsToggle.onClick = [this]
     {
@@ -264,15 +365,16 @@ RhythmView::RhythmView (Engine& e)
 
     auto setupSectionButton = [this] (juce::TextButton& b, RhythmSectionRole role, int letter)
     {
+        styleRhythmButton (b, false);
         b.onClick = [this, role, letter]
         {
             if (auto* style = engine.getRhythmStyle())
             {
                 const int idx = style->findSection (role, letter);
+
                 if (idx >= 0)
                 {
                     engine.requestRhythmSection (idx, false);
-                    selectionTimeMs = juce::Time::getMillisecondCounterHiRes();
                     updateTransportControls();
                     repaint();
                 }
@@ -294,10 +396,12 @@ RhythmView::RhythmView (Engine& e)
         addAndMakeVisible (eb);
     }
 
+    styleRhythmButton (fillButton, false);
     fillButton.setTooltip ("Play a fill, then return to the current main");
     fillButton.onClick = [this]
     {
         auto* style = engine.getRhythmStyle();
+
         if (style == nullptr)
             return;
 
@@ -309,10 +413,10 @@ RhythmView::RhythmView (Engine& e)
             mainLetter = style->sections[(size_t) cur].letter;
 
         const int fill = style->findFirstFill (mainLetter);
+
         if (fill >= 0)
         {
             engine.requestRhythmSection (fill, true);
-            selectionTimeMs = juce::Time::getMillisecondCounterHiRes();
             updateTransportControls();
             repaint();
         }
@@ -322,10 +426,10 @@ RhythmView::RhythmView (Engine& e)
     for (int i = 0; i < numRhythmParts; ++i)
     {
         auto* b = partButtons.add (new juce::TextButton (rhythmPartName (i)));
+        styleRhythmButton (*b, false);
         b->onClick = [this, i]
         {
             engine.setRhythmPartEnabled (i, ! engine.isRhythmPartEnabled (i));
-            currentPreset = -1;
             updatePartButtons();
             updateTransportControls();
             repaint();
@@ -342,6 +446,110 @@ RhythmView::RhythmView (Engine& e)
 RhythmView::~RhythmView()
 {
     stopTimer();
+}
+
+RhythmView::Layout RhythmView::computeLayout() const
+{
+    Layout L;
+    const int W = getWidth();
+    const int H = getHeight();
+    L.compact = W < 900;
+    L.cardX = 16;
+    L.cardY = 12;
+    L.cardW = juce::jmax (240, W - 32);
+    L.cardH = juce::jmax (260, H - 24);
+    L.left = L.cardX + 24;
+    L.right = L.cardX + L.cardW - 24;
+    L.innerW = juce::jmax (120, L.right - L.left);
+    const int gap = 8;
+
+    if (! L.compact)
+    {
+        L.title = { L.left, 18, 62, 30 };
+        L.categoryLabel = { L.title.getRight() + 2, 18, 54, 30 };
+        L.category = { L.categoryLabel.getRight() + 2, 18, 138, 30 };
+        L.styleLabel = { L.category.getRight() + 8, 18, 32, 30 };
+
+        const int importW = 118;
+        const int refreshW = 82;
+        const int searchW = 190;
+        L.importer = { L.right - importW, 18, importW, 30 };
+        L.refresh = { L.importer.getX() - gap - refreshW, 18, refreshW, 30 };
+        L.search = { L.refresh.getX() - gap - searchW, 18, searchW, 30 };
+        const int styleX = L.styleLabel.getRight() + 2;
+        L.style = { styleX, 18, juce::jmax (110, L.search.getX() - gap - styleX), 30 };
+        L.transportY = 66;
+    }
+    else
+    {
+        L.title = { L.left, 16, 60, 30 };
+        L.categoryLabel = { L.title.getRight() + 2, 16, 52, 30 };
+        L.category = { L.categoryLabel.getRight() + 2, 16, 122, 30 };
+        L.styleLabel = { L.category.getRight() + 6, 16, 30, 30 };
+        const int styleX = L.styleLabel.getRight() + 2;
+        L.style = { styleX, 16, juce::jmax (100, L.right - styleX), 30 };
+
+        const int row2 = 54;
+        const int importW = 102;
+        const int refreshW = 74;
+        L.importer = { L.right - importW, row2, importW, 30 };
+        L.refresh = { L.importer.getX() - gap - refreshW, row2, refreshW, 30 };
+        const int searchW = juce::jmax (80, L.refresh.getX() - gap - L.left);
+        L.search = { L.left, row2, searchW, 30 };
+        L.transportY = 94;
+    }
+
+    {
+        int x = L.left;
+        const int ty = L.transportY;
+        L.play = { x, ty, 92, 34 };
+        x += 92 + 8;
+        L.bpmMinus = { x, ty, 34, 34 };
+        x += 34 + 4;
+        L.bpmText = { x, ty, 74, 34 };
+        x += 74 + 4;
+        L.bpmPlus = { x, ty, 34, 34 };
+        x += 34 + 8;
+        L.metroToggle = { x, ty, 148, 34 };
+        x += 148 + 8;
+        L.metroStyle = { x, ty, juce::jmin (224, juce::jmax (100, L.right - x)), 34 };
+        L.metroCaption = { L.metroStyle.getX(), ty - 14, L.metroStyle.getWidth(), 12 };
+    }
+
+    L.presetY = L.transportY + 46;
+    {
+        const int levelsW = 106;
+        const int avail = juce::jmax (240, L.innerW - levelsW - gap);
+        const int pw = juce::jmax (70, (avail - 2 * gap) / 3);
+        L.presetDrums = { L.left, L.presetY, pw, 32 };
+        L.presetDrumsBass = { L.presetDrums.getRight() + gap, L.presetY, pw, 32 };
+        L.presetFull = { L.presetDrumsBass.getRight() + gap, L.presetY,
+                         juce::jmax (80, avail - 2 * (pw + gap)), 32 };
+        L.levelsToggle = { L.right - levelsW, L.presetY, levelsW, 32 };
+    }
+
+    L.sectionH = 36;
+    const int sectionsTop = L.presetY + 46;
+    L.introY = sectionsTop;
+    L.mainY = sectionsTop + 42;
+    L.endingY = sectionsTop + 84;
+    L.sectionsBottom = L.endingY + L.sectionH;
+    {
+        const int fillW = 92;
+        L.fill = { L.right - fillW, L.mainY, fillW, L.sectionH };
+    }
+
+    const int areaTop = L.sectionsBottom + 12;
+    const int areaBottom = L.cardY + L.cardH - 16;
+    const int areaH = juce::jmax (60, areaBottom - areaTop);
+    L.faderArea = { L.left, areaTop, L.innerW, areaH };
+    L.infoArea = L.faderArea;
+    return L;
+}
+
+juce::Rectangle<int> RhythmView::fadersContentArea() const
+{
+    return computeLayout().faderArea;
 }
 
 void RhythmView::ensureRhythmLibrary()
@@ -373,15 +581,36 @@ void RhythmView::ensureRhythmLibrary()
         copyStylesRecursively (legacy, ownDir);
 }
 
+juce::String RhythmView::categoryForFile (const juce::File& file) const
+{
+    const auto lib = engine.getAppDir().getChildFile ("rhythms");
+    const auto rel = file.getParentDirectory().getRelativePathFrom (lib);
+
+    if (rel.isEmpty() || rel == ".")
+        return "Other";
+
+    juce::String normalised = rel;
+    normalised = normalised.replaceCharacter ('\\', '/');
+    juce::StringArray parts;
+    parts.addTokens (normalised, "/", false);
+    parts.removeEmptyStrings();
+
+    if (parts.isEmpty())
+        return "Other";
+
+    return parts.joinIntoString (" / ");
+}
+
 void RhythmView::scanStyles()
 {
     stylesScanned = true;
     ensureRhythmLibrary();
 
-    styleFiles.clear();
     const auto dir = engine.getAppDir().getChildFile ("rhythms");
     juce::Array<juce::File> all;
     dir.findChildFiles (all, juce::File::findFiles, true, "*");
+
+    styleFiles.clear();
 
     for (const auto& f : all)
         if (isStyleExtension (f.getFileExtension()))
@@ -397,77 +626,240 @@ void RhythmView::scanStyles()
 
     if (juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_SCAN_ALL", {}) == "1")
     {
-        int okCount = 0, failCount = 0;
+        int okCount = 0;
+        int failCount = 0;
+
         for (const auto& f : styleFiles)
         {
             std::shared_ptr<RhythmStyleData> testStyle;
             juce::String testError;
+
             if (RhythmStyleLoader::load (f, testStyle, testError))
                 ++okCount;
             else
             {
                 ++failCount;
+
                 if (failCount <= 10)
                     juce::Logger::writeToLog ("[surface] rhythm parse failed: " + f.getFullPathName()
                                               + " - " + testError);
             }
         }
+
         juce::Logger::writeToLog ("[surface] rhythm parse all: ok=" + juce::String (okCount)
                                   + " failed=" + juce::String (failCount));
     }
 
-    const auto previousPath = AppConfig::get().rhythmStylePath;
-    updatingControls = true;
-    styleBox.clear (juce::dontSendNotification);
+    std::vector<juce::String> cats;
 
-    int selected = -1;
-
-    for (int i = 0; i < (int) styleFiles.size(); ++i)
+    for (const auto& f : styleFiles)
     {
-        const auto rel = styleFiles[(size_t) i].getRelativePathFrom (dir).replaceCharacter ('\\', '/');
-        const auto label = rel.upToLastOccurrenceOf (".", false, false);
-        styleBox.addItem (label, i + 1);
+        const auto cat = categoryForFile (f);
 
-        if (selected < 0 && styleFiles[(size_t) i].getFullPathName() == previousPath)
-            selected = i;
+        if (std::find (cats.begin(), cats.end(), cat) == cats.end())
+            cats.push_back (cat);
     }
 
-    if (selected < 0 && ! styleFiles.empty())
-        selected = 0;
+    std::sort (cats.begin(), cats.end(), [] (const juce::String& a, const juce::String& b)
+    {
+        return a.compareIgnoreCase (b) < 0;
+    });
 
-    if (selected >= 0)
-        styleBox.setSelectedItemIndex (selected, juce::dontSendNotification);
+    categories.clear();
+
+    for (const auto& c : cats)
+        categories.add (c);
+
+    // Keep the currently loaded style if it is still in the library, else use
+    // the last style remembered in the settings, else the first available file.
+    int desiredIndex = -1;
+
+    if (currentStyleFileIndex >= 0 && currentStyleFileIndex < (int) styleFiles.size()
+        && styleFiles[(size_t) currentStyleFileIndex].existsAsFile())
+        desiredIndex = currentStyleFileIndex;
+
+    if (desiredIndex < 0)
+    {
+        const auto previousPath = AppConfig::get().rhythmStylePath;
+
+        if (previousPath.isNotEmpty())
+            for (int i = 0; i < (int) styleFiles.size(); ++i)
+                if (styleFiles[(size_t) i].getFullPathName() == previousPath)
+                {
+                    desiredIndex = i;
+                    break;
+                }
+    }
+
+    if (desiredIndex < 0 && ! styleFiles.empty())
+        desiredIndex = 0;
+
+    juce::String desiredCategory;
+
+    if (desiredIndex >= 0)
+        desiredCategory = categoryForFile (styleFiles[(size_t) desiredIndex]);
+
+    updatingControls = true;
+    categoryBox.clear (juce::dontSendNotification);
+
+    for (int i = 0; i < categories.size(); ++i)
+        categoryBox.addItem (categories[i], i + 1);
+
+    int categoryIndex = 0;
+
+    if (desiredCategory.isNotEmpty())
+        for (int i = 0; i < categories.size(); ++i)
+            if (categories[i] == desiredCategory)
+            {
+                categoryIndex = i;
+                break;
+            }
+
+    if (categories.isEmpty())
+        categoryBox.setTextWhenNothingSelected ("No categories");
     else
-        styleBox.setTextWhenNothingSelected ("No styles - use Import folder...");
+    {
+        categoryBox.setTextWhenNothingSelected ("Category");
+        categoryBox.setSelectedItemIndex (categoryIndex, juce::dontSendNotification);
+    }
 
     updatingControls = false;
+
+    rebuildStyleList (false);
+
+    if (desiredIndex >= 0 && currentStyleFileIndex != desiredIndex)
+    {
+        // rebuildStyleList picks the first entry when the remembered style is
+        // hidden by a non-empty search; keep the search result selection then.
+        if (searchBox.getText().trim().isEmpty())
+        {
+            for (int k = 0; k < (int) filteredStyles.size(); ++k)
+                if (filteredStyles[(size_t) k] == desiredIndex)
+                {
+                    updatingControls = true;
+                    styleBox.setSelectedItemIndex (k, juce::dontSendNotification);
+                    updatingControls = false;
+                    currentStyleFileIndex = desiredIndex;
+                    break;
+                }
+        }
+    }
+
     rebuildSectionButtons();
     updateTransportControls();
     repaint();
 }
 
+void RhythmView::rebuildStyleList (bool keepSelection)
+{
+    const int previous = currentStyleFileIndex;
+    const auto search = searchBox.getText().trim();
+    std::vector<int> indices;
+    std::vector<juce::String> labels;
+
+    if (search.isNotEmpty())
+    {
+        juce::StringArray tokens;
+        tokens.addTokens (search, " ", false);
+        tokens.removeEmptyStrings();
+
+        for (int i = 0; i < (int) styleFiles.size(); ++i)
+        {
+            const auto cat = categoryForFile (styleFiles[(size_t) i]);
+            const auto name = displayStyleName (styleFiles[(size_t) i]);
+            const auto haystack = (cat + " " + name).toLowerCase();
+            bool all = true;
+
+            for (int t = 0; t < tokens.size(); ++t)
+                if (! haystack.contains (tokens[t].toLowerCase()))
+                {
+                    all = false;
+                    break;
+                }
+
+            if (all)
+            {
+                indices.push_back (i);
+                labels.push_back ((cat == "Other" ? juce::String() : cat + "  /  ") + name);
+            }
+        }
+    }
+    else
+    {
+        const int catIdx = categoryBox.getSelectedItemIndex();
+        const auto cat = juce::isPositiveAndBelow (catIdx, categories.size())
+                             ? categories[catIdx] : juce::String();
+
+        for (int i = 0; i < (int) styleFiles.size(); ++i)
+            if (categoryForFile (styleFiles[(size_t) i]) == cat)
+            {
+                indices.push_back (i);
+                labels.push_back (displayStyleName (styleFiles[(size_t) i]));
+            }
+    }
+
+    filteredStyles = indices;
+
+    updatingControls = true;
+    styleBox.clear (juce::dontSendNotification);
+
+    for (int k = 0; k < (int) filteredStyles.size(); ++k)
+        styleBox.addItem (labels[(size_t) k], k + 1);
+
+    int selected = -1;
+
+    if (keepSelection && previous >= 0)
+        for (int k = 0; k < (int) filteredStyles.size(); ++k)
+            if (filteredStyles[(size_t) k] == previous)
+            {
+                selected = k;
+                break;
+            }
+
+    if (selected < 0 && ! filteredStyles.empty())
+        selected = 0;
+
+    if (filteredStyles.empty())
+    {
+        styleBox.setTextWhenNothingSelected (search.isNotEmpty() ? "No matching styles" : "No styles - import a folder");
+        styleBox.setSelectedId (0, juce::dontSendNotification);
+        currentStyleFileIndex = -1;
+    }
+    else
+    {
+        styleBox.setTextWhenNothingSelected ("Style");
+        styleBox.setSelectedItemIndex (selected, juce::dontSendNotification);
+        currentStyleFileIndex = filteredStyles[(size_t) selected];
+    }
+
+    updatingControls = false;
+}
+
 void RhythmView::loadSelectedStyle()
 {
-    const int idx = styleBox.getSelectedItemIndex();
-
-    if (! juce::isPositiveAndBelow (idx, (int) styleFiles.size()))
+    if (currentStyleFileIndex < 0 || currentStyleFileIndex >= (int) styleFiles.size())
     {
         engine.clearRhythmStyle();
+        lastStyleName.clear();
         rebuildSectionButtons();
+        updatePartButtons();
         updateTransportControls();
         repaint();
         return;
     }
 
+    const auto file = styleFiles[(size_t) currentStyleFileIndex];
     std::shared_ptr<RhythmStyleData> style;
     juce::String error;
 
-    if (! RhythmStyleLoader::load (styleFiles[(size_t) idx], style, error))
+    if (! RhythmStyleLoader::load (file, style, error))
     {
         juce::Logger::writeToLog ("[surface] rhythm style load failed: "
-                                  + styleFiles[(size_t) idx].getFullPathName() + " - " + error);
+                                  + file.getFullPathName() + " - " + error);
         engine.clearRhythmStyle();
+        lastStyleName.clear();
         rebuildSectionButtons();
+        updatePartButtons();
         updateTransportControls();
         repaint();
         return;
@@ -479,15 +871,17 @@ void RhythmView::loadSelectedStyle()
     if (mainIndex >= 0)
         engine.requestRhythmSection (mainIndex, false);
 
-    juce::Logger::writeToLog ("[surface] rhythm style loaded: " + style->name
-                              + " ppq=" + juce::String (style->ppq)
-                              + " " + juce::String (style->timeSigNum) + "/" + juce::String (style->timeSigDen)
-                              + " sections=" + juce::String ((int) style->sections.size()));
-
-    AppConfig::get().rhythmStylePath = styleFiles[(size_t) idx].getFullPathName();
+    AppConfig::get().rhythmStylePath = file.getFullPathName();
     AppConfig::get().save();
 
-    lastStyleName = styleFiles[(size_t) idx].getFileNameWithoutExtension();
+    if (lastStyleName != file.getFileNameWithoutExtension())
+        juce::Logger::writeToLog ("[surface] rhythm style loaded: " + style->name
+                                  + " ppq=" + juce::String (style->ppq)
+                                  + " " + juce::String (style->timeSigNum) + "/" + juce::String (style->timeSigDen)
+                                  + " sections=" + juce::String ((int) style->sections.size())
+                                  + " category=" + categoryForFile (file));
+
+    lastStyleName = file.getFileNameWithoutExtension();
     rebuildSectionButtons();
     updatePartButtons();
     updateTransportControls();
@@ -503,7 +897,7 @@ void RhythmView::rebuildSectionButtons()
 
     auto* style = engine.getRhythmStyle();
 
-    auto enableButton = [style] (juce::TextButton* b, int sectionIdx)
+    auto configureButton = [style] (juce::TextButton* b, int sectionIdx)
     {
         if (b == nullptr)
             return;
@@ -514,6 +908,8 @@ void RhythmView::rebuildSectionButtons()
             ok = ! style->sections[(size_t) sectionIdx].notes.empty();
 
         b->setEnabled (ok);
+        b->setAlpha (ok ? 1.0f : 0.32f);
+        styleRhythmButton (*b, false);
     };
 
     if (style != nullptr)
@@ -523,9 +919,9 @@ void RhythmView::rebuildSectionButtons()
             introSectionIndex[(size_t) i] = style->findSection (RhythmSectionRole::intro, i);
             mainSectionIndex[(size_t) i] = style->findSection (RhythmSectionRole::main, i);
             endingSectionIndex[(size_t) i] = style->findSection (RhythmSectionRole::ending, i);
-            enableButton (introButtons[i], introSectionIndex[(size_t) i]);
-            enableButton (mainButtons[i], mainSectionIndex[(size_t) i]);
-            enableButton (endingButtons[i], endingSectionIndex[(size_t) i]);
+            configureButton (introButtons[i], introSectionIndex[(size_t) i]);
+            configureButton (mainButtons[i], mainSectionIndex[(size_t) i]);
+            configureButton (endingButtons[i], endingSectionIndex[(size_t) i]);
         }
 
         for (int i = 0; i < (int) style->sections.size(); ++i)
@@ -537,18 +933,22 @@ void RhythmView::rebuildSectionButtons()
             }
 
         fillButton.setEnabled (fillSectionIndex >= 0);
+        fillButton.setAlpha (fillSectionIndex >= 0 ? 1.0f : 0.32f);
     }
     else
     {
         for (int i = 0; i < 4; ++i)
         {
-            if (auto* b = introButtons[i]) b->setEnabled (false);
-            if (auto* b = mainButtons[i]) b->setEnabled (false);
-            if (auto* b = endingButtons[i]) b->setEnabled (false);
+            if (auto* b = introButtons[i]) configureButton (b, -1);
+            if (auto* b = mainButtons[i]) configureButton (b, -1);
+            if (auto* b = endingButtons[i]) configureButton (b, -1);
         }
 
         fillButton.setEnabled (false);
+        fillButton.setAlpha (0.32f);
     }
+
+    styleRhythmButton (fillButton, false);
 }
 
 float RhythmView::gainForLevel (float level) const noexcept
@@ -610,36 +1010,22 @@ void RhythmView::setPreset (int preset)
 void RhythmView::updatePartButtons()
 {
     auto* style = engine.getRhythmStyle();
-    const bool styleHasPart = style != nullptr;
 
     for (int part = 0; part < numRhythmParts; ++part)
     {
         auto* b = partButtons[part];
+
         if (b == nullptr)
             continue;
 
         const bool on = engine.isRhythmPartEnabled (part);
-        const bool hasNotes = ! styleHasPart || style->hasPart (part);
+        const bool hasNotes = style != nullptr && style->hasPart (part);
+        const bool usable = levelsOpen && hasNotes;
         b->setVisible (levelsOpen);
-        b->setEnabled (levelsOpen);
-        b->setAlpha (hasNotes ? 1.0f : 0.55f);
+        b->setEnabled (usable);
+        b->setAlpha (hasNotes ? 1.0f : 0.34f);
         styleRhythmButton (*b, on);
-        b->setColour (juce::TextButton::textColourOffId, on ? SCol::primary : SCol::muted);
     }
-}
-
-juce::Rectangle<int> RhythmView::fadersContentArea() const
-{
-    const int W = getWidth();
-    const int H = getHeight();
-    const bool compact = W < 800;
-    const int cardW = juce::jmax (100, W - 32);
-    const int left = 16 + 24;
-    const int presetY = 22 + 44 + (compact ? 78 : 42);
-    const int sectionsTop = presetY + 42;
-    const int sectionsBottom = sectionsTop + 3 * 38;
-    return { left + 8, sectionsBottom + 12, juce::jmax (120, cardW - 56),
-             juce::jmax (90, H - sectionsBottom - 44) };
 }
 
 int RhythmView::partAtPoint (juce::Point<int> point) const
@@ -656,107 +1042,68 @@ int RhythmView::partAtPoint (juce::Point<int> point) const
 
 void RhythmView::resized()
 {
-    const int W = getWidth();
-    const int cardX = 16;
-    const int cardW = juce::jmax (100, W - 32);
-    const int left = cardX + 24;
-    const int right = cardX + cardW - 24;
-    const bool compact = W < 800;
+    const Layout L = computeLayout();
+    const int gap = 8;
 
-    const int styleY = 22;
-    const int topRightW = 96 + 8 + 128;
-    const int styleX = left + 132;
-    styleBox.setBounds (styleX, styleY, juce::jmax (100, right - styleX - topRightW - 8), 28);
-    refreshStyles.setBounds (right - topRightW, styleY, 96, 28);
-    addFolderButton.setBounds (right - 128, styleY, 128, 28);
+    categoryBox.setBounds (L.category);
+    styleBox.setBounds (L.style);
+    searchBox.setBounds (L.search);
+    refreshStyles.setBounds (L.refresh);
+    addFolderButton.setBounds (L.importer);
+    playButton.setBounds (L.play);
+    bpmDown.setBounds (L.bpmMinus);
+    bpmUp.setBounds (L.bpmPlus);
+    metronomeToggle.setBounds (L.metroToggle);
+    metroStyleBox.setBounds (L.metroStyle);
+    presetDrums.setBounds (L.presetDrums);
+    presetDrumsBass.setBounds (L.presetDrumsBass);
+    presetFull.setBounds (L.presetFull);
+    levelsToggle.setBounds (L.levelsToggle);
 
-    const int tempoY = styleY + 44;
-    int x = left;
-    playButton.setBounds (x, tempoY, 92, 34);
-    x += 100;
-    bpmDown.setBounds (x, tempoY, 34, 34);
-    x += 40;
-    x += 78;
-    bpmUp.setBounds (x, tempoY, 34, 34);
-    x += 42;
-    metronomeToggle.setBounds (x, tempoY, 146, 34);
-    x += 154;
-
-    if (! compact)
+    auto placeFour = [&] (juce::OwnedArray<juce::TextButton>& buttons, int rowY)
     {
-        metroStyleBox.setBounds (x, tempoY, juce::jmax (110, right - x), 34);
-    }
-    else
-    {
-        metroStyleBox.setBounds (left + 130, tempoY + 40, juce::jmax (110, right - left - 130), 30);
-    }
-
-    const int presetY = compact ? tempoY + 78 : tempoY + 42;
-    {
-        const int levelsW = 106;
-        const int avail = juce::jmax (240, right - left - levelsW - 12);
-        const int pw = juce::jmax (88, (avail - 12) / 3);
-        presetDrums.setBounds (left, presetY, pw, 32);
-        presetDrumsBass.setBounds (left + pw + 6, presetY, pw, 32);
-        presetFull.setBounds (left + (pw + 6) * 2, presetY,
-                              juce::jmax (100, right - left - levelsW - 12 - (pw + 6) * 2), 32);
-        levelsToggle.setBounds (right - levelsW, presetY, levelsW, 32);
-    }
-
-    const int sectionsTop = presetY + 42;
-    const int labelW = compact ? 54 : 68;
-    const int btnGap = 6;
-    const int sectionButtonH = 30;
-
-    auto placeFour = [&] (juce::OwnedArray<juce::TextButton>& buttons, int row)
-    {
-        const int startX = left + labelW;
-        const int available = juce::jmax (120, right - startX);
-        const int bw = juce::jmax (42, (available - btnGap * 3) / 4);
+        const int bw = juce::jmax (60, (L.innerW - gap * 3) / 4);
 
         for (int i = 0; i < 4 && i < buttons.size(); ++i)
-            buttons[i]->setBounds (startX + i * (bw + btnGap), row,
-                                   i == 3 ? available - 3 * (bw + btnGap) : bw, sectionButtonH);
+            buttons[i]->setBounds (L.left + i * (bw + gap), rowY,
+                                   i == 3 ? L.innerW - 3 * (bw + gap) : bw, L.sectionH);
     };
 
-    placeFour (introButtons, sectionsTop);
-    placeFour (mainButtons, sectionsTop + 38);
-    placeFour (endingButtons, sectionsTop + 76);
+    placeFour (introButtons, L.introY);
+    placeFour (endingButtons, L.endingY);
 
     {
-        const int startX = left + labelW;
-        const int available = juce::jmax (120, right - startX);
-        const int bw = juce::jmax (42, (available - btnGap * 3) / 4);
-        const int fillX = startX + 4 * (bw + btnGap);
+        const int fillW = L.fill.getWidth();
+        const int mainW = juce::jmax (160, L.innerW - fillW - gap);
+        const int mw = juce::jmax (50, (mainW - gap * 3) / 4);
 
-        if (fillX + 64 <= right + 4)
-            fillButton.setBounds (fillX, sectionsTop + 38, juce::jmin (86, right - fillX), sectionButtonH);
-        else
-            fillButton.setBounds (right - 72, sectionsTop + 38, 72, sectionButtonH);
+        for (int i = 0; i < 4 && i < mainButtons.size(); ++i)
+            mainButtons[i]->setBounds (L.left + i * (mw + gap), L.mainY,
+                                       i == 3 ? mainW - 3 * (mw + gap) : mw, L.sectionH);
+
+        fillButton.setBounds (L.right - fillW, L.mainY, fillW, L.sectionH);
     }
-
-    const auto faderArea = fadersContentArea();
 
     if (levelsOpen)
     {
-        const int colW = juce::jmax (40, faderArea.getWidth() / numRhythmParts);
         const int btnH = 28;
+        const int tankH = juce::jlimit (70, 188, L.faderArea.getHeight() - 64);
+        const int blockH = 18 + tankH + 6 + btnH;
+        const int blockTop = L.faderArea.getY() + juce::jmax (0, (L.faderArea.getHeight() - blockH) / 2);
+        const int colW = juce::jmax (70, L.innerW / numRhythmParts);
+        const int totalW = colW * numRhythmParts;
+        const int startX = L.left + juce::jmax (0, (L.innerW - totalW) / 2);
 
         for (int i = 0; i < numRhythmParts; ++i)
         {
-            const int colX = faderArea.getX() + i * colW;
-            const int centerX = colX + colW / 2;
-            const int tankW = juce::jlimit (30, 68, colW - 18);
-            const int btnW = juce::jlimit (44, 96, colW - 6);
-            const auto tank = juce::Rectangle<int> (centerX - tankW / 2, faderArea.getY() + 18,
-                                                    tankW, juce::jmax (54, faderArea.getHeight() - btnH - 26));
+            const int centerX = startX + i * colW + colW / 2;
+            const int tankW = juce::jlimit (36, 60, colW - 26);
+            const int btnW = juce::jmin (104, colW - 10);
+            const auto tank = juce::Rectangle<int> (centerX - tankW / 2, blockTop + 18, tankW, tankH);
             partTanks[(size_t) i] = tank;
 
             if (auto* b = partButtons[i])
-            {
                 b->setBounds (centerX - btnW / 2, tank.getBottom() + 6, btnW, btnH);
-                b->setVisible (true);
-            }
         }
     }
     else
@@ -765,7 +1112,7 @@ void RhythmView::resized()
         {
             partTanks[(size_t) i] = {};
             if (auto* b = partButtons[i])
-                b->setVisible (false);
+                b->setBounds ({});
         }
     }
 }
@@ -774,100 +1121,155 @@ void RhythmView::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::bg);
 
-    const int W = getWidth();
-    const int H = getHeight();
-    const bool compact = W < 800;
-    const int cardX = 16;
-    const int cardY = 12;
-    const int cardW = juce::jmax (100, W - 32);
-    const int cardH = juce::jmax (100, H - 24);
-    const int left = cardX + 24;
-    const int right = cardX + cardW - 24;
-
-    drawCardShadow (g, juce::Rectangle<float> ((float) cardX, (float) cardY, (float) cardW, (float) cardH), 10.0f);
+    const Layout L = computeLayout();
+    const auto card = juce::Rectangle<float> ((float) L.cardX, (float) L.cardY,
+                                              (float) L.cardW, (float) L.cardH);
+    drawCardShadow (g, card, 10.0f);
     g.setColour (SCol::panel);
-    g.fillRoundedRectangle ((float) cardX, (float) cardY, (float) cardW, (float) cardH, 10.0f);
+    g.fillRoundedRectangle (card, 10.0f);
 
     g.setColour (SCol::text);
     g.setFont (uiFont (16.0f, true));
-    g.drawText ("Rhythm", left, 20, 76, 22, juce::Justification::centredLeft);
+    g.drawText ("Rhythm", L.title, juce::Justification::centredLeft);
 
     g.setColour (SCol::muted);
-    g.setFont (uiFont (12.0f));
-    g.drawText ("Style", left + 82, 22, 48, 28, juce::Justification::centredLeft);
+    g.setFont (uiFont (11.0f));
+    g.drawText ("Category", L.categoryLabel, juce::Justification::centredLeft);
+    g.drawText ("Style", L.styleLabel, juce::Justification::centredLeft);
+    g.drawText ("Metronome style", L.metroCaption, juce::Justification::centredLeft);
 
-    const int tempoY = 22 + 44;
-    int x = left;
-    x += 100;
-    x += 40;
     g.setColour (SCol::text);
     g.setFont (uiFont (14.0f, true));
-    g.drawText (juce::String ((int) std::round (engine.getBpm())) + " BPM", x, tempoY, 78, 34,
-                juce::Justification::centred);
+    g.drawText (juce::String (juce::roundToInt (engine.getBpm())) + " BPM",
+                L.bpmText, juce::Justification::centred);
 
-    x += 78;
-    x += 34;
-    x += 42;
-    x += 146;
-
-    if (! compact)
+    if (! levelsOpen)
     {
-        g.setColour (SCol::muted);
-        g.setFont (uiFont (11.0f));
-        g.drawText ("Metronome style", x + 8, tempoY - 14, 160, 14, juce::Justification::centredLeft);
+        drawStylePanel (g);
     }
     else
-    {
-        g.setColour (SCol::muted);
-        g.setFont (uiFont (11.0f));
-        g.drawText ("Metronome style", left, tempoY + 40, 126, 30, juce::Justification::centredLeft);
-    }
-
-    const int presetY = compact ? tempoY + 78 : tempoY + 42;
-    const int sectionsTop = presetY + 42;
-
-    g.setColour (SCol::muted);
-    g.setFont (uiFont (10.5f, true));
-    g.drawText ("INTRO", left, sectionsTop, 64, 30, juce::Justification::centredLeft);
-    g.drawText ("MAIN", left, sectionsTop + 38, 64, 30, juce::Justification::centredLeft);
-    g.drawText ("ENDING", left, sectionsTop + 76, 64, 30, juce::Justification::centredLeft);
-
-    if (auto* style = engine.getRhythmStyle())
-    {
-        g.setColour (SCol::muted);
-        g.setFont (uiFont (11.0f));
-        juce::String info = juce::String (style->timeSigNum) + "/" + juce::String (style->timeSigDen)
-                            + (style->sections.empty() ? ""
-                                                       : "  " + juce::String ((int) style->sections.size()) + " sections");
-        g.drawText (info, right - 260, sectionsTop + 76, 260, 30, juce::Justification::centredRight);
-    }
-    else
-    {
-        g.setColour (SCol::danger);
-        g.setFont (uiFont (12.0f));
-        g.drawText ("Choose a .prs style to start", left + 70, sectionsTop + 38, 360, 30,
-                    juce::Justification::centredLeft);
-    }
-
-    if (levelsOpen)
     {
         for (int i = 0; i < numRhythmParts; ++i)
             drawPartFader (g, i);
     }
-    else
+}
+
+void RhythmView::drawStylePanel (juce::Graphics& g) const
+{
+    const Layout L = computeLayout();
+    const auto area = L.infoArea;
+
+    if (area.getHeight() < 60)
+        return;
+
+    g.setColour (SCol::bg.withAlpha (0.7f));
+    g.fillRoundedRectangle (area.toFloat(), 8.0f);
+
+    auto* style = engine.getRhythmStyle();
+    const int pad = 18;
+    const int x = area.getX() + pad;
+    const int w = area.getWidth() - pad * 2;
+    int y = area.getY() + 16;
+
+    if (style == nullptr)
     {
-        const auto area = fadersContentArea();
+        g.setColour (SCol::text);
+        g.setFont (uiFont (14.0f, true));
+        g.drawText ("No style selected", x, y, w, 22, juce::Justification::centredLeft);
+        y += 30;
         g.setColour (SCol::muted);
         g.setFont (uiFont (12.0f));
-        g.drawText ("Levels are hidden. Tap Levels to adjust Drums, Percussion, Bass, Chords, Pad and Phrases.",
-                    area.getX() + 8, area.getY() + 18, juce::jmax (100, area.getWidth() - 16), 24,
-                    juce::Justification::centredLeft, true);
+        g.drawFittedText ("Choose a category and then a style above. Use Search to find a beat by name across "
+                          "every category, or Import folder... to add more Yamaha .prs styles to your library.",
+                          x, y, w, 44, juce::Justification::topLeft, 3);
+        return;
     }
+
+    const auto file = style->path.isNotEmpty() ? juce::File (style->path) : juce::File (style->name);
+    const auto cat = categoryForFile (file);
+    const int mainIdx = style->findSection (RhythmSectionRole::main, 0);
+    int mainBars = 0;
+
+    if (mainIdx >= 0 && style->barTicks > 0)
+        mainBars = juce::jmax (1, (int) std::round ((double) style->sections[(size_t) mainIdx].lengthTicks
+                                                     / (double) style->barTicks));
+
+    g.setColour (SCol::text);
+    g.setFont (uiFont (14.0f, true));
+    g.drawText (displayStyleName (file), x, y, w, 22, juce::Justification::centredLeft);
+
+    juce::String meta = (cat == "Other" ? juce::String() : cat + "   ·   ");
+    meta << juce::String (style->timeSigNum) << "/" << juce::String (style->timeSigDen);
+
+    if (mainBars > 0)
+        meta << "   ·   Main = " << juce::String (mainBars) << (mainBars == 1 ? " bar" : " bars");
+
+    meta << "   ·   " << juce::String ((int) style->sections.size()) << " sections";
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (11.5f));
+    g.drawText (meta, x, y + 22, w, 18, juce::Justification::centredLeft);
+    y += 52;
+
+    juce::String introList, mainList, endingList;
+
+    for (int letter = 0; letter < 4; ++letter)
+    {
+        const int ii = style->findSection (RhythmSectionRole::intro, letter);
+        const int mi = style->findSection (RhythmSectionRole::main, letter);
+        const int ei = style->findSection (RhythmSectionRole::ending, letter);
+        const auto suffix = juce::String::charToString ((juce::juce_wchar) ('A' + letter));
+
+        if (ii >= 0 && ! style->sections[(size_t) ii].notes.empty())
+            introList << (introList.isEmpty() ? "" : "  ") << suffix;
+        if (mi >= 0 && ! style->sections[(size_t) mi].notes.empty())
+            mainList << (mainList.isEmpty() ? "" : "  ") << suffix;
+        if (ei >= 0 && ! style->sections[(size_t) ei].notes.empty())
+            endingList << (endingList.isEmpty() ? "" : "  ") << suffix;
+    }
+
+    int fillCount = 0;
+
+    for (const auto& s : style->sections)
+        if (s.role == RhythmSectionRole::fill && ! s.notes.empty())
+            ++fillCount;
+
+    auto drawInfoRow = [&] (const juce::String& label, const juce::String& value)
+    {
+        g.setColour (SCol::muted);
+        g.setFont (uiFont (11.0f, true));
+        g.drawText (label, x, y, 78, 20, juce::Justification::centredLeft);
+        g.setColour (SCol::text);
+        g.setFont (uiFont (12.0f));
+        g.drawText (value, x + 82, y, w - 82, 20, juce::Justification::centredLeft);
+        y += 24;
+    };
+
+    juce::String sectionsText = "Intro: " + (introList.isEmpty() ? juce::String ("-") : introList)
+                                + "     Main: " + (mainList.isEmpty() ? juce::String ("-") : mainList)
+                                + "     Ending: " + (endingList.isEmpty() ? juce::String ("-") : endingList)
+                                + "     Fills: " + juce::String (fillCount);
+    drawInfoRow ("Sections", sectionsText);
+
+    juce::String partsList;
+
+    for (int p = 0; p < numRhythmParts; ++p)
+        if (style->hasPart (p))
+            partsList << (partsList.isEmpty() ? "" : "  ·  ") << rhythmPartName (p);
+
+    drawInfoRow ("Parts", partsList.isEmpty() ? juce::String ("No playable parts in this style") : partsList);
+    drawInfoRow ("Enabled", "The seven part buttons below the faders mute or unmute individual parts live.");
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (11.0f));
+    g.drawFittedText ("Levels opens the part faders. Search filters styles across all categories. "
+                      "Space toggles the metronome, or pauses both rhythm and metronome while playing.",
+                      x, y + 2, w, 34, juce::Justification::topLeft, 2);
 }
 
 void RhythmView::drawPartFader (juce::Graphics& g, int part)
 {
     const auto tank = partTanks[(size_t) part];
+
     if (tank.isEmpty())
         return;
 
@@ -878,68 +1280,135 @@ void RhythmView::drawPartFader (juce::Graphics& g, int part)
     };
 
     const auto colour = partCols[juce::jlimit (0, numRhythmParts - 1, part)];
-    const float level = juce::jlimit (0.0f, 1.0f, partLevels[(size_t) part]);
-    const float radius = juce::jmin (10.0f, (float) tank.getWidth() * 0.25f);
     const auto r = tank.toFloat();
+    const float level = juce::jlimit (0.0f, 1.0f, partLevels[(size_t) part]);
+    const float radiusTop = juce::jmin (5.0f, r.getWidth() * 0.25f);
+    const float radiusBottom = juce::jmin (16.0f, r.getWidth() * 0.5f);
+
+    juce::Path tankShape;
+    tankShape.startNewSubPath (r.getX() + radiusTop, r.getY());
+    tankShape.lineTo (r.getRight() - radiusTop, r.getY());
+    tankShape.quadraticTo (r.getRight(), r.getY(), r.getRight(), r.getY() + radiusTop);
+    tankShape.lineTo (r.getRight(), r.getBottom() - radiusBottom);
+    tankShape.quadraticTo (r.getRight(), r.getBottom(), r.getRight() - radiusBottom, r.getBottom());
+    tankShape.lineTo (r.getX() + radiusBottom, r.getBottom());
+    tankShape.quadraticTo (r.getX(), r.getBottom(), r.getX(), r.getBottom() - radiusBottom);
+    tankShape.lineTo (r.getX(), r.getY() + radiusTop);
+    tankShape.quadraticTo (r.getX(), r.getY(), r.getX() + radiusTop, r.getY());
+    tankShape.closeSubPath();
 
     g.setColour (SCol::secondary);
-    g.fillRoundedRectangle (r, radius);
+    g.fillPath (tankShape);
 
-    const float levelY = r.getBottom() - level * r.getHeight();
+    const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
+    const bool touching = draggingPart == part || (touchFxPart == part && touchFxDown);
+    const bool fineGlow = fineMode >= 3 && (touching || partSlewing[(size_t) part]
+                                            || std::abs (partTargets[(size_t) part] - level) > 0.0015f);
 
     if (level > 0.001f)
     {
-        const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
-        const bool glow = fineMode >= 3 && (partSlewing[(size_t) part]
-                                            || std::abs (partTargets[(size_t) part] - partLevels[(size_t) part]) > 0.0015f);
+        const float levelY = r.getBottom() - level * r.getHeight();
+        const float crest = juce::jmin (6.0f, r.getWidth() * 0.12f);
         const double speed = fineMode == 3 ? 1.0 : (fineMode == 4 ? 0.55 : 0.32);
-        const double phase = juce::Time::getMillisecondCounterHiRes() * 0.001 * 4.6 * speed;
-        const float wave = glow ? (float) std::sin (phase) : 0.0f;
-        const float crest = juce::jmin (7.0f, r.getWidth() * 0.12f) * (glow ? (1.0f + 0.35f * wave) : 1.0f);
-
-        juce::Graphics::ScopedSaveState state (g);
-        juce::Path clip;
-        clip.addRoundedRectangle (r, radius);
-        g.reduceClipRegion (clip);
+        const double glowPhase = juce::Time::getMillisecondCounterHiRes() * 0.001 * 4.6 * speed;
+        const float wave = fineGlow ? (float) std::sin (glowPhase) : 0.0f;
+        const float wave2 = fineGlow ? (float) std::cos (glowPhase * 0.8) : 0.0f;
+        const float amp = crest * (fineGlow ? (1.0f + 0.55f * wave) : 1.0f);
+        const float skewA = 0.30f + (fineGlow ? 0.04f * wave2 : 0.0f);
+        const float skewB = 0.30f - (fineGlow ? 0.04f * wave2 : 0.0f);
 
         juce::Path liquid;
         liquid.startNewSubPath (r.getX(), r.getBottom());
         liquid.lineTo (r.getRight(), r.getBottom());
         liquid.lineTo (r.getRight(), levelY);
-        liquid.cubicTo (r.getRight() - r.getWidth() * 0.28f, levelY - crest,
-                        r.getX() + r.getWidth() * 0.28f, levelY - crest,
+        liquid.cubicTo (r.getRight() - r.getWidth() * skewA, levelY - amp * (1.0f + 0.15f * wave),
+                        r.getX() + r.getWidth() * skewB, levelY - amp * (1.0f - 0.15f * wave),
                         r.getX(), levelY);
         liquid.closeSubPath();
+
+        juce::Graphics::ScopedSaveState state (g);
+        juce::Path clip;
+        clip.addPath (tankShape);
+        g.reduceClipRegion (clip);
         g.setColour (colour);
         g.fillPath (liquid);
 
-        if (glow)
+        if (fineGlow)
         {
-            const float pulse = 0.55f + 0.45f * (float) std::sin (phase * 1.7f + 0.6f);
-            g.setColour (colour.brighter (0.55f).withAlpha (0.24f + 0.32f * pulse));
-            g.fillRoundedRectangle (r.getX() + 2.0f, levelY - 3.0f, r.getWidth() - 4.0f, 7.0f, 3.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.20f + 0.24f * pulse));
+            const float pulse = 0.55f + 0.45f * (float) std::sin (glowPhase * 1.7f + 0.6f);
+            g.setColour (colour.brighter (0.55f).withAlpha (0.24f + 0.34f * pulse));
+            g.fillRoundedRectangle (r.getX() + 1.0f, levelY - 3.0f, r.getWidth() - 2.0f, 7.0f, 3.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.20f + 0.26f * pulse));
             g.fillRoundedRectangle (r.getX() + r.getWidth() * 0.24f, levelY + 2.0f,
                                     r.getWidth() * 0.22f, 2.0f, 1.0f);
         }
     }
 
-    g.setColour (SCol::muted);
-    g.setFont (uiFont (10.0f));
+    if (fineMode >= 3 && touchFxPart == part)
+    {
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+        const float cx = r.getX() + juce::jlimit (0.0f, r.getWidth(), touchFxX);
+        const float cy = r.getY() + juce::jlimit (0.0f, r.getHeight(), touchFxY);
+        const auto tc = colour.brighter (0.4f);
+
+        auto drawTouch = [&g, cx, cy, &tc] (float radius, float alpha)
+        {
+            if (alpha <= 0.01f || radius <= 0.5f)
+                return;
+
+            g.setColour (tc.withAlpha (0.16f * alpha));
+            g.fillEllipse (cx - radius * 0.9f, cy - radius * 0.9f, radius * 1.8f, radius * 1.8f);
+            g.setColour (tc.withAlpha (0.82f * alpha));
+            g.drawEllipse (cx - radius, cy - radius, radius * 2.0f, radius * 2.0f, 2.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.62f * alpha));
+            g.fillEllipse (cx - 3.5f, cy - 3.5f, 7.0f, 7.0f);
+        };
+
+        if (touchFxDown)
+        {
+            const double age = std::fmod (juce::jmax (0.0, nowMs - touchFxStartMs), 650.0) / 650.0;
+            drawTouch (8.0f + 22.0f * (float) age, 1.0f - 0.45f * (float) age);
+            const double age2 = std::fmod (juce::jmax (0.0, nowMs - touchFxStartMs) + 325.0, 650.0) / 650.0;
+            drawTouch (6.0f + 16.0f * (float) age2, 0.55f * (1.0f - (float) age2));
+        }
+        else
+        {
+            const float t = juce::jlimit (0.0f, 1.0f, (float) ((nowMs - touchFxEndMs) / 520.0));
+            drawTouch (18.0f + 16.0f * t, (1.0f - t) * (1.0f - t));
+        }
+    }
+
+    g.setColour (fineGlow ? SCol::text : SCol::muted);
+    g.setFont (uiFont (10.5f, true));
     g.drawText (juce::String (juce::roundToInt (level * 100.0f)) + "%",
-                tank.getX(), tank.getY() - 16, tank.getWidth(), 14, juce::Justification::centred);
+                tank.getX() - 6, tank.getY() - 16, tank.getWidth() + 12, 14,
+                juce::Justification::centred);
 }
 
 void RhythmView::mouseDown (const juce::MouseEvent& e)
 {
     const int part = partAtPoint (e.getPosition());
+
     if (part < 0)
         return;
 
     draggingPart = part;
     const auto tank = partTanks[(size_t) part];
-    const float level = 1.0f - (float) (e.getPosition().getY() - tank.getY()) / (float) juce::jmax (1, tank.getHeight());
+    const float level = 1.0f - (float) (e.getPosition().getY() - tank.getY())
+                                  / (float) juce::jmax (1, tank.getHeight());
     setPartLevel (part, level, true);
+
+    const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
+
+    if (fineMode >= 3)
+    {
+        touchFxPart = part;
+        touchFxDown = true;
+        touchFxStartMs = juce::Time::getMillisecondCounterHiRes();
+        touchFxX = (float) (e.getPosition().getX() - tank.getX());
+        touchFxY = (float) (e.getPosition().getY() - tank.getY());
+    }
+
     repaint();
 }
 
@@ -949,23 +1418,34 @@ void RhythmView::mouseDrag (const juce::MouseEvent& e)
         return;
 
     const auto tank = partTanks[(size_t) draggingPart];
-    const float level = 1.0f - (float) (e.getPosition().getY() - tank.getY()) / (float) juce::jmax (1, tank.getHeight());
+    const float level = 1.0f - (float) (e.getPosition().getY() - tank.getY())
+                                  / (float) juce::jmax (1, tank.getHeight());
     setPartLevel (draggingPart, level, true);
+
+    if (touchFxPart == draggingPart)
+    {
+        touchFxX = (float) (e.getPosition().getX() - tank.getX());
+        touchFxY = (float) (e.getPosition().getY() - tank.getY());
+    }
+
     repaint();
 }
 
 void RhythmView::mouseUp (const juce::MouseEvent&)
 {
     draggingPart = -1;
+
+    if (touchFxPart >= 0)
+    {
+        touchFxDown = false;
+        touchFxEndMs = juce::Time::getMillisecondCounterHiRes();
+    }
 }
 
 void RhythmView::refresh()
 {
     if (! stylesScanned)
-    {
         scanStyles();
-        loadSelectedStyle();
-    }
 
     rebuildSectionButtons();
     updatePartButtons();
@@ -981,18 +1461,13 @@ void RhythmView::updateTransportControls()
     const int bpm = juce::roundToInt (engine.getBpm());
     const int current = engine.getRhythmCurrentSection();
 
-    // Detect external metronome changes (phone link) without losing armed state.
-    if (metroOn != lastEngineMetronomeOn)
-    {
-        metronomeArmed = metroOn;
-        lastEngineMetronomeOn = metroOn;
-    }
-
     playButton.setButtonText (playing ? "Stop" : "Play");
     styleRhythmButton (playButton, true, playing);
+    styleRhythmButton (bpmDown, false);
+    styleRhythmButton (bpmUp, false);
 
-    metronomeToggle.setButtonText (metronomeArmed ? "Metronome: On" : "Metronome: Off");
-    styleRhythmButton (metronomeToggle, metronomeArmed);
+    metronomeToggle.setButtonText (metroOn ? "Metronome: On" : "Metronome: Off");
+    styleRhythmButton (metronomeToggle, metroOn);
 
     const auto styleNames = engine.getMetronomeStyles();
 
@@ -1017,22 +1492,38 @@ void RhythmView::updateTransportControls()
         updatingControls = false;
     }
 
-    bool onlyDrums = true, withBass = true, allOn = true;
+    bool onlyDrums = true;
+    bool withBass = true;
+    bool allOn = true;
 
     for (int p = 0; p < numRhythmParts; ++p)
     {
         const bool on = engine.isRhythmPartEnabled (p);
-        if ((p > partPercussion) && on) onlyDrums = false;
-        if ((p > partBass) && on) withBass = false;
-        if (! on && p <= partPercussion) onlyDrums = false;
-        if (! on && p <= partBass) withBass = false;
-        if (! on) allOn = false;
+
+        if (p > partPercussion && on)
+            onlyDrums = false;
+
+        if (p > partBass && on)
+            withBass = false;
+
+        if (! on && p <= partPercussion)
+            onlyDrums = false;
+
+        if (! on && p <= partBass)
+            withBass = false;
+
+        if (! on)
+            allOn = false;
     }
 
     int matched = -1;
-    if (onlyDrums) matched = 0;
-    else if (withBass) matched = 1;
-    else if (allOn) matched = 2;
+
+    if (onlyDrums)
+        matched = 0;
+    else if (withBass)
+        matched = 1;
+    else if (allOn)
+        matched = 2;
 
     currentPreset = matched;
     styleRhythmButton (presetDrums, currentPreset == 0);
@@ -1040,8 +1531,8 @@ void RhythmView::updateTransportControls()
     styleRhythmButton (presetFull, currentPreset == 2);
     styleRhythmButton (levelsToggle, levelsOpen);
 
-    auto updateGroup = [this, current] (juce::OwnedArray<juce::TextButton>& buttons,
-                                        const std::array<int, 4>& indices)
+    auto styleGroup = [this, current] (juce::OwnedArray<juce::TextButton>& buttons,
+                                       const std::array<int, 4>& indices)
     {
         for (int i = 0; i < buttons.size() && i < 4; ++i)
         {
@@ -1050,18 +1541,25 @@ void RhythmView::updateTransportControls()
         }
     };
 
-    updateGroup (introButtons, introSectionIndex);
-    updateGroup (mainButtons, mainSectionIndex);
-    updateGroup (endingButtons, endingSectionIndex);
-    styleRhythmButton (fillButton, fillSectionIndex >= 0 && current == fillSectionIndex);
+    styleGroup (introButtons, introSectionIndex);
+    styleGroup (mainButtons, mainSectionIndex);
+    styleGroup (endingButtons, endingSectionIndex);
+
+    bool currentIsFill = false;
+
+    if (auto* style = engine.getRhythmStyle())
+        if (juce::isPositiveAndBelow (current, (int) style->sections.size()))
+            currentIsFill = style->sections[(size_t) current].role == RhythmSectionRole::fill;
+
+    styleRhythmButton (fillButton, currentIsFill);
 
     if (lastBpm != bpm || lastCurrentSection != current || lastPlaying != playing
-        || lastMetronome != metronomeArmed || lastPreset != currentPreset)
+        || lastMetronome != metroOn || lastPreset != currentPreset)
     {
         lastBpm = bpm;
         lastCurrentSection = current;
         lastPlaying = playing;
-        lastMetronome = metronomeArmed;
+        lastMetronome = metroOn;
         lastPreset = currentPreset;
         repaint();
     }
@@ -1069,9 +1567,6 @@ void RhythmView::updateTransportControls()
 
 void RhythmView::timerCallback()
 {
-    if (! isVisible())
-        return;
-
     const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
     const double nowMs = juce::Time::getMillisecondCounterHiRes();
     bool anySlewing = false;
@@ -1088,7 +1583,6 @@ void RhythmView::timerCallback()
         lastFineMs = nowMs;
 
     bool moved = false;
-    bool activeGlow = false;
 
     for (int i = 0; i < numRhythmParts; ++i)
     {
@@ -1110,33 +1604,56 @@ void RhythmView::timerCallback()
                                                    partLevels[(size_t) i]
                                                        + diff * (float) rhythmFineAlpha (fineMode, dtMs));
             engine.setRhythmPartGain (i, gainForLevel (partLevels[(size_t) i]));
-
-            if (fineMode >= 3)
-                activeGlow = true;
         }
 
         moved = true;
     }
 
-    if (moved || activeGlow)
+    bool rippleActive = false;
+
+    if (touchFxPart >= 0)
+    {
+        if (fineMode < 3)
+        {
+            touchFxPart = -1;
+            touchFxDown = false;
+        }
+        else if (! touchFxDown && nowMs - touchFxEndMs > 520.0)
+        {
+            touchFxPart = -1;
+        }
+        else
+        {
+            rippleActive = true;
+        }
+    }
+
+    if (isVisible() && (moved || rippleActive))
         repaint();
 
+    const bool wasPlaying = lastPlaying;
     const bool playingNow = engine.isRhythmPlaying();
 
-    // If an Ending stopped the rhythm, stop the shared metronome too.
-    if (lastPlaying && ! playingNow && engine.isMetronomeOn())
-    {
+    // If an Ending finished and stopped the rhythm, stop the shared metronome too.
+    if (wasPlaying && ! playingNow && engine.isMetronomeOn())
         engine.setMetronomeOn (false);
-        lastEngineMetronomeOn = false;
-        updateTransportControls();
-        repaint();
-        return;
-    }
 
     updateTransportControls();
 
-    if (lastPlaying != playingNow)
+    if (wasPlaying != playingNow && isVisible())
         repaint();
+
+    if (debugRhythm && playingNow && nowMs - lastRhythmDebugMs >= 1000.0)
+    {
+        lastRhythmDebugMs = nowMs;
+        const int triggered = engine.getRhythmTriggeredNotes();
+        juce::Logger::writeToLog ("[surface] rhythm debug: section="
+                                  + juce::String (engine.getRhythmCurrentSection())
+                                  + " voices=" + juce::String (engine.getRhythmActiveVoices())
+                                  + " notes=" + juce::String (triggered - lastRhythmTriggered)
+                                  + " peak=" + juce::String (engine.getRhythmOutputPeak(), 3));
+        lastRhythmTriggered = triggered;
+    }
 }
 
 } // namespace surface

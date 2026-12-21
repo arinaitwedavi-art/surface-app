@@ -394,29 +394,46 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
 
 private:
-    struct FaderLook
+    struct Layout
     {
-        juce::Rectangle<int> tank;
-        bool active = false;
+        bool compact = false;
+        int cardX = 0, cardY = 0, cardW = 0, cardH = 0;
+        int left = 0, right = 0, innerW = 0;
+        juce::Rectangle<int> title, categoryLabel, styleLabel, category, style, search, refresh, importer;
+        int transportY = 0;
+        juce::Rectangle<int> play, bpmMinus, bpmText, bpmPlus, metroToggle;
+        juce::Rectangle<int> metroStyle, metroCaption;
+        int presetY = 0;
+        juce::Rectangle<int> presetDrums, presetDrumsBass, presetFull, levelsToggle;
+        int introY = 0, mainY = 0, endingY = 0, sectionH = 34;
+        juce::Rectangle<int> fill;
+        int sectionsBottom = 0;
+        juce::Rectangle<int> faderArea;
+        juce::Rectangle<int> infoArea;
     };
 
+    Layout computeLayout() const;
     void timerCallback() override;
-    void scanStyles();
     void ensureRhythmLibrary();
+    void scanStyles();
+    void rebuildStyleList (bool keepSelection);
+    juce::String categoryForFile (const juce::File&) const;
     void loadSelectedStyle();
     void rebuildSectionButtons();
     void setPreset (int preset);
     void updatePartButtons();
     void updateTransportControls();
     void drawPartFader (juce::Graphics&, int part);
+    void drawStylePanel (juce::Graphics&) const;
     juce::Rectangle<int> fadersContentArea() const;
-    juce::Rectangle<int> partTankBounds (int part) const;
     float gainForLevel (float level) const noexcept;
     void setPartLevel (int part, float newLevel, bool fromMouse);
     int partAtPoint (juce::Point<int> point) const;
 
     Engine& engine;
+    juce::ComboBox categoryBox;
     juce::ComboBox styleBox;
+    juce::TextEditor searchBox;
     juce::TextButton refreshStyles { "Refresh" };
     juce::TextButton addFolderButton { "Import folder..." };
     juce::TextButton playButton { "Play" };
@@ -436,6 +453,9 @@ private:
 
     std::unique_ptr<juce::FileChooser> folderChooser;
     std::vector<juce::File> styleFiles;
+    juce::StringArray categories;
+    std::vector<int> filteredStyles;
+    int currentStyleFileIndex = -1;
 
     std::array<float, numRhythmParts> partLevels;
     std::array<float, numRhythmParts> partTargets;
@@ -447,19 +467,25 @@ private:
     int fillSectionIndex = -1;
     int currentPreset = 0;
     int draggingPart = -1;
+    int touchFxPart = -1;
+    bool touchFxDown = false;
+    float touchFxX = 0.0f;
+    float touchFxY = 0.0f;
+    double touchFxStartMs = 0.0;
+    double touchFxEndMs = 0.0;
     double lastFineMs = 0.0;
-    double selectionTimeMs = 0.0;
     bool levelsOpen = false;
     bool stylesScanned = false;
     bool updatingControls = false;
-    bool metronomeArmed = false;
-    bool lastEngineMetronomeOn = false;
     bool lastPlaying = false;
     bool lastMetronome = false;
     int lastCurrentSection = -2;
     int lastBpm = -1;
     int lastPreset = -1;
     juce::String lastStyleName;
+    bool debugRhythm = false;
+    double lastRhythmDebugMs = 0.0;
+    int lastRhythmTriggered = 0;
 };
 
 class PadButton : public juce::Component

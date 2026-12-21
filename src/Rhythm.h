@@ -43,7 +43,11 @@ struct RhythmNote
     int channel = 1;
     int note = 60;
     int velocity = 100;
-    int part = -1;
+    int part = -1;          // fader/mute part (0..6)
+    int accType = -1;       // SFF AccType (0..7, e.g. CHORD1/CHORD2 distinct)
+    int program = -1;       // resolved GM instrument program (-1 for drums)
+    float volume = 1.0f;    // SInt CC7 channel volume as linear gain
+    float pan = 0.0f;       // -1 (left) .. +1 (right)
 };
 
 struct RhythmSection
@@ -109,6 +113,11 @@ public:
     void setPartEnabled (int part, bool enabled) noexcept;
     bool isPartEnabled (int part) const noexcept;
 
+    // Lightweight audio-thread diagnostics (safe to poll from the UI thread).
+    int getActiveVoiceCount() const noexcept;
+    int getTriggeredNoteCount() const noexcept;
+    float getOutputPeak() const noexcept;
+
 private:
     struct Kit;
 
@@ -125,6 +134,8 @@ private:
         double endPos = 0.0;
         double fadePos = 0.0;
         float gain = 0.0f;
+        float panLeft = 1.0f;
+        float panRight = 1.0f;
     };
 
     struct Event
@@ -143,14 +154,17 @@ private:
     bool applyPendingRequest (const RhythmStyleData* style, bool atSectionEnd) noexcept;
     void triggerNote (const RhythmStyleData* style, const RhythmNote& note,
                       double ticksPerSample, int delaySamples) noexcept;
-    void triggerDrum (int part, int noteNumber, int velocity, int delaySamples) noexcept;
-    void triggerPitched (int part, int noteNumber, int velocity, int durationTicks,
-                         double ticksPerSample, int delaySamples) noexcept;
+    void triggerDrum (int part, int noteNumber, int velocity, int delaySamples,
+                      float noteVolume, float pan) noexcept;
+    void triggerPitched (int part, int accType, int program, int noteNumber, int velocity,
+                         int durationTicks, double ticksPerSample, int delaySamples,
+                         float noteVolume, float pan) noexcept;
     void renderVoices (float* left, float* right, int startSample, int count) noexcept;
 
     double sampleRate = 44100.0;
     int blockSize = 512;
     std::unique_ptr<Kit> kit;
+    juce::AudioBuffer<float> mixBuffer;
 
     std::atomic<const RhythmStyleData*> stylePointer { nullptr };
     std::atomic<bool> playing { false };
@@ -161,12 +175,17 @@ private:
     std::array<std::atomic<float>, (size_t) numRhythmParts> partGains;
     std::array<std::atomic<bool>, (size_t) numRhythmParts> partEnabled;
 
+    std::atomic<int> activeVoiceCount { 0 };
+    std::atomic<int> triggeredNoteCount { 0 };
+    std::atomic<float> outputPeak { 0.0f };
+
     // audio-thread state
     const RhythmStyleData* audioStyle = nullptr;
     int currentIndex = -1;
     int fillReturnIndex = -1;
     double tickPos = 0.0;
     bool wasPlaying = false;
+    float blockRenderPeak = 0.0f;
     std::vector<Event> sectionEvents;
     std::array<Voice, maxVoices> voices;
 };
