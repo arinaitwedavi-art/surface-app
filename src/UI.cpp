@@ -14,12 +14,12 @@ namespace surface
 static const juce::String kDot = juce::String::fromUTF8 ("\xc2\xb7");
 static const juce::String kBullet = juce::String::fromUTF8 ("\xe2\x80\xa2");
 
-static const char* fineFaderNames[4] { "Off", "Quick", "Medium", "Too smooth" };
+static const char* fineFaderNames[6] { "Off", "Quick", "Medium", "Smooth", "Smooth +", "Smooth ++" };
 
 static double fineFaderAlpha (int mode, double dtMs) noexcept
 {
-    static const double tauMs[4] { 0.0, 45.0, 135.0, 380.0 };
-    const int m = juce::jlimit (0, 3, mode);
+    static const double tauMs[6] { 0.0, 45.0, 135.0, 380.0, 950.0, 2400.0 };
+    const int m = juce::jlimit (0, 5, mode);
     if (m == 0) return 1.0;
     return 1.0 - std::exp (-juce::jlimit (4.0, 100.0, dtMs) / tauMs[m]);
 }
@@ -414,7 +414,7 @@ void AppConfig::load()
     lastTab = file.getIntValue ("lastTab", 0);
     lastSessionFile = file.getValue ("lastSessionFile", {});
     animationsOn = file.getBoolValue ("animationsOn", true);
-    fineFaders = juce::jlimit (0, 3, file.getIntValue ("fineFaders", 0));
+    fineFaders = juce::jlimit (0, 5, file.getIntValue ("fineFaders", 0));
     showHoverHints = file.getBoolValue ("showHoverHints", true);
     welcomeSeen = file.getBoolValue ("welcomeSeen", false);
     keyboardVisible = file.getBoolValue ("showKeyboard", true);
@@ -699,6 +699,45 @@ void SurfaceLookAndFeel::drawLinearSlider (juce::Graphics& g, int x, int y, int 
             g.setColour (fillColour);
             g.fillRect (juce::Rectangle<float> (tank.getX(), tank.getBottom() - v * tank.getHeight(),
                                                 tank.getWidth(), v * tank.getHeight()));
+
+            const int fineGlow = (int) slider.getProperties().getWithDefault ("fineGlow", 0);
+            if (fineGlow >= 3)
+            {
+                const double speed = fineGlow == 3 ? 1.0 : (fineGlow == 4 ? 0.55 : 0.32);
+                const double phase = juce::Time::getMillisecondCounterHiRes() * 0.001 * 4.6 * speed;
+                const float pulse = 0.55f + 0.45f * (float) std::sin (phase * 1.7);
+                const float levelY = tank.getBottom() - v * tank.getHeight();
+                g.setColour (fillColour.brighter (0.55f).withAlpha (0.26f + 0.34f * pulse));
+                g.fillRoundedRectangle (tank.getX() + 1.0f, levelY - 3.0f,
+                                        tank.getWidth() - 2.0f, 6.0f, 3.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.20f + 0.24f * pulse));
+                g.fillRoundedRectangle (tank.getX() + tank.getWidth() * 0.24f, levelY + 2.0f,
+                                        tank.getWidth() * 0.22f, 2.0f, 1.0f);
+            }
+        }
+
+        const int fineModeProp = (int) slider.getProperties().getWithDefault ("fineMode", 0);
+        if (fineModeProp >= 3)
+        {
+            const double tx = (double) slider.getProperties().getWithDefault ("fineTouchX", -10000.0);
+            const double ty = (double) slider.getProperties().getWithDefault ("fineTouchY", -10000.0);
+            const double tms = (double) slider.getProperties().getWithDefault ("fineTouchMs", -100000.0);
+            const double nowMs = juce::Time::getMillisecondCounterHiRes();
+            const double ageMs = nowMs - tms;
+            if (tx > -9000.0 && ty > -9000.0 && tms > 0.0 && ageMs >= 0.0 && ageMs < 520.0)
+            {
+                const float fade = 1.0f - (float) (ageMs / 520.0);
+                const float cx = (float) x + (float) tx;
+                const float cy = (float) y + (float) ty;
+                const float cycle = (float) std::fmod (ageMs, 620.0) / 620.0f;
+                const float r = 7.0f + 18.0f * cycle;
+                g.setColour (fillColour.brighter (0.4f).withAlpha (0.20f * fade));
+                g.fillEllipse (cx - r * 0.75f, cy - r * 0.75f, r * 1.5f, r * 1.5f);
+                g.setColour (fillColour.brighter (0.55f).withAlpha (0.80f * fade));
+                g.drawEllipse (cx - r, cy - r, r * 2.0f, r * 2.0f, 2.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.65f * fade));
+                g.fillEllipse (cx - 3.5f, cy - 3.5f, 7.0f, 7.0f);
+            }
         }
     }
     else
@@ -2349,13 +2388,39 @@ void ChannelStrip::setGainFromMouse (const juce::MouseEvent& e)
     const float height = (float) juce::jmax (1, b.getHeight() - 4);
     const float t = juce::jlimit (0.0f, 1.0f, 1.0f - ((float) e.getPosition().getY() - top) / height);
     setGainTarget (t * 1.5f);
+
+    if (AppConfig::get().fineFaders >= 3)
+    {
+        fader.getProperties().set ("fineTouchX", (double) (e.getPosition().getX() - b.getX()));
+        fader.getProperties().set ("fineTouchY", (double) (e.getPosition().getY() - b.getY()));
+        fader.getProperties().set ("fineTouchMs", juce::Time::getMillisecondCounterHiRes());
+        fader.repaint();
+    }
 }
 
 void ChannelStrip::refresh()
 {
-    const int fineMode = juce::jlimit (0, 3, AppConfig::get().fineFaders);
+    const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
+    const double nowMs = juce::Time::getMillisecondCounterHiRes();
+    const bool gainSlewing = std::abs (targetGain - currentGain) > 0.0004f;
+    const int glowMode = (gainSlewing && fineMode >= 3) ? fineMode : 0;
+    const int previousGlow = (int) fader.getProperties().getWithDefault ("fineGlow", 0);
+    fader.getProperties().set ("fineMode", fineMode);
+    const double touchMs = (double) fader.getProperties().getWithDefault ("fineTouchMs", -100000.0);
+    const double touchAge = touchMs > 0.0 ? nowMs - touchMs : -1.0;
+    const bool touchRecent = fineMode >= 3 && touchAge >= 0.0 && touchAge < 520.0;
 
-    if (std::abs (targetGain - currentGain) > 0.0004f)
+    if (previousGlow != glowMode)
+    {
+        fader.getProperties().set ("fineGlow", glowMode);
+        fader.repaint();
+    }
+    else if (glowMode != 0 || touchRecent)
+    {
+        fader.repaint();
+    }
+
+    if (gainSlewing)
     {
         if (fineMode == 0)
         {
@@ -2363,9 +2428,8 @@ void ChannelStrip::refresh()
         }
         else
         {
-            const double now = juce::Time::getMillisecondCounterHiRes();
-            const double dt = lastSmoothMs > 0.0 ? juce::jlimit (5.0, 100.0, now - lastSmoothMs) : 33.0;
-            lastSmoothMs = now;
+            const double dt = lastSmoothMs > 0.0 ? juce::jlimit (5.0, 100.0, nowMs - lastSmoothMs) : 33.0;
+            lastSmoothMs = nowMs;
             currentGain += (targetGain - currentGain) * (float) fineFaderAlpha (fineMode, dt);
 
             if (std::abs (targetGain - currentGain) < 0.0004f)
@@ -4098,6 +4162,37 @@ void VisualView::applyAndroidSet (const juce::String& id, float value)
 
     if (widgets[(size_t) index].pairId >= 0)
         applyPairMute (widgets[(size_t) index]);
+
+    if (AppConfig::get().fineFaders >= 3)
+    {
+        auto& widget = widgets[(size_t) index];
+
+        if (widget.type == Widget::Type::fader || widget.type == Widget::Type::knob)
+        {
+            const double nowMs = juce::Time::getMillisecondCounterHiRes();
+
+            if (touchFxWidget != widgetId || touchFxFromMouse)
+                touchFxStartMs = nowMs;
+
+            touchFxWidget = widgetId;
+            touchFxFromMouse = false;
+            touchFxDown = true;
+            touchFxEndMs = 0.0;
+
+            if (widget.type == Widget::Type::fader)
+            {
+                const float trackH = juce::jmax (24.0f, (float) widget.bounds.getHeight() - 52.0f);
+                touchFxPoint = { widget.bounds.getWidth() * 0.5f,
+                                 (float) widget.bounds.getHeight() - 44.0f - widget.value * trackH };
+            }
+            else
+            {
+                const float size = juce::jmin (56.0f, (float) widget.bounds.getWidth() - 8.0f,
+                                               (float) widget.bounds.getHeight() - 18.0f);
+                touchFxPoint = { widget.bounds.getWidth() * 0.5f, 2.0f + size * 0.5f };
+            }
+        }
+    }
 }
 
 bool VisualView::beginAndroidLearn (const juce::String& id)
@@ -4126,7 +4221,7 @@ bool VisualView::beginAndroidLearn (const juce::String& id)
 
 void VisualView::updateFineButton()
 {
-    const int mode = juce::jlimit (0, 3, AppConfig::get().fineFaders);
+    const int mode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
     fineButton.setButtonText (juce::String ("Fine: ") + fineFaderNames[mode]);
     fineButton.setColour (juce::TextButton::buttonColourId,
                           mode != 0 ? SCol::primary.withAlpha (0.16f) : SCol::surface);
@@ -4138,15 +4233,15 @@ void VisualView::showFineFadersMenu()
 {
     juce::PopupMenu menu;
     menu.addSectionHeader ("Fine faders");
-    const int current = juce::jlimit (0, 3, AppConfig::get().fineFaders);
+    const int current = juce::jlimit (0, 5, AppConfig::get().fineFaders);
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 6; ++i)
         menu.addItem (i + 1, fineFaderNames[i], true, i == current);
 
     juce::Component::SafePointer<VisualView> safe (this);
     menu.showMenuAsync (juce::PopupMenu::Options()
                             .withTargetComponent (&fineButton)
-                            .withMinimumWidth (150),
+                            .withMinimumWidth (170),
                         [safe] (int result)
     {
         if (safe != nullptr && result > 0)
@@ -4156,12 +4251,18 @@ void VisualView::showFineFadersMenu()
 
 void VisualView::setFineFadersMode (int mode, bool notify)
 {
-    mode = juce::jlimit (0, 3, mode);
+    mode = juce::jlimit (0, 5, mode);
     const int previous = AppConfig::get().fineFaders;
     AppConfig::get().fineFaders = mode;
 
     if (mode != previous)
         AppConfig::get().save();
+
+    if (mode < 3)
+    {
+        touchFxWidget = -1;
+        touchFxDown = false;
+    }
 
     if (mode == 0 && ! targetValues.empty())
     {
@@ -4310,7 +4411,7 @@ void VisualView::timerCallback()
 
     if (! targetValues.empty())
     {
-        const int fineMode = juce::jlimit (0, 3, AppConfig::get().fineFaders);
+        const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
 
         if (fineMode == 0)
         {
@@ -4369,6 +4470,41 @@ void VisualView::timerCallback()
 
             if (targetValues.empty())
                 lastFineTickMs = 0.0;
+        }
+    }
+
+    // touch-follow glow/ripple at the pointer/finger (Smooth, Smooth +, Smooth ++)
+    if (touchFxWidget >= 0)
+    {
+        const int touchMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
+        const double nowMs = juce::Time::getMillisecondCounterHiRes();
+
+        if (touchMode < 3)
+        {
+            touchFxWidget = -1;
+            touchFxDown = false;
+        }
+        else
+        {
+            if (touchFxDown && ! touchFxFromMouse)
+            {
+                const auto found = phoneTouchMs.find (touchFxWidget);
+                if (found == phoneTouchMs.end()
+                    || juce::Time::currentTimeMillis() - found->second > 320)
+                {
+                    touchFxDown = false;
+                    touchFxEndMs = nowMs;
+                }
+            }
+
+            if (! touchFxDown && touchFxEndMs > 0.0 && nowMs - touchFxEndMs > 520.0)
+            {
+                touchFxWidget = -1;
+            }
+            else
+            {
+                repaint (canvasArea);
+            }
         }
     }
 
@@ -4666,12 +4802,49 @@ void VisualView::paint (juce::Graphics& g)
         g.setOrigin (canvasArea.getPosition());
         g.reduceClipRegion (juce::Rectangle<int> (0, 0, canvasArea.getWidth(), canvasArea.getHeight()));
 
+        const int paintFineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
+
         for (const auto& widget : widgets)
         {
             auto displayWidget = widget;
             displayWidget.bounds.setX (juce::roundToInt ((float) widget.bounds.getX() * widgetScaleX()));
             displayWidget.bounds.setWidth (juce::jmax (24, juce::roundToInt ((float) widget.bounds.getWidth() * widgetScaleX())));
             paintWidget (g, displayWidget, editMode && widget.id == selectedWidget);
+
+            if (paintFineMode >= 3 && touchFxWidget == widget.id
+                && (widget.type == Widget::Type::fader || widget.type == Widget::Type::knob))
+            {
+                const double nowMs = juce::Time::getMillisecondCounterHiRes();
+                const float cx = (float) displayWidget.bounds.getX() + touchFxPoint.x * widgetScaleX();
+                const float cy = (float) displayWidget.bounds.getY() + touchFxPoint.y;
+                const auto tc = widgetColour (widget).brighter (0.4f);
+
+                auto drawTouch = [&g, cx, cy, &tc] (float radius, float alpha)
+                {
+                    if (alpha <= 0.01f || radius <= 0.5f)
+                        return;
+
+                    g.setColour (tc.withAlpha (0.16f * alpha));
+                    g.fillEllipse (cx - radius * 0.9f, cy - radius * 0.9f, radius * 1.8f, radius * 1.8f);
+                    g.setColour (tc.withAlpha (0.82f * alpha));
+                    g.drawEllipse (cx - radius, cy - radius, radius * 2.0f, radius * 2.0f, 2.0f);
+                    g.setColour (juce::Colours::white.withAlpha (0.62f * alpha));
+                    g.fillEllipse (cx - 3.5f, cy - 3.5f, 7.0f, 7.0f);
+                };
+
+                if (touchFxDown)
+                {
+                    const double age = std::fmod (juce::jmax (0.0, nowMs - touchFxStartMs), 650.0) / 650.0;
+                    drawTouch (8.0f + 22.0f * (float) age, 1.0f - 0.45f * (float) age);
+                    const double age2 = std::fmod (juce::jmax (0.0, nowMs - touchFxStartMs) + 325.0, 650.0) / 650.0;
+                    drawTouch (6.0f + 16.0f * (float) age2, 0.55f * (1.0f - (float) age2));
+                }
+                else
+                {
+                    const float t = juce::jlimit (0.0f, 1.0f, (float) ((nowMs - touchFxEndMs) / 520.0));
+                    drawTouch (18.0f + 16.0f * t, (1.0f - t) * (1.0f - t));
+                }
+            }
         }
 
         if (editMode && (guideX >= 0 || guideY >= 0))
@@ -4695,6 +4868,10 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
     const auto area = widget.bounds;
 
     float value = juce::jlimit (0.0f, 1.07f, widget.value);
+    const int fineGlowMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
+    const bool fineGlow = fineGlowMode >= 3 && targetValues.find (widget.id) != targetValues.end();
+    const double glowSpeed = fineGlowMode == 3 ? 1.0 : (fineGlowMode == 4 ? 0.55 : 0.32);
+    const double glowPhase = juce::Time::getMillisecondCounterHiRes() * 0.001 * 4.6 * glowSpeed;
 
     if (widget.type == Widget::Type::fader)
     {
@@ -4728,12 +4905,17 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
         {
             const float level = tank.getBottom() - v * tank.getHeight();
             const float crest = juce::jmin (6.0f, tankW * 0.12f);
+            const float wave = fineGlow ? (float) std::sin (glowPhase) : 0.0f;
+            const float wave2 = fineGlow ? (float) std::cos (glowPhase * 0.8) : 0.0f;
+            const float amp = crest * (fineGlow ? (1.0f + 0.55f * wave) : 1.0f);
+            const float skewA = 0.30f + (fineGlow ? 0.04f * wave2 : 0.0f);
+            const float skewB = 0.30f - (fineGlow ? 0.04f * wave2 : 0.0f);
             juce::Path liquid;
             liquid.startNewSubPath (tank.getX(), tank.getBottom());
             liquid.lineTo (tank.getRight(), tank.getBottom());
             liquid.lineTo (tank.getRight(), level);
-            liquid.cubicTo (tank.getRight() - tankW * 0.30f, level - crest,
-                            tank.getX() + tankW * 0.30f, level - crest,
+            liquid.cubicTo (tank.getRight() - tankW * skewA, level - amp * (1.0f + 0.15f * wave),
+                            tank.getX() + tankW * skewB, level - amp * (1.0f - 0.15f * wave),
                             tank.getX(), level);
             liquid.closeSubPath();
 
@@ -4743,6 +4925,16 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
             g.reduceClipRegion (clip);
             g.setColour (colour);
             g.fillPath (liquid);
+
+            if (fineGlow)
+            {
+                const float pulse = 0.55f + 0.45f * (float) std::sin (glowPhase * 1.7f + 0.6f);
+                g.setColour (colour.brighter (0.55f).withAlpha (0.24f + 0.34f * pulse));
+                g.fillRoundedRectangle (tank.getX() + 1.0f, level - 3.0f, tank.getWidth() - 2.0f, 7.0f, 3.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.20f + 0.26f * pulse));
+                g.fillRoundedRectangle (tank.getX() + tank.getWidth() * 0.24f, level + 2.0f,
+                                        tank.getWidth() * 0.22f, 2.0f, 1.0f);
+            }
         }
 
         g.setColour (SCol::muted);
@@ -4787,6 +4979,15 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
                                            body.getCentreY() - std::cos (angle) * r0,
                                            body.getCentreX() + std::sin (angle) * r1,
                                            body.getCentreY() - std::cos (angle) * r1), 2.0f);
+        }
+
+        if (fineGlow)
+        {
+            const float pulse = 0.5f + 0.5f * (float) std::sin (glowPhase * 1.7f);
+            g.setColour (colour.brighter (0.5f).withAlpha (0.22f + 0.40f * pulse));
+            g.drawEllipse (body.expanded (2.5f), 1.8f + 1.4f * pulse);
+            g.setColour (juce::Colours::white.withAlpha (0.20f + 0.26f * pulse));
+            g.drawEllipse (body.reduced (3.0f), 1.0f);
         }
 
         g.setColour (SCol::muted);
@@ -4883,7 +5084,7 @@ void VisualView::resized()
         place (inspectorButton, 92);
         place (editButton, 84);
         place (panicButton, 84);
-        place (fineButton, 130);
+        place (fineButton, 150);
 
         if (editMode)
         {
@@ -5131,6 +5332,18 @@ void VisualView::mouseDown (const juce::MouseEvent& e)
             dragStartValue = widget->value;
             dragStart = local;
         }
+
+        if ((widget->type == Widget::Type::fader || widget->type == Widget::Type::knob)
+            && AppConfig::get().fineFaders >= 3)
+        {
+            touchFxWidget = widget->id;
+            touchFxPoint = { (float) (local.x - widget->bounds.getX()),
+                             (float) (local.y - widget->bounds.getY()) };
+            touchFxStartMs = juce::Time::getMillisecondCounterHiRes();
+            touchFxEndMs = 0.0;
+            touchFxDown = true;
+            touchFxFromMouse = true;
+        }
     }
 
     repaint();
@@ -5205,6 +5418,13 @@ void VisualView::mouseDrag (const juce::MouseEvent& e)
     if (widget == nullptr)
         return;
 
+    if (touchFxWidget == widget->id && touchFxDown && touchFxFromMouse)
+    {
+        touchFxPoint = { (float) (local.x - widget->bounds.getX()),
+                         (float) (local.y - widget->bounds.getY()) };
+        repaint (canvasArea);
+    }
+
     const int index = (int) (std::find_if (widgets.begin(), widgets.end(),
                                            [this] (const Widget& w) { return w.id == draggingWidget; })
                               - widgets.begin());
@@ -5259,6 +5479,13 @@ void VisualView::mouseUp (const juce::MouseEvent&)
             if (widget->pairId >= 0)
                 applyPairMute (*widget);
         }
+
+    if (touchFxDown && touchFxWidget >= 0 && touchFxFromMouse)
+    {
+        touchFxDown = false;
+        touchFxEndMs = juce::Time::getMillisecondCounterHiRes();
+        repaint (canvasArea);
+    }
 
     if (pressedWidget >= 0)
     {

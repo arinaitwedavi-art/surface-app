@@ -1,7 +1,8 @@
 # Surface: changes in this build
 
 ## Fine faders
-- New **Fine** setting near PANIC on Windows (and near Focus on phone): Off, Quick, Medium, or Too smooth. When on, faders and knobs in Visual and Mix (and phone synced/local controls) slew/fade to the new value instead of jumping immediately; Off restores instant response. The mode is saved and synced with the phone.
+- New **Fine** setting near PANIC on Windows (and near Focus on phone): Off, Quick, Medium, Smooth, Smooth +, or Smooth ++. When on, faders and knobs in Visual and Mix (and phone synced/local controls) slew/fade to the new value instead of jumping immediately; Off restores instant response. The mode is saved and synced with the phone.
+- Smooth / Smooth + / Smooth ++ add a liquid touch-follow animation while the fade runs: glowing moving crest and sheen on faders, pulsing aura on knobs, plus a touch ripple at the pointer/finger. Speed matches the chosen fade; Off/Quick/Medium stay still.
 
 ## Cross-control isolation fix
 - A widget bound to a plugin parameter no longer also injects its learned CC into the plugin graph, and mapped hardware CCs are consumed by their mapping instead of being reinterpreted by the plugin's own CC map. Moving P1 Volume no longer also moves C Performance Volume (for example the MONTAGE internal CC7 mapping), while CC-only controls and hardware feedback continue to work.

@@ -295,7 +295,7 @@ public:
 
     bool sendFineFadersToPhone (int mode)
     {
-        return send ("{\"type\":\"fineFaders\",\"mode\":" + juce::String (juce::jlimit (0, 3, mode)) + "}");
+        return send ("{\"type\":\"fineFaders\",\"mode\":" + juce::String (juce::jlimit (0, 5, mode)) + "}");
     }
 
     bool sendTransposeToPhone (int semitones)
@@ -764,7 +764,7 @@ private:
             welcome->setProperty ("serverName", welcomeServerName);
             welcome->setProperty ("serverId", welcomeServerId);
             welcome->setProperty ("rig", juce::String());
-            welcome->setProperty ("fineFaders", sink.getFineFaders ? juce::jlimit (0, 3, sink.getFineFaders()) : 0);
+            welcome->setProperty ("fineFaders", sink.getFineFaders ? juce::jlimit (0, 5, sink.getFineFaders()) : 0);
             welcome->setProperty ("transpose", sink.getTranspose ? sink.getTranspose() : 0);
             welcome->setProperty ("metronomeOn", sink.getMetronomeOn ? sink.getMetronomeOn() : false);
             welcome->setProperty ("metronomeBpm", sink.getMetronomeBpm ? sink.getMetronomeBpm() : 120.0);
@@ -956,7 +956,7 @@ private:
             if (! authenticated)
                 return;
 
-            sink.onFineFaders (juce::jlimit (0, 3, (int) parsed.getProperty ("mode", 0)));
+            sink.onFineFaders (juce::jlimit (0, 5, (int) parsed.getProperty ("mode", 0)));
             return;
         }
 

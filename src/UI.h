@@ -87,7 +87,7 @@ struct AppConfig
     int lastTab = 0;
     juce::String lastSessionFile;
     bool animationsOn = true;
-    int fineFaders = 0;   // 0 off, 1 quick, 2 medium, 3 too smooth
+    int fineFaders = 0;   // 0 off, 1 quick, 2 medium, 3 smooth, 4 smooth +, 5 smooth ++
     bool showHoverHints = true;
     bool welcomeSeen = false;
     bool keyboardVisible = true;
@@ -522,6 +522,12 @@ private:
     std::vector<Widget> widgets;
     std::map<int, float> targetValues;   // fine-fader slew targets by widget id
     double lastFineTickMs = 0.0;
+    int touchFxWidget = -1;
+    juce::Point<float> touchFxPoint;
+    double touchFxStartMs = 0.0;
+    double touchFxEndMs = 0.0;
+    bool touchFxDown = false;
+    bool touchFxFromMouse = true;
     int nextWidgetId = 1;
     int selectedWidget = -1;
     int selectedTab = 0;
