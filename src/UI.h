@@ -87,6 +87,7 @@ struct AppConfig
     int lastTab = 0;
     juce::String lastSessionFile;
     bool animationsOn = true;
+    int fineFaders = 0;   // 0 off, 1 quick, 2 medium, 3 too smooth
     bool showHoverHints = true;
     bool welcomeSeen = false;
     bool keyboardVisible = true;
@@ -327,11 +328,16 @@ public:
     void resized() override;
     void refresh();
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
 
 private:
     bool isMaster() const noexcept { return nodeId < 0; }
     void showStripMenu();
+    void setGainTarget (float gain);
+    void applyCurrentGain();
+    void setGainFromMouse (const juce::MouseEvent&);
 
     Engine& engine;
     int nodeId;
@@ -340,6 +346,10 @@ private:
     juce::Slider fader;
     juce::TextButton muteButton { "M" };
     juce::TextButton soloButton { "S" };
+    float currentGain = 0.0f;
+    float targetGain = 0.0f;
+    double lastSmoothMs = 0.0;
+    bool draggingFader = false;
     float meterL = 0.0f;
     float meterR = 0.0f;
     float holdL = 0.0f;
@@ -420,8 +430,11 @@ public:
     std::function<void (int)> onOpenEditor;
     std::function<void()> onLayoutChanged;
     std::function<void (const juce::String& id, int ch, int cc)> onPhoneLearned;
+    std::function<void (int mode)> onFineFadersChanged;
 
     void refresh();
+    void setFineFadersMode (int mode, bool notify = false);
+    int getFineFadersMode() const noexcept { return AppConfig::get().fineFaders; }
     void bindToNode (int nodeId);
     void resetWidgets();
     void setEditMode (bool shouldEdit);
@@ -484,6 +497,9 @@ private:
     void paintWidget (juce::Graphics&, const Widget&, bool selected);
     void paintInspector (juce::Graphics&);
     void setWidgetValue (int index, float newValue);
+    void applyWidgetOutput (int index);
+    void showFineFadersMenu();
+    void updateFineButton();
     void syncFromPlugin();
     void addWidget (Widget::Type type);
     void removeSelectedWidget();
@@ -504,6 +520,8 @@ private:
     Engine& engine;
 
     std::vector<Widget> widgets;
+    std::map<int, float> targetValues;   // fine-fader slew targets by widget id
+    double lastFineTickMs = 0.0;
     int nextWidgetId = 1;
     int selectedWidget = -1;
     int selectedTab = 0;
@@ -539,6 +557,7 @@ private:
 
     juce::TextButton editButton { "Edit" };
     juce::TextButton panicButton { "PANIC" };
+    juce::TextButton fineButton { "Fine: Off" };
     juce::TextButton inspectorButton { "Inspector" };
     bool inspectorOpen = false;
     juce::Rectangle<int> cardArea;

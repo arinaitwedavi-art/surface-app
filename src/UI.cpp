@@ -14,6 +14,16 @@ namespace surface
 static const juce::String kDot = juce::String::fromUTF8 ("\xc2\xb7");
 static const juce::String kBullet = juce::String::fromUTF8 ("\xe2\x80\xa2");
 
+static const char* fineFaderNames[4] { "Off", "Quick", "Medium", "Too smooth" };
+
+static double fineFaderAlpha (int mode, double dtMs) noexcept
+{
+    static const double tauMs[4] { 0.0, 45.0, 135.0, 380.0 };
+    const int m = juce::jlimit (0, 3, mode);
+    if (m == 0) return 1.0;
+    return 1.0 - std::exp (-juce::jlimit (4.0, 100.0, dtMs) / tauMs[m]);
+}
+
 static void drawSoftShadow (juce::Graphics& g, juce::Rectangle<float> bounds, float radius)
 {
     for (int layer = 5; layer > 0; --layer)
@@ -404,6 +414,7 @@ void AppConfig::load()
     lastTab = file.getIntValue ("lastTab", 0);
     lastSessionFile = file.getValue ("lastSessionFile", {});
     animationsOn = file.getBoolValue ("animationsOn", true);
+    fineFaders = juce::jlimit (0, 3, file.getIntValue ("fineFaders", 0));
     showHoverHints = file.getBoolValue ("showHoverHints", true);
     welcomeSeen = file.getBoolValue ("welcomeSeen", false);
     keyboardVisible = file.getBoolValue ("showKeyboard", true);
@@ -435,6 +446,7 @@ void AppConfig::save()
     file.setValue ("lastTab", lastTab);
     file.setValue ("lastSessionFile", lastSessionFile);
     file.setValue ("animationsOn", animationsOn);
+    file.setValue ("fineFaders", fineFaders);
     file.setValue ("showHoverHints", showHoverHints);
     file.setValue ("welcomeSeen", welcomeSeen);
     file.setValue ("keyboardVisible", keyboardVisible);
@@ -2237,19 +2249,15 @@ ChannelStrip::ChannelStrip (Engine& e, int id)
     fader.setColour (juce::Slider::trackColourId, accent);
     fader.setColour (juce::Slider::backgroundColourId, SCol::secondary);
 
-    if (isMaster())
-        fader.setValue (engine.getMasterGain(), juce::dontSendNotification);
-    else
-        fader.setValue (engine.getNodeGain (id), juce::dontSendNotification);
-
+    currentGain = targetGain = isMaster() ? engine.getMasterGain() : engine.getNodeGain (id);
+    fader.setValue ((double) currentGain, juce::dontSendNotification);
+    // The strip handles the mouse/drag itself so the display can follow the
+    // smoothed gain instead of jumping with the pointer.
+    fader.setInterceptsMouseClicks (false, false);
     fader.onValueChange = [this]
     {
-        if (isMaster())
-            engine.setMasterGain ((float) fader.getValue());
-        else
-            engine.setNodeGain (nodeId, (float) fader.getValue());
-
-        repaint();
+        if (! draggingFader)
+            setGainTarget ((float) fader.getValue());
     };
     addAndMakeVisible (fader);
 
@@ -2308,8 +2316,67 @@ void ChannelStrip::resized()
     fader.setBounds (4, faderY, juce::jmax (24, getWidth() - 42), faderHeight);
 }
 
+void ChannelStrip::applyCurrentGain()
+{
+    if (isMaster())
+        engine.setMasterGain (currentGain);
+    else
+        engine.setNodeGain (nodeId, currentGain);
+}
+
+void ChannelStrip::setGainTarget (float gain)
+{
+    targetGain = juce::jlimit (0.0f, 1.5f, gain);
+
+    if (AppConfig::get().fineFaders == 0)
+    {
+        currentGain = targetGain;
+        lastSmoothMs = 0.0;
+        applyCurrentGain();
+        fader.setValue ((double) currentGain, juce::dontSendNotification);
+        repaint();
+    }
+    else
+    {
+        lastSmoothMs = 0.0;
+    }
+}
+
+void ChannelStrip::setGainFromMouse (const juce::MouseEvent& e)
+{
+    const auto b = fader.getBounds();
+    const float top = (float) b.getY() + 2.0f;
+    const float height = (float) juce::jmax (1, b.getHeight() - 4);
+    const float t = juce::jlimit (0.0f, 1.0f, 1.0f - ((float) e.getPosition().getY() - top) / height);
+    setGainTarget (t * 1.5f);
+}
+
 void ChannelStrip::refresh()
 {
+    const int fineMode = juce::jlimit (0, 3, AppConfig::get().fineFaders);
+
+    if (std::abs (targetGain - currentGain) > 0.0004f)
+    {
+        if (fineMode == 0)
+        {
+            currentGain = targetGain;
+        }
+        else
+        {
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            const double dt = lastSmoothMs > 0.0 ? juce::jlimit (5.0, 100.0, now - lastSmoothMs) : 33.0;
+            lastSmoothMs = now;
+            currentGain += (targetGain - currentGain) * (float) fineFaderAlpha (fineMode, dt);
+
+            if (std::abs (targetGain - currentGain) < 0.0004f)
+                currentGain = targetGain;
+        }
+
+        applyCurrentGain();
+        fader.setValue ((double) currentGain, juce::dontSendNotification);
+        repaint();
+    }
+
     const auto readMeter = [this] (int channel) -> float
     {
         return isMaster() ? engine.getMasterPeak (channel) : engine.getMeter (nodeId, channel);
@@ -2411,13 +2478,33 @@ void ChannelStrip::paint (juce::Graphics& g)
 void ChannelStrip::mouseDown (const juce::MouseEvent& e)
 {
     if (e.mods.isPopupMenu())
+    {
         showStripMenu();
+        return;
+    }
+
+    if (e.mods.isLeftButtonDown() && fader.getBounds().contains (e.getPosition()))
+    {
+        draggingFader = true;
+        setGainFromMouse (e);
+    }
 }
 
-void ChannelStrip::mouseDoubleClick (const juce::MouseEvent&)
+void ChannelStrip::mouseDrag (const juce::MouseEvent& e)
 {
-    if (! isMaster())
-        engine.setNodeGain (nodeId, 1.0f);
+    if (draggingFader)
+        setGainFromMouse (e);
+}
+
+void ChannelStrip::mouseUp (const juce::MouseEvent&)
+{
+    draggingFader = false;
+}
+
+void ChannelStrip::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    if (! isMaster() && fader.getBounds().contains (e.getPosition()))
+        setGainTarget (1.0f);
 }
 
 void ChannelStrip::showStripMenu()
@@ -2443,7 +2530,7 @@ void ChannelStrip::showStripMenu()
 
         if (result == 2)
         {
-            safe->engine.setNodeGain (safe->nodeId, 1.0f);
+            safe->setGainTarget (1.0f);
             return;
         }
 
@@ -2806,6 +2893,13 @@ VisualView::VisualView (Engine& e)
     panicButton.onClick = [this] { engine.panic(); };
     addAndMakeVisible (panicButton);
 
+    fineButton.setColour (juce::TextButton::buttonColourId, SCol::surface);
+    fineButton.setColour (juce::TextButton::textColourOffId, SCol::text);
+    fineButton.setTooltip ("Fine faders: smooth fader and knob movement");
+    fineButton.onClick = [this] { showFineFadersMenu(); };
+    addAndMakeVisible (fineButton);
+    updateFineButton();
+
     inspectorButton.setClickingTogglesState (true);
     inspectorButton.setColour (juce::TextButton::buttonColourId, SCol::surface);
     inspectorButton.setColour (juce::TextButton::buttonOnColourId, SCol::primary.withAlpha (0.14f));
@@ -3165,6 +3259,8 @@ bool VisualView::loadLayout()
     std::sort (widgets.begin(), widgets.end(),
                [] (const Widget& a, const Widget& b) { return a.id < b.id; });
 
+    targetValues.clear();
+    displayValues.clear();
     return ! widgets.empty();
 }
 
@@ -3318,6 +3414,9 @@ void VisualView::makeDefaultWidgets()
         knob.bounds = { 10 + i * 98, 292, 80, 76 };
         widgets.push_back (knob);
     }
+
+    targetValues.clear();
+    displayValues.clear();
 }
 void VisualView::refresh()
 {
@@ -4025,31 +4124,74 @@ bool VisualView::beginAndroidLearn (const juce::String& id)
 }
 
 
-void VisualView::setWidgetValue (int index, float newValue)
+void VisualView::updateFineButton()
+{
+    const int mode = juce::jlimit (0, 3, AppConfig::get().fineFaders);
+    fineButton.setButtonText (juce::String ("Fine: ") + fineFaderNames[mode]);
+    fineButton.setColour (juce::TextButton::buttonColourId,
+                          mode != 0 ? SCol::primary.withAlpha (0.16f) : SCol::surface);
+    fineButton.setColour (juce::TextButton::textColourOffId,
+                          mode != 0 ? SCol::primary : SCol::text);
+}
+
+void VisualView::showFineFadersMenu()
+{
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Fine faders");
+    const int current = juce::jlimit (0, 3, AppConfig::get().fineFaders);
+
+    for (int i = 0; i < 4; ++i)
+        menu.addItem (i + 1, fineFaderNames[i], true, i == current);
+
+    juce::Component::SafePointer<VisualView> safe (this);
+    menu.showMenuAsync (juce::PopupMenu::Options()
+                            .withTargetComponent (&fineButton)
+                            .withMinimumWidth (150),
+                        [safe] (int result)
+    {
+        if (safe != nullptr && result > 0)
+            safe->setFineFadersMode (result - 1, true);
+    });
+}
+
+void VisualView::setFineFadersMode (int mode, bool notify)
+{
+    mode = juce::jlimit (0, 3, mode);
+    const int previous = AppConfig::get().fineFaders;
+    AppConfig::get().fineFaders = mode;
+
+    if (mode != previous)
+        AppConfig::get().save();
+
+    if (mode == 0 && ! targetValues.empty())
+    {
+        for (const auto& entry : targetValues)
+        {
+            const int index = widgetIndex (entry.first);
+            if (index >= 0)
+            {
+                widgets[(size_t) index].value = entry.second;
+                applyWidgetOutput (index);
+            }
+        }
+
+        targetValues.clear();
+        lastFineTickMs = 0.0;
+        repaint (canvasArea);
+    }
+
+    updateFineButton();
+
+    if (notify && onFineFadersChanged)
+        onFineFadersChanged (mode);
+}
+
+void VisualView::applyWidgetOutput (int index)
 {
     if (! juce::isPositiveAndBelow (index, (int) widgets.size()))
         return;
 
     auto& widget = widgets[(size_t) index];
-    widget.value = juce::jlimit (0.0f, 1.0f, newValue);
-
-    // a muted fader keeps the level you set for unmute, but its output stays at
-    // zero; without this, moving a muted fader would play, and unmute would
-    // restore the position from before the move
-    if (widget.type == Widget::Type::fader && widget.value > 0.0f)
-    {
-        for (auto& other : widgets)
-        {
-            if (other.type != Widget::Type::button || other.pairId != widget.id
-                || other.value <= 0.5f)
-                continue;
-
-            other.storedValue = widget.value;
-            widget.value = 0.0f;
-            break;
-        }
-    }
-
     bool droveParameter = false;
 
     if (widget.nodeId >= 0 && widget.paramIndex >= 0)
@@ -4077,7 +4219,47 @@ void VisualView::setWidgetValue (int index, float newValue)
 
         engine.sendMidiOut (message);   // lights the knob on the hardware
     }
+}
 
+void VisualView::setWidgetValue (int index, float newValue)
+{
+    if (! juce::isPositiveAndBelow (index, (int) widgets.size()))
+        return;
+
+    auto& widget = widgets[(size_t) index];
+    const float requested = juce::jlimit (0.0f, 1.0f, newValue);
+
+    // a muted fader keeps the level you set for unmute, but its output stays at
+    // zero; without this, moving a muted fader would play, and unmute would
+    // restore the position from before the move
+    if (widget.type == Widget::Type::fader && requested > 0.0f)
+    {
+        for (auto& other : widgets)
+        {
+            if (other.type != Widget::Type::button || other.pairId != widget.id
+                || other.value <= 0.5f)
+                continue;
+
+            other.storedValue = requested;
+            targetValues.erase (widget.id);
+            widget.value = 0.0f;
+            applyWidgetOutput (index);
+            repaint (canvasArea);
+            return;
+        }
+    }
+
+    const bool smoothable = widget.type == Widget::Type::fader || widget.type == Widget::Type::knob;
+
+    if (smoothable && AppConfig::get().fineFaders > 0)
+    {
+        targetValues[widget.id] = requested;
+        return;
+    }
+
+    targetValues.erase (widget.id);
+    widget.value = requested;
+    applyWidgetOutput (index);
     repaint (canvasArea);
 }
 
@@ -4088,6 +4270,10 @@ void VisualView::syncFromPlugin()
     for (auto& widget : widgets)
     {
         if (widget.nodeId < 0 || widget.paramIndex < 0 || widget.type == Widget::Type::label)
+            continue;
+
+        // our own fine-fader ramp writes the plugin parameter each tick
+        if (targetValues.find (widget.id) != targetValues.end())
             continue;
 
         if (auto* node = dynamic_cast<PluginNode*> (engine.findNode (widget.nodeId)))
@@ -4118,31 +4304,79 @@ void VisualView::timerCallback()
         syncFromPlugin();
     }
 
-    // smoothed display values for MIDI / phone moves (never delays the real value)
-    bool displayMoved = false;
+    // Fine faders: slew actual values toward their targets, so plugin
+    // parameters, MIDI output and the displayed controls all fade together.
+    bool fineMoved = false;
 
-    for (const auto& widget : widgets)
+    if (! targetValues.empty())
     {
-        auto it = displayValues.find (widget.id);
+        const int fineMode = juce::jlimit (0, 3, AppConfig::get().fineFaders);
 
-        if (it == displayValues.end())
+        if (fineMode == 0)
         {
-            displayValues[widget.id] = widget.value;
-            continue;
+            for (const auto& entry : targetValues)
+            {
+                const int index = widgetIndex (entry.first);
+                if (index >= 0)
+                {
+                    widgets[(size_t) index].value = entry.second;
+                    applyWidgetOutput (index);
+                }
+            }
+
+            targetValues.clear();
+            lastFineTickMs = 0.0;
+            fineMoved = true;
         }
-
-        const bool smooth = AppConfig::get().animationsOn && draggingWidget != widget.id;
-
-        if (! smooth || std::abs (it->second - widget.value) < 0.002f)
-            it->second = widget.value;
         else
         {
-            it->second += (widget.value - it->second) * 0.42f;
-            displayMoved = true;
+            const double nowMs = juce::Time::getMillisecondCounterHiRes();
+            const double dtMs = lastFineTickMs > 0.0
+                                    ? juce::jlimit (5.0, 100.0, nowMs - lastFineTickMs)
+                                    : 33.0;
+            lastFineTickMs = nowMs;
+            const double alpha = fineFaderAlpha (fineMode, dtMs);
+
+            for (auto it = targetValues.begin(); it != targetValues.end();)
+            {
+                const int index = widgetIndex (it->first);
+
+                if (index < 0)
+                {
+                    it = targetValues.erase (it);
+                    continue;
+                }
+
+                auto& widget = widgets[(size_t) index];
+                const float target = it->second;
+                const float diff = target - widget.value;
+
+                if (std::abs (diff) < 0.0015f)
+                {
+                    widget.value = target;
+                    applyWidgetOutput (index);
+                    it = targetValues.erase (it);
+                }
+                else
+                {
+                    widget.value = juce::jlimit (0.0f, 1.0f, widget.value + diff * (float) alpha);
+                    applyWidgetOutput (index);
+                    ++it;
+                }
+
+                fineMoved = true;
+            }
+
+            if (targetValues.empty())
+                lastFineTickMs = 0.0;
         }
     }
 
-    if (displayMoved)
+    // the display now follows the actual (already slewed) widget values directly
+    for (const auto& widget : widgets)
+        displayValues[widget.id] = widget.value;
+
+    if (fineMoved)
         repaint (canvasArea);
     if (animating && ! AppConfig::get().animationsOn)
     {
@@ -4460,17 +4694,7 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
     const auto colour = widgetColour (widget);
     const auto area = widget.bounds;
 
-    float value = widget.value;
-
-    if (AppConfig::get().animationsOn && draggingWidget != widget.id)
-    {
-        const auto it = displayValues.find (widget.id);
-
-        if (it != displayValues.end())
-            value = it->second;
-    }
-
-    value = juce::jlimit (0.0f, 1.07f, value);
+    float value = juce::jlimit (0.0f, 1.07f, widget.value);
 
     if (widget.type == Widget::Type::fader)
     {
@@ -4659,6 +4883,7 @@ void VisualView::resized()
         place (inspectorButton, 92);
         place (editButton, 84);
         place (panicButton, 84);
+        place (fineButton, 130);
 
         if (editMode)
         {
@@ -8113,6 +8338,11 @@ MainComponent::MainComponent (Engine& e)
     stage.addChildComponent (*mixView);
 
     visualView = std::make_unique<VisualView> (engine);
+    visualView->onFineFadersChanged = [this] (int mode)
+    {
+        if (link != nullptr)
+            link->sendFineFadersToPhone (mode);
+    };
     visualView->onOpenEditor = [this] (int nodeId) { openPluginEditor (nodeId); };
     visualView->onLayoutChanged = [this]
     {
@@ -8231,6 +8461,15 @@ MainComponent::MainComponent (Engine& e)
                         juce::jlimit (1, 16, channel), juce::jlimit (0, 16383, value)));
             });
         };
+        sink.onFineFaders = [safe] (int mode)
+        {
+            juce::MessageManager::callAsync ([safe, mode]
+            {
+                if (safe != nullptr)
+                    safe->visualView->setFineFadersMode (mode, false);
+            });
+        };
+        sink.getFineFaders = [this] { return AppConfig::get().fineFaders; };
         sink.onTranspose = [safe] (int semitones)
         {
             juce::MessageManager::callAsync ([safe, semitones]

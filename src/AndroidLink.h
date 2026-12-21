@@ -48,6 +48,8 @@ public:
         std::function<void (int ch, int v)> onExpression;           // phone expression (CC11)
         std::function<void (int ch, int note, int vel)> onNoteOn;   // phone tiny piano key down
         std::function<void (int ch, int note)> onNoteOff;           // phone tiny piano key up
+        std::function<void (int mode)> onFineFaders;                // phone changed fine-fader mode
+        std::function<int()> getFineFaders;                         // current fine-fader mode sent in welcome
         std::function<void (int semitones)> onTranspose;            // phone changed MIDI transpose
         std::function<int()> getTranspose;                          // current transpose sent in welcome
         std::function<void (bool on, double bpm)> onMetronome;      // phone changed click / BPM
@@ -289,6 +291,11 @@ public:
     {
         return send ("{\"type\":\"note\",\"on\":" + juce::String (on ? "true" : "false")
                      + ",\"n\":" + juce::String (note) + ",\"v\":" + juce::String (velocity) + "}");
+    }
+
+    bool sendFineFadersToPhone (int mode)
+    {
+        return send ("{\"type\":\"fineFaders\",\"mode\":" + juce::String (juce::jlimit (0, 3, mode)) + "}");
     }
 
     bool sendTransposeToPhone (int semitones)
@@ -757,6 +764,7 @@ private:
             welcome->setProperty ("serverName", welcomeServerName);
             welcome->setProperty ("serverId", welcomeServerId);
             welcome->setProperty ("rig", juce::String());
+            welcome->setProperty ("fineFaders", sink.getFineFaders ? juce::jlimit (0, 3, sink.getFineFaders()) : 0);
             welcome->setProperty ("transpose", sink.getTranspose ? sink.getTranspose() : 0);
             welcome->setProperty ("metronomeOn", sink.getMetronomeOn ? sink.getMetronomeOn() : false);
             welcome->setProperty ("metronomeBpm", sink.getMetronomeBpm ? sink.getMetronomeBpm() : 120.0);
@@ -940,6 +948,15 @@ private:
 
                 saveStoreLocked();
             }
+            return;
+        }
+
+        if (type == "fineFaders" && sink.onFineFaders)
+        {
+            if (! authenticated)
+                return;
+
+            sink.onFineFaders (juce::jlimit (0, 3, (int) parsed.getProperty ("mode", 0)));
             return;
         }
 
