@@ -2,7 +2,8 @@
 
 ## Rhythm playback correctness and UI
 - **Rhythm is now drum/percussion kits only.** All pitched instruments (Bass, Chords, Pad, Phrase 1/2) and their samples, banks and presets were removed. Only Drums and Percussion from the style are parsed and played; all melodic channels are ignored.
-- **Stereo drum kit:** the baked kit is now 116 stereo notes (interleaved L/R) rendered from the JJazzLab SoundFont's drum bank, down from the 55 MB full-instrument kit to about 10 MB.
+- **Stereo drum kits, full natural tails:** the baked kit now contains five stereo kits from the JJazzLab SoundFont (Standard, Electronic, Analog, Brush, SFX; 116 drum notes each where available, interleaved L/R) rendered up to 4 seconds with the natural decay kept and only a tiny click guard in the player. The style's SInt drum-kit selection chooses the kit.
+- **Reverb and chorus:** SInt CC91 reverb sends and CC93 chorus sends are applied per note through a stereo reverb and stereo chorus bus on the rhythm mix, then summed with the dry kit before the limiter.
 - **CASM + SInt:** each section's CASM map routes source channels to Drums/Percussion; channels mapped to melodic parts are skipped. SInt CC7 volume and CC10 pan still apply, with FluidSynth-style squared volume and velocity curves and equal-power pan.
 - **Mix bus/master fixes (audio review):** master fader applies to plugins, metronome and the rhythm bus together; one soft output limiter after the master fader protects the summed mix. Rhythm has its own soft limiter too. Voice pool is 160; drum levels are evened toward the kit median peak (clamped 0.5x-2x).
 - **Category / Style / Search:** select a category folder first, then the beat inside it. The search box filters styles by name across every category. Import folder copies additional `.prs` styles into Surface's own library (`%APPDATA%\Surface\rhythms`).

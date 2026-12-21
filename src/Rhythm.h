@@ -39,8 +39,11 @@ struct RhythmNote
     int note = 60;
     int velocity = 100;
     int part = -1;          // Drum or percussion part (0..1)
+    int kit = 0;            // SoundFont drum kit program
     float volume = 1.0f;    // SInt CC7 channel volume as linear gain
     float pan = 0.0f;       // -1 (left) .. +1 (right)
+    float reverbSend = 0.4f;
+    float chorusSend = 0.0f;
 };
 
 struct RhythmSection
@@ -127,6 +130,8 @@ private:
         float gain = 0.0f;
         float panLeft = 1.0f;
         float panRight = 1.0f;
+        float reverbSend = 0.0f;
+        float chorusSend = 0.0f;
     };
 
     struct Event
@@ -145,14 +150,23 @@ private:
     bool applyPendingRequest (const RhythmStyleData* style, bool atSectionEnd) noexcept;
     void triggerNote (const RhythmStyleData* style, const RhythmNote& note,
                       double ticksPerSample, int delaySamples) noexcept;
-    void triggerDrum (int part, int noteNumber, int velocity, int delaySamples,
-                      float noteVolume, float pan) noexcept;
-    void renderVoices (float* left, float* right, int startSample, int count) noexcept;
+    void triggerDrum (int part, int kitProgram, int noteNumber, int velocity, int delaySamples,
+                      float noteVolume, float pan, float reverbSend, float chorusSend) noexcept;
+    void renderVoices (float* left, float* right, float* revLeft, float* revRight,
+                       float* choLeft, float* choRight, int startSample, int count) noexcept;
+    void processChorus (float* left, float* right, int numSamples) noexcept;
 
     double sampleRate = 44100.0;
     int blockSize = 512;
     std::unique_ptr<Kit> kit;
     juce::AudioBuffer<float> mixBuffer;
+    juce::AudioBuffer<float> reverbSendBuffer;
+    juce::AudioBuffer<float> chorusSendBuffer;
+    juce::Reverb reverb;
+    std::vector<float> chorusDelayL;
+    std::vector<float> chorusDelayR;
+    int chorusWritePos = 0;
+    double chorusPhase = 0.0;
 
     std::atomic<const RhythmStyleData*> stylePointer { nullptr };
     std::atomic<bool> playing { false };
