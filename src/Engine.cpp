@@ -252,12 +252,91 @@ Engine::Engine()
         for (auto& word : channelMask)
             word.store (0, std::memory_order_relaxed);
 
+    rhythmPlayer = std::make_unique<RhythmPlayer>();
+
     loadKnownPlugins();
     loadPluginSearchPaths();
     loadMidiMap();
     loadMidiInputSettings();
     loadMetronomeStyles();
     setMetronomeStyle (activeMetronomeStyle);
+}
+
+void Engine::setRhythmStyle (std::shared_ptr<RhythmStyleData> style)
+{
+    if (style == nullptr)
+    {
+        clearRhythmStyle();
+        return;
+    }
+
+    rhythmStylesOwned.push_back (std::move (style));
+    const auto* raw = rhythmStylesOwned.back().get();
+    rhythmStylePointer.store (raw, std::memory_order_release);
+
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->setStyle (raw);
+}
+
+void Engine::clearRhythmStyle()
+{
+    rhythmStylePointer.store (nullptr, std::memory_order_release);
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->setStyle (nullptr);
+}
+
+const RhythmStyleData* Engine::getRhythmStyle() const noexcept
+{
+    return rhythmStylePointer.load (std::memory_order_acquire);
+}
+
+void Engine::setRhythmPlaying (bool shouldPlay) noexcept
+{
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->setPlaying (shouldPlay);
+}
+
+bool Engine::isRhythmPlaying() const noexcept
+{
+    return rhythmPlayer != nullptr && rhythmPlayer->isPlaying();
+}
+
+void Engine::requestRhythmSection (int sectionIndex, bool fillRequest) noexcept
+{
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->requestSection (sectionIndex, fillRequest);
+}
+
+int Engine::getRhythmCurrentSection() const noexcept
+{
+    return rhythmPlayer != nullptr ? rhythmPlayer->getCurrentSection() : -1;
+}
+
+int Engine::getRhythmRequestedSection() const noexcept
+{
+    return rhythmPlayer != nullptr ? rhythmPlayer->getRequestedSection() : -1;
+}
+
+void Engine::setRhythmPartGain (int part, float gain) noexcept
+{
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->setPartGain (part, gain);
+}
+
+float Engine::getRhythmPartGain (int part) const noexcept
+{
+    return rhythmPlayer != nullptr ? rhythmPlayer->getPartGain (part) : 1.0f;
+}
+
+void Engine::setRhythmPartEnabled (int part, bool enabled) noexcept
+{
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->setPartEnabled (part, enabled);
+}
+
+bool Engine::isRhythmPartEnabled (int part) const noexcept
+{
+    return rhythmPlayer != nullptr && rhythmPlayer->isPartEnabled (part);
 }
 
 Engine::~Engine()
@@ -498,6 +577,9 @@ void Engine::applyDeviceFormat (juce::AudioIODevice* device)
         shapedMidi.ensureSize (8192);
         uiMidiBuffer.ensureSize (8192);
         filterScratch.ensureSize (8192);
+
+        if (rhythmPlayer != nullptr)
+            rhythmPlayer->prepare (newSampleRate, newBlockSize);
     }
 
     if (metronome != nullptr && ! activeMetronomeStyle.isEmpty())
@@ -1452,6 +1534,9 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
                             outputBuffer.getWritePointer (1),
                             numSamples, true, useBpm);
     }
+
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->process (outputBuffer, numSamples, useBpm);
 
     if (clockSend)
     {

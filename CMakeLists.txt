@@ -48,6 +48,8 @@ target_sources(Surface PRIVATE
     src/UI.cpp
     src/Theme.cpp
     src/qrcodegen.cpp
+    src/Rhythm.cpp
+    src/RhythmView.cpp
 )
 
 target_include_directories(Surface PRIVATE src)
@@ -77,6 +79,7 @@ juce_add_binary_data(SurfaceAssets
     SOURCES
         assets/surface-mark.png
         assets/fonts/LexendDeca.ttf
+        assets/rhythm/rhythm_kit.bin
         ${SURFACE_ICON_SVGS}
 )
 

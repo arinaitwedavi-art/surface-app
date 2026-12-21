@@ -88,6 +88,8 @@ struct AppConfig
     juce::String lastSessionFile;
     bool animationsOn = true;
     int fineFaders = 0;   // 0 off, 1 quick, 2 medium, 3 smooth, 4 smooth +, 5 smooth ++
+    juce::String rhythmStylePath;
+    bool rhythmFadersOpen = false;
     bool showHoverHints = true;
     bool welcomeSeen = false;
     bool keyboardVisible = true;
@@ -375,9 +377,89 @@ private:
 
     Engine& engine;
     juce::OwnedArray<ChannelStrip> strips;
-    std::unique_ptr<MetronomeView> metronome;
-    juce::TextButton metronomeToggle { "Hide metronome" };
-    bool metronomeVisible = true;
+};
+
+class RhythmView : public juce::Component,
+                   private juce::Timer
+{
+public:
+    explicit RhythmView (Engine&);
+    ~RhythmView() override;
+
+    void refresh();
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+
+private:
+    struct FaderLook
+    {
+        juce::Rectangle<int> tank;
+        bool active = false;
+    };
+
+    void timerCallback() override;
+    void scanStyles();
+    void ensureRhythmLibrary();
+    void loadSelectedStyle();
+    void rebuildSectionButtons();
+    void setPreset (int preset);
+    void updatePartButtons();
+    void updateTransportControls();
+    void drawPartFader (juce::Graphics&, int part);
+    juce::Rectangle<int> fadersContentArea() const;
+    juce::Rectangle<int> partTankBounds (int part) const;
+    float gainForLevel (float level) const noexcept;
+    void setPartLevel (int part, float newLevel, bool fromMouse);
+    int partAtPoint (juce::Point<int> point) const;
+
+    Engine& engine;
+    juce::ComboBox styleBox;
+    juce::TextButton refreshStyles { "Refresh" };
+    juce::TextButton addFolderButton { "Import folder..." };
+    juce::TextButton playButton { "Play" };
+    juce::TextButton bpmDown { "-" };
+    juce::TextButton bpmUp { "+" };
+    juce::TextButton metronomeToggle { "Metronome: Off" };
+    juce::ComboBox metroStyleBox;
+    juce::TextButton presetDrums { "Drums only" };
+    juce::TextButton presetDrumsBass { "Drums + Bass" };
+    juce::TextButton presetFull { "Full accompaniment" };
+    juce::TextButton levelsToggle { "Levels" };
+    juce::OwnedArray<juce::TextButton> introButtons;
+    juce::OwnedArray<juce::TextButton> mainButtons;
+    juce::OwnedArray<juce::TextButton> endingButtons;
+    juce::TextButton fillButton { "Fill" };
+    juce::OwnedArray<juce::TextButton> partButtons;
+
+    std::unique_ptr<juce::FileChooser> folderChooser;
+    std::vector<juce::File> styleFiles;
+
+    std::array<float, numRhythmParts> partLevels;
+    std::array<float, numRhythmParts> partTargets;
+    std::array<bool, numRhythmParts> partSlewing;
+    std::array<juce::Rectangle<int>, numRhythmParts> partTanks;
+    std::array<int, 4> introSectionIndex;
+    std::array<int, 4> mainSectionIndex;
+    std::array<int, 4> endingSectionIndex;
+    int fillSectionIndex = -1;
+    int currentPreset = 0;
+    int draggingPart = -1;
+    double lastFineMs = 0.0;
+    double selectionTimeMs = 0.0;
+    bool levelsOpen = false;
+    bool stylesScanned = false;
+    bool updatingControls = false;
+    bool metronomeArmed = false;
+    bool lastEngineMetronomeOn = false;
+    bool lastPlaying = false;
+    bool lastMetronome = false;
+    int lastCurrentSection = -2;
+    int lastBpm = -1;
+    int lastPreset = -1;
+    juce::String lastStyleName;
 };
 
 class PadButton : public juce::Component
@@ -898,7 +980,7 @@ public:
     void requestQuit();
 
 private:
-    enum Tab { visual = 0, mix = 1, wiring = 2, settings = 3 };
+    enum Tab { visual = 0, mix = 1, wiring = 2, settings = 3, rhythm = 4 };
 
     void setTab (int index);
     void refreshAll();
@@ -932,6 +1014,7 @@ private:
     StatusBar statusBar;
     std::unique_ptr<GraphView> graphView;
     std::unique_ptr<MixView> mixView;
+    std::unique_ptr<RhythmView> rhythmView;
     std::unique_ptr<VisualView> visualView;
     std::unique_ptr<AndroidLink> link;
     juce::String androidLayoutCache;

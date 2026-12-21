@@ -4,6 +4,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 
 #include "Metronome.h"
+#include "Rhythm.h"
 
 #include <atomic>
 #include <bitset>
@@ -324,6 +325,20 @@ public:
     void loadMetronomeStyles();
     void saveMetronomeStyles();
 
+    // Rhythm styles and built-in sample player (independent of external apps)
+    void setRhythmStyle (std::shared_ptr<RhythmStyleData> style);
+    void clearRhythmStyle();
+    const RhythmStyleData* getRhythmStyle() const noexcept;
+    void setRhythmPlaying (bool shouldPlay) noexcept;
+    bool isRhythmPlaying() const noexcept;
+    void requestRhythmSection (int sectionIndex, bool fillRequest) noexcept;
+    int getRhythmCurrentSection() const noexcept;
+    int getRhythmRequestedSection() const noexcept;
+    void setRhythmPartGain (int part, float gain) noexcept;
+    float getRhythmPartGain (int part) const noexcept;
+    void setRhythmPartEnabled (int part, bool enabled) noexcept;
+    bool isRhythmPartEnabled (int part) const noexcept;
+
     // MIDI input shaping
     void setAutoEnableMidiInputs (bool shouldEnable) noexcept { autoEnableMidi.store (shouldEnable); }
     void setMidiChannelFilter (int channel) noexcept { midiChannelFilter.store (channel); }
@@ -576,6 +591,10 @@ private:
     std::vector<MetronomeStyleData> metronomeStyles;
     juce::String activeMetronomeStyle { "Worship 50" };
     std::unique_ptr<MetronomeEngine> metronome;
+
+    std::vector<std::shared_ptr<RhythmStyleData>> rhythmStylesOwned;
+    std::atomic<const RhythmStyleData*> rhythmStylePointer { nullptr };
+    std::unique_ptr<RhythmPlayer> rhythmPlayer;
 
     std::array<std::atomic<int>, numParts> partNode;
     std::array<std::atomic<int>, numParts> partChannel;

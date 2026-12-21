@@ -415,6 +415,8 @@ void AppConfig::load()
     lastSessionFile = file.getValue ("lastSessionFile", {});
     animationsOn = file.getBoolValue ("animationsOn", true);
     fineFaders = juce::jlimit (0, 5, file.getIntValue ("fineFaders", 0));
+    rhythmStylePath = file.getValue ("rhythmStylePath", {});
+    rhythmFadersOpen = file.getBoolValue ("rhythmFadersOpen", false);
     showHoverHints = file.getBoolValue ("showHoverHints", true);
     welcomeSeen = file.getBoolValue ("welcomeSeen", false);
     keyboardVisible = file.getBoolValue ("showKeyboard", true);
@@ -447,6 +449,8 @@ void AppConfig::save()
     file.setValue ("lastSessionFile", lastSessionFile);
     file.setValue ("animationsOn", animationsOn);
     file.setValue ("fineFaders", fineFaders);
+    file.setValue ("rhythmStylePath", rhythmStylePath);
+    file.setValue ("rhythmFadersOpen", rhythmFadersOpen);
     file.setValue ("showHoverHints", showHoverHints);
     file.setValue ("welcomeSeen", welcomeSeen);
     file.setValue ("keyboardVisible", keyboardVisible);
@@ -1049,7 +1053,7 @@ NavSidebar::NavSidebar()
 
 juce::Rectangle<int> NavSidebar::itemBounds (int i) const
 {
-    return { collapsed ? 6 : 8, 46 + i * 48, getWidth() - (collapsed ? 12 : 16), 40 };
+    return { collapsed ? 6 : 8, 46 + i * 44, getWidth() - (collapsed ? 12 : 16), 40 };
 }
 
 juce::Rectangle<int> NavSidebar::toggleBounds() const
@@ -1060,8 +1064,8 @@ juce::Rectangle<int> NavSidebar::toggleBounds() const
 static void drawNavIcon (juce::Graphics& g, int i, juce::Rectangle<float> r, juce::Colour c)
 {
     juce::ignoreUnused (c);
-    static const char* names[] { "nav-visual", "nav-mix", "nav-wiring", "nav-settings" };
-    if (juce::isPositiveAndBelow (i, 4))
+    static const char* names[] { "nav-wiring", "nav-visual", "nav-mix", "nav-rhythm", "nav-settings" };
+    if (juce::isPositiveAndBelow (i, 5))
         drawBundledIcon (g, names[i], r);
 }
 
@@ -1069,9 +1073,9 @@ void NavSidebar::paint (juce::Graphics& g)
 {
     g.fillAll (SCol::panel);
 
-    static const char* names[4] { "Wiring", "Visual", "Mix", "Settings" };
+    static const char* names[5] { "Wiring", "Visual", "Mix", "Rhythm", "Settings" };
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         const auto r = itemBounds (i);
         const bool sel = (i == selected);
@@ -1090,7 +1094,7 @@ void NavSidebar::paint (juce::Graphics& g)
 
         const auto icon = collapsed ? juce::Rectangle<float> ((float) r.getCentreX() - 12.99f, (float) r.getCentreY() - 12.0f, 26.0f, 24.0f)
                                      : juce::Rectangle<float> ((float) r.getX() + 8.0f, (float) r.getCentreY() - 12.0f, 24.0f, 24.0f);
-        drawNavIcon (g, i == 0 ? 2 : i == 1 ? 0 : i == 2 ? 1 : 3,
+        drawNavIcon (g, i,
                      icon.translated (i == 0 && collapsed ? -0.01f : 0.0f, 0.0f),
                      sel ? SCol::primary : (hot ? SCol::text : SCol::muted));
 
@@ -1193,7 +1197,7 @@ void NavSidebar::mouseMove (const juce::MouseEvent& e)
 {
     int found = -1;
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
         if (itemBounds (i).contains (e.getPosition()))
             found = i;
 
@@ -1224,8 +1228,9 @@ void NavSidebar::mouseMove (const juce::MouseEvent& e)
     static const char* hints[] { "Connect devices and route audio or MIDI.",
                                  "Build and arrange your controller widgets.",
                                  "Mix and adjust your audio channels.",
+                                 "Play drum beats and rhythm accompaniment.",
                                  "Configure devices, plugins, and appearance." };
-    if (juce::isPositiveAndBelow (found, 4))
+    if (juce::isPositiveAndBelow (found, 5))
         setTooltip (hints[found]);
     else if (! collapsed && midiDevicesBounds().contains (e.getPosition()))
         setTooltip ("Click an input or output to turn it on or off; double-click for its settings. You can enable more than one output. Scroll to see all devices.");
@@ -1311,7 +1316,7 @@ void NavSidebar::mouseDown (const juce::MouseEvent& e)
         return;
     }
 
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         if (itemBounds (i).contains (e.getPosition()))
         {
@@ -1338,7 +1343,7 @@ void NavSidebar::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhe
 juce::Rectangle<int> NavSidebar::midiDevicesBounds() const
 {
     const int phoneTop = toggleBounds().getY() - 68;
-    const int top = itemBounds (3).getBottom() + 16;
+    const int top = itemBounds (4).getBottom() + 14;
     return { 8, top, getWidth() - 16, juce::jmax (0, phoneTop - top - 12) };
 }
 
@@ -2655,19 +2660,6 @@ MixView::MixView (Engine& e)
     : engine (e)
 {
     setOpaque (true);
-    metronome = std::make_unique<MetronomeView> (engine);
-    metronome->setVerticalMode (true);
-    addAndMakeVisible (*metronome);
-    metronomeToggle.setColour (juce::TextButton::buttonColourId, SCol::surface);
-    metronomeToggle.setTooltip ("Show or hide the vertical metronome panel.");
-    metronomeToggle.onClick = [this]
-    {
-        metronomeVisible = ! metronomeVisible;
-        metronomeToggle.setButtonText (metronomeVisible ? "Hide metronome" : "Show metronome");
-        metronome->setVisible (metronomeVisible);
-        resized();
-    };
-    addAndMakeVisible (metronomeToggle);
     rebuild();
     startTimerHz (30);
 }
@@ -2691,9 +2683,6 @@ void MixView::rebuild()
 
 void MixView::refresh()
 {
-    if (metronome != nullptr)
-        metronome->refresh();
-
     repaint();
 }
 
@@ -2722,12 +2711,9 @@ void MixView::resized()
     const int masterW = 128;
     const int gap = 8;
     const int top = 74;
-    const int metronomeWidth = metronomeVisible ? juce::jlimit (270, 320, getWidth() / 3) : 0;
-    const int mixerRight = getWidth() - 22 - (metronomeVisible ? metronomeWidth + 16 : 0);
+    const int mixerRight = getWidth() - 22;
     const int stripHeight = juce::jmax (140, getHeight() - top - 24);
     const int masterX = mixerRight - masterW;
-    metronomeToggle.setBounds (getWidth() - 22 - 148, 24, 148, 28);
-    metronome->setVisible (metronomeVisible);
 
     int stripW = 92;
 
@@ -2750,9 +2736,6 @@ void MixView::resized()
         strips[i]->setBounds (x, top, stripW, stripHeight);
         x += stripW + gap;
     }
-
-    if (metronomeVisible)
-        metronome->setBounds (mixerRight + 16, top, metronomeWidth, juce::jmax (300, getHeight() - top - 18));
 }
 
 void MixView::timerCallback()
@@ -2762,9 +2745,6 @@ void MixView::timerCallback()
 
     for (auto* strip : strips)
         strip->refresh();
-
-    if (metronome != nullptr)
-        metronome->refresh();
 }
 //==============================================================================
 PartsView::PartsView (Engine& e)
@@ -8488,8 +8468,8 @@ MainComponent::MainComponent (Engine& e)
 
     sidebar.onSelect = [this] (int index)
     {
-        static const int tabForItem[] { wiring, visual, mix, settings };
-        if (juce::isPositiveAndBelow (index, 4))
+        static const int tabForItem[] { wiring, visual, mix, rhythm, settings };
+        if (juce::isPositiveAndBelow (index, 5))
             setTab (tabForItem[index]);
     };
     sidebar.setCollapsed (AppConfig::get().sidebarCollapsed);
@@ -8563,6 +8543,9 @@ MainComponent::MainComponent (Engine& e)
 
     mixView = std::make_unique<MixView> (engine);
     stage.addChildComponent (*mixView);
+
+    rhythmView = std::make_unique<RhythmView> (engine);
+    stage.addChildComponent (*rhythmView);
 
     visualView = std::make_unique<VisualView> (engine);
     visualView->onFineFadersChanged = [this] (int mode)
@@ -8887,7 +8870,7 @@ MainComponent::MainComponent (Engine& e)
         openSessionFile (wanted, true);
     }
 
-    setTab (juce::jlimit (0, 3, AppConfig::get().lastTab));
+    setTab (juce::jlimit (0, 4, AppConfig::get().lastTab));
     setWantsKeyboardFocus (true);
     startTimerHz (12);
 
@@ -8998,13 +8981,14 @@ MainComponent::~MainComponent()
 
 void MainComponent::setTab (int index)
 {
-    currentTab = juce::jlimit (0, 3, index);
+    currentTab = juce::jlimit (0, 4, index);
     AppConfig::get().lastTab = currentTab;
-    static const int itemForTab[] { 1, 2, 0, 3 };
+    static const int itemForTab[] { 1, 2, 0, 4, 3 };
     sidebar.setSelected (itemForTab[currentTab]);
 
     graphView->setVisible (currentTab == wiring);
     mixView->setVisible (currentTab == mix);
+    rhythmView->setVisible (currentTab == rhythm);
     visualView->setVisible (currentTab == visual);
     settingsView->setVisible (currentTab == settings);
 
@@ -9015,6 +8999,9 @@ void MainComponent::setTab (int index)
             mixView->refresh();
     }
 
+    if (currentTab == rhythm)
+        rhythmView->refresh();
+
     if (currentTab == visual)
         visualView->refresh();
 
@@ -9023,6 +9010,7 @@ void MainComponent::setTab (int index)
 
     juce::Component* page = currentTab == wiring ? (juce::Component*) graphView.get()
                           : currentTab == mix ? (juce::Component*) mixView.get()
+                          : currentTab == rhythm ? (juce::Component*) rhythmView.get()
                           : currentTab == visual ? (juce::Component*) visualView.get()
                           : (juce::Component*) settingsView.get();
 
@@ -9052,6 +9040,9 @@ void MainComponent::refreshAll()
     mixView->rebuild();
 
     refreshAndroidLayout();
+
+    if (currentTab == rhythm)
+        rhythmView->refresh();
 
     if (currentTab == visual)
         visualView->refresh();
@@ -9207,6 +9198,7 @@ void MainComponent::resized()
     const juce::Rectangle<int> content (sidebarW, 36, juce::jmax (100, W - sidebarW), juce::jmax (100, H - 64));
     graphView->setBounds (content);
     mixView->setBounds (content);
+    rhythmView->setBounds (content);
     visualView->setBounds (content);
     settingsView->setBounds (content);
 
@@ -9251,7 +9243,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         if (key == juce::KeyPress::leftKey || key == juce::KeyPress::rightKey)
         {
             const int direction = key == juce::KeyPress::rightKey ? 1 : -1;
-            setTab ((currentTab + direction + 4) % 4);
+            setTab ((currentTab + direction + 5) % 5);
             return true;
         }
 
@@ -9284,7 +9276,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
             }
         }
 
-        if (code >= '1' && code <= '4')
+        if (code >= '1' && code <= '5')
         {
             setTab (code - '1');
             return true;
@@ -9311,7 +9303,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         {
             deviceBrowser->setVisible (false);
             sidebar.setSelected (currentTab == wiring ? 0 : currentTab == visual ? 1
-                                      : currentTab == mix ? 2 : 3);
+                                      : currentTab == mix ? 2 : currentTab == rhythm ? 3 : 4);
             return true;
         }
 
@@ -9342,7 +9334,7 @@ void MainComponent::openDeviceBrowser()
                 deviceBrowser->setVisible (false);
 
             sidebar.setSelected (currentTab == wiring ? 0 : currentTab == visual ? 1
-                                      : currentTab == mix ? 2 : 3);
+                                      : currentTab == mix ? 2 : currentTab == rhythm ? 3 : 4);
         };
         stage.addChildComponent (*deviceBrowser);
         restyleTree (*deviceBrowser);
