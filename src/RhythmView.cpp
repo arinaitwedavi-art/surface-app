@@ -591,8 +591,7 @@ juce::String RhythmView::categoryForFile (const juce::File& file) const
 
     juce::String normalised = rel;
     normalised = normalised.replaceCharacter ('\\', '/');
-    juce::StringArray parts;
-    parts.addTokens (normalised, "/", false);
+    auto parts = juce::StringArray::fromTokens (normalised, "/", "");
     parts.removeEmptyStrings();
 
     if (parts.isEmpty())
@@ -771,8 +770,7 @@ void RhythmView::rebuildStyleList (bool keepSelection)
 
     if (search.isNotEmpty())
     {
-        juce::StringArray tokens;
-        tokens.addTokens (search, " ", false);
+        auto tokens = juce::StringArray::fromTokens (search, " ", "");
         tokens.removeEmptyStrings();
 
         for (int i = 0; i < (int) styleFiles.size(); ++i)
