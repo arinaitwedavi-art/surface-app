@@ -1133,7 +1133,7 @@ void RhythmView::paint (juce::Graphics& g)
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (11.5f));
-    g.drawText ("Drum kit only  ·  stereo drums and percussion from the style",
+    g.drawText ("Drum kit only  -  stereo drums and percussion from the style",
                 L.left, L.presetY, juce::jmax (120, L.innerW - 118), 32,
                 juce::Justification::centredLeft);
 
@@ -1194,13 +1194,13 @@ void RhythmView::drawStylePanel (juce::Graphics& g) const
     g.setFont (uiFont (14.0f, true));
     g.drawText (displayStyleName (file), x, y, w, 22, juce::Justification::centredLeft);
 
-    juce::String meta = (cat == "Other" ? juce::String() : cat + "   ·   ");
+    juce::String meta = (cat == "Other" ? juce::String() : cat + "   -   ");
     meta << juce::String (style->timeSigNum) << "/" << juce::String (style->timeSigDen);
 
     if (mainBars > 0)
-        meta << "   ·   Main = " << juce::String (mainBars) << (mainBars == 1 ? " bar" : " bars");
+        meta << "   -   Main = " << juce::String (mainBars) << (mainBars == 1 ? " bar" : " bars");
 
-    meta << "   ·   " << juce::String ((int) style->sections.size()) << " sections";
+    meta << "   -   " << juce::String ((int) style->sections.size()) << " sections";
     g.setColour (SCol::muted);
     g.setFont (uiFont (11.5f));
     g.drawText (meta, x, y + 22, w, 18, juce::Justification::centredLeft);
@@ -1250,7 +1250,7 @@ void RhythmView::drawStylePanel (juce::Graphics& g) const
 
     for (int p = 0; p < numRhythmParts; ++p)
         if (style->hasPart (p))
-            partsList << (partsList.isEmpty() ? "" : "  ·  ") << rhythmPartName (p);
+            partsList << (partsList.isEmpty() ? "" : "  -  ") << rhythmPartName (p);
 
     drawInfoRow ("Parts", partsList.isEmpty() ? juce::String ("No drum or percussion notes in this style") : partsList);
     drawInfoRow ("Enabled", "The two part buttons below the faders mute or unmute Drums or Percussion live.");

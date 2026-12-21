@@ -99,9 +99,9 @@ float baseGainForPart (int part) noexcept
     // level before the rhythm bus soft limiter (max +1.0).
     switch (part)
     {
-        case partDrums:      return 5.00f;
-        case partPercussion: return 4.20f;
-        default:             return 4.50f;
+        case partDrums:      return 16.00f;
+        case partPercussion: return 14.00f;
+        default:             return 15.00f;
     }
 }
 
