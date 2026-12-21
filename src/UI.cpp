@@ -4050,9 +4050,16 @@ void VisualView::setWidgetValue (int index, float newValue)
         }
     }
 
+    bool droveParameter = false;
+
     if (widget.nodeId >= 0 && widget.paramIndex >= 0)
+    {
         if (auto* node = dynamic_cast<PluginNode*> (engine.findNode (widget.nodeId)))
+        {
             node->setParameterValue (widget.paramIndex, widget.value);
+            droveParameter = true;
+        }
+    }
 
     if (widget.cc >= 0)
     {
@@ -4060,7 +4067,14 @@ void VisualView::setWidgetValue (int index, float newValue)
             juce::jlimit (1, 16, widget.channel), juce::jlimit (0, 127, widget.cc),
             (int) std::round (widget.value * 127.0f));
 
-        engine.sendMidiMessage (message);
+        // A widget bound to a plugin parameter already sets it directly. Sending
+        // its CC into the plugin graph too makes the plugin's own MIDI CC map
+        // respond a second time (MONTAGE maps CC7 to Performance volume, so P1
+        // moved C Performance as well). Only CC-only controls need the graph path;
+        // hardware feedback still goes out via sendMidiOut.
+        if (! droveParameter)
+            engine.sendMidiMessage (message);
+
         engine.sendMidiOut (message);   // lights the knob on the hardware
     }
 

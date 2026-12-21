@@ -248,6 +248,10 @@ Engine::Engine()
     crashedLastTime = ! cleanExitMarker.existsAsFile();
     cleanExitMarker.deleteFile();
 
+    for (auto& channelMask : mappedCcMask)
+        for (auto& word : channelMask)
+            word.store (0, std::memory_order_relaxed);
+
     loadKnownPlugins();
     loadPluginSearchPaths();
     loadMidiMap();
@@ -677,8 +681,16 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
     if (globalTranspose != 0 && nodeMessage.isNoteOnOrOff())
         nodeMessage.setNoteNumber (juce::jlimit (0, 127, nodeMessage.getNoteNumber() + globalTranspose));
 
+    // A mapped controller drives its learned plugin parameter directly via applyCc.
+    // Do not also hand the raw CC to the plugin graph: plugins with built-in CC
+    // maps (e.g. MONTAGE CC7 = Performance volume) would move a second control.
+    const bool mappedController = message.isController()
+        && isMappedController (message.getControllerNumber(), message.getChannel());
+
     const juce::SpinLock::ScopedLockType lock (midiInLock);
-    perDeviceMidi[source->getIdentifier()].addEvent (nodeMessage, 0);
+
+    if (! mappedController)
+        perDeviceMidi[source->getIdentifier()].addEvent (nodeMessage, 0);
 }
 
 void Engine::recordPerformance (const juce::MidiMessage& message)
@@ -913,6 +925,37 @@ void Engine::panic()
 }
 
 //==============================================================================
+void Engine::rebuildMappedCcMask() noexcept
+{
+    for (auto& channelMask : mappedCcMask)
+        for (auto& word : channelMask)
+            word.store (0, std::memory_order_relaxed);
+
+    for (const auto& mapping : ccMappings)
+    {
+        const int cc = juce::jlimit (0, 127, mapping.cc);
+        const int channel = juce::jlimit (0, 16, mapping.channel);
+        mappedCcMask[(size_t) channel][(size_t) (cc >> 6)].fetch_or (
+            (juce::uint64) 1 << (cc & 63), std::memory_order_release);
+    }
+}
+
+bool Engine::isMappedController (int cc, int channel) const noexcept
+{
+    if (cc < 0 || cc > 127)
+        return false;
+
+    const int ch = juce::jlimit (0, 16, channel);
+    const int word = cc >> 6;
+    const juce::uint64 bit = (juce::uint64) 1 << (cc & 63);
+
+    if ((mappedCcMask[0][(size_t) word].load (std::memory_order_acquire) & bit) != 0)
+        return true;
+
+    return ch > 0
+        && (mappedCcMask[(size_t) ch][(size_t) word].load (std::memory_order_acquire) & bit) != 0;
+}
+
 void Engine::pushMidiEvent (const juce::MidiMessage& message)
 {
     MidiEvent event;
@@ -1137,6 +1180,7 @@ void Engine::clearCcMapping (int nodeId, int paramIndex)
                                                  && mapping.paramIndex == paramIndex;
                                       }),
                       ccMappings.end());
+    rebuildMappedCcMask();
     saveMidiMap();
 }
 
@@ -1150,6 +1194,7 @@ void Engine::setCcMapping (int cc, int channel, int nodeId, int paramIndex)
     mapping.nodeId = nodeId;
     mapping.paramIndex = paramIndex;
     ccMappings.push_back (mapping);
+    rebuildMappedCcMask();
     midiMapDirty.store (true);   // written from the message thread, never here
 
     juce::Logger::writeToLog ("[surface] MIDI learn: CC " + juce::String (cc) + " ch "
@@ -1166,6 +1211,7 @@ int Engine::takeLearnedCc (int& channel)
 void Engine::clearAllCcMappings()
 {
     ccMappings.clear();
+    rebuildMappedCcMask();
     saveMidiMap();
 }
 
@@ -1271,6 +1317,8 @@ void Engine::loadMidiMap()
         if (mapping.cc >= 0 && mapping.cc < 128 && mapping.nodeId >= 2 && mapping.paramIndex >= 0)
             ccMappings.push_back (mapping);
     }
+
+    rebuildMappedCcMask();
 }
 
 void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelData,
@@ -1549,9 +1597,21 @@ void Engine::processGraph (int numSamples)
             node->midiBuffer.addEvents (uiMidiBuffer, 0, -1, 0);
 
             if (! hasMidiInputNodes)
-                node->midiBuffer.addEvents (incomingMidi, 0, -1, 0);
+            {
+                for (const auto metadata : incomingMidi)
+                {
+                    const auto message = metadata.getMessage();
 
-            keyboard.processNextMidiBuffer (node->midiBuffer, 0, numSamples, true);        }
+                    if (message.isController()
+                        && isMappedController (message.getControllerNumber(), message.getChannel()))
+                        continue;
+
+                    node->midiBuffer.addEvent (message, metadata.samplePosition);
+                }
+            }
+
+            keyboard.processNextMidiBuffer (node->midiBuffer, 0, numSamples, true);
+        }
         else
         {
             for (const auto& connection : connections)
@@ -2914,6 +2974,7 @@ bool Engine::loadSession (const juce::File& file, juce::String& error)
             ccMappings.push_back (mapping);
         }
 
+        rebuildMappedCcMask();
         saveMidiMap();
         juce::Logger::writeToLog ("[surface] restored " + juce::String ((int) ccMappings.size())
                                   + " CC mappings from the session");

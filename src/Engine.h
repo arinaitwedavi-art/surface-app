@@ -465,12 +465,16 @@ private:
 
     void pushMidiEvent (const juce::MidiMessage&);
     void applyCc (int cc, int channel, int value);
+    bool isMappedController (int cc, int channel) const noexcept;
+    void rebuildMappedCcMask() noexcept;
 
     std::array<MidiEvent, midiRingSize> midiRing;
     std::atomic<juce::uint32> midiWriteIndex { 0 };
     std::atomic<juce::uint32> midiReadIndex { 0 };
 
     std::vector<CcMapping> ccMappings;
+    // Lock-free read copy of the learned CC map for the audio/MIDI threads.
+    std::array<std::array<std::atomic<juce::uint64>, 2>, 17> mappedCcMask;
     std::vector<juce::String> midiMonitor;
 
     std::atomic<bool> ccLearning { false };
