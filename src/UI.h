@@ -404,7 +404,7 @@ private:
         juce::Rectangle<int> play, bpmMinus, bpmText, bpmPlus, metroToggle;
         juce::Rectangle<int> metroStyle, metroCaption;
         int presetY = 0;
-        juce::Rectangle<int> presetDrums, presetDrumsBass, presetFull, levelsToggle;
+        juce::Rectangle<int> levelsToggle;
         int introY = 0, mainY = 0, endingY = 0, sectionH = 34;
         juce::Rectangle<int> fill;
         int sectionsBottom = 0;
@@ -420,7 +420,6 @@ private:
     juce::String categoryForFile (const juce::File&) const;
     void loadSelectedStyle();
     void rebuildSectionButtons();
-    void setPreset (int preset);
     void updatePartButtons();
     void updateTransportControls();
     void drawPartFader (juce::Graphics&, int part);
@@ -441,9 +440,6 @@ private:
     juce::TextButton bpmUp { "+" };
     juce::TextButton metronomeToggle { "Metronome: Off" };
     juce::ComboBox metroStyleBox;
-    juce::TextButton presetDrums { "Drums only" };
-    juce::TextButton presetDrumsBass { "Drums + Bass" };
-    juce::TextButton presetFull { "Full accompaniment" };
     juce::TextButton levelsToggle { "Levels" };
     juce::OwnedArray<juce::TextButton> introButtons;
     juce::OwnedArray<juce::TextButton> mainButtons;
@@ -465,7 +461,6 @@ private:
     std::array<int, 4> mainSectionIndex;
     std::array<int, 4> endingSectionIndex;
     int fillSectionIndex = -1;
-    int currentPreset = 0;
     int draggingPart = -1;
     int touchFxPart = -1;
     bool touchFxDown = false;
@@ -481,7 +476,6 @@ private:
     bool lastMetronome = false;
     int lastCurrentSection = -2;
     int lastBpm = -1;
-    int lastPreset = -1;
     juce::String lastStyleName;
     bool debugRhythm = false;
     double lastRhythmDebugMs = 0.0;

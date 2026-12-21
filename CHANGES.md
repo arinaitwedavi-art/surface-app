@@ -1,24 +1,21 @@
 # Surface: changes in this build
 
 ## Rhythm playback correctness and UI
-- **Mix bus/master fixes (audio review):** master fader now applies to plugins, metronome and the rhythm bus together; one soft output limiter after the master fader protects the summed mix from clipping. Rhythm has its own soft limiter too. Voice pool raised from 64 to 160 so busy drum parts do not cut off ringing hits. Pitched release tail uses 80 ms at the source sample rate.
-- **Kit balance:** pan uses an equal-power law without a +3 dB hard-pan boost, and drum levels are gently evened toward the kit median peak (clamped 0.5x-2x). Missing pitched programs use the nearest available instrument instead of the first bank.
-- **CASM channel mapping:** every style section now uses the Yamaha CASM map to route source MIDI channels to Drums, Percussion, Bass, Chords, Pad, Phrase 1 and Phrase 2, instead of assuming channels 9-16. Notes on channels 1-8 are no longer dropped or mis-assigned.
-- **SInt instruments, volumes and pan:** parses the Yamaha SInt section for each source channel's bank/program, CC7 volume, CC10 pan and MegaVoice flag. Tyros/XG addresses are resolved to GM sounds using JJazzLab's own `YamahaRefSynth.ins` table (embedded in the app).
-- **Full drum range:** the baked kit now contains every note the JJazzLab SoundFont renders (116 drum notes, including XG percussion notes below 27 and above 87 that were previously silent, such as the half-beat snare hits in LoveSong).
-- **All 85 GM instruments used by the style library** are baked from the JJazzLab SoundFont (no external JJazzLab dependency). Volume and velocity use the same squared curves as FluidSynth/JJazzLab, with per-channel pan and a separate soft-limited rhythm bus so stacked hits cannot clip into plugins.
-- **Category → Style → Search:** select a category folder first, then the beat inside it. The search box filters styles by name across every category. Import folder copies additional `.prs` styles into Surface's own library (`%APPDATA%\Surface\rhythms`).
-- **New flat button style:** dark/black when off, solid accent with white text when active, red for Stop. No more light-gray off buttons.
-- **Cleaner layout:** removed the INTRO/MAIN/ENDING row captions (labels stay inside the buttons), fixed the Fill button placement and disabled absent sections clearly. Faders are shorter, collapsible under **Levels**, and when hidden the freed space becomes a style-information panel. Faders match the Visual faders with Fine-fader smoothing, liquid crest/glow and touch ripple.
-- **Space bar:** starts/toggles the metronome when stopped; when the rhythm is playing it pauses both rhythm and metronome. Stop and finished Endings also stop the shared metronome.
-- Rhythm stays an internal audio player: it sends no MIDI, shares no channel with Visual/plugins and applies no learned CCs, so it cannot move Visual controls or trigger MIDI mappings.
+- **Rhythm is now drum/percussion kits only.** All pitched instruments (Bass, Chords, Pad, Phrase 1/2) and their samples, banks and presets were removed. Only Drums and Percussion from the style are parsed and played; all melodic channels are ignored.
+- **Stereo drum kit:** the baked kit is now 116 stereo notes (interleaved L/R) rendered from the JJazzLab SoundFont's drum bank, down from the 55 MB full-instrument kit to about 10 MB.
+- **CASM + SInt:** each section's CASM map routes source channels to Drums/Percussion; channels mapped to melodic parts are skipped. SInt CC7 volume and CC10 pan still apply, with FluidSynth-style squared volume and velocity curves and equal-power pan.
+- **Mix bus/master fixes (audio review):** master fader applies to plugins, metronome and the rhythm bus together; one soft output limiter after the master fader protects the summed mix. Rhythm has its own soft limiter too. Voice pool is 160; drum levels are evened toward the kit median peak (clamped 0.5x-2x).
+- **Category / Style / Search:** select a category folder first, then the beat inside it. The search box filters styles by name across every category. Import folder copies additional `.prs` styles into Surface's own library (`%APPDATA%\Surface\rhythms`).
+- **New flat button style:** dark/black when off, solid accent with white text when active, red for Stop.
+- **Cleaner layout:** removed the INTRO/MAIN/ENDING row captions (labels stay inside the buttons), fixed Fill and disabled absent sections clearly. The Drums/Percussion faders are shorter and collapsible under **Levels**; when hidden the freed space becomes a style-information panel. Faders match the Visual faders with Fine-fader smoothing, liquid crest/glow and touch ripple.
+- **Space bar:** starts/toggles the metronome when stopped; while the rhythm is playing it pauses both rhythm and metronome. Stop and finished Endings also stop the shared metronome.
+- Rhythm stays an internal audio player: it sends no MIDI, shares no channel with Visual/plugins and applies no learned CCs.
 
 ## Rhythm section (fifth tab)
 - Added a fifth **Rhythm** tab using the same flat Surface controls.
 - **Metronome moved out of Mix into Rhythm.** One shared tempo bar: Play/Stop, BPM -/+, metronome On/Off (no confusing "click" wording) and metronome style.
 - Imports and plays Yamaha `.prs` / `.sty` styles with Intro A-D, Main A-D, Fill and Ending A-D sections; fills return to the current Main, intros lead into Main A, endings stop cleanly.
-- Built-in sample player baked from the **JJazzLab SoundFont** (actual drum kit and instrument samples) so rhythm plays with the external keyboard off and keeps working after JJazzLab is uninstalled. Surface keeps its own copy of styles in `%APPDATA%\Surface\rhythms`.
-- Three quick presets: **Drums only** (default), **Drums + Bass**, **Full accompaniment**. Individual part buttons and liquid-style faders (collapsible under **Levels**) for Drums, Percussion, Bass, Chords, Pad, Phrase 1 and Phrase 2. Part faders follow Fine faders smoothing and animation modes.
+- Built-in stereo drum-kit player baked from the **JJazzLab SoundFont** so rhythm plays with the external keyboard off and keeps working after JJazzLab is uninstalled. Surface keeps its own copy of styles in `%APPDATA%\Surface\rhythms`.
 - Samples are resampled from the actual device sample rate, so changing audio sample rate does not alter rhythm pitch or the existing plugin tuning behavior.
 
 ## Fine faders

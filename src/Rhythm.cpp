@@ -1,5 +1,4 @@
 #include "Rhythm.h"
-#include "RhythmInstrumentTable.h"
 
 #include <BinaryData.h>
 
@@ -17,19 +16,13 @@ int rhythmPartForChannel (int midiChannel) noexcept
     {
         case 10: return partDrums;
         case 9:  return partPercussion;
-        case 11: return partBass;
-        case 12: return partChords;
-        case 13: return partChords;
-        case 14: return partPad;
-        case 15: return partPhrase1;
-        case 16: return partPhrase2;
         default: return -1;
     }
 }
 
 const char* rhythmPartName (int part) noexcept
 {
-    static const char* names[] { "Drums", "Percussion", "Bass", "Chords", "Pad", "Phrase 1", "Phrase 2" };
+    static const char* names[] { "Drums", "Percussion" };
     return juce::isPositiveAndBelow (part, numRhythmParts) ? names[part] : "";
 }
 
@@ -78,61 +71,6 @@ bool RhythmStyleData::hasPart (int part) const noexcept
 namespace
 {
 
-enum RhythmAccSlot
-{
-    accSubRhythm = 0,
-    accRhythm,
-    accBass,
-    accChord1,
-    accChord2,
-    accPad,
-    accPhrase1,
-    accPhrase2,
-    numRhythmAccSlots
-};
-
-int defaultGmForAccType (int accType) noexcept
-{
-    switch (accType)
-    {
-        case accBass:    return 35;
-        case accChord1:  return 26;
-        case accChord2:  return 0;
-        case accPad:     return 50;
-        case accPhrase1: return 62;
-        case accPhrase2: return 2;
-        default:         return 0;
-    }
-}
-
-int resolveGmProgram (int bankMSB, int bankLSB, int program, int accType) noexcept
-{
-    if (accType == accSubRhythm || accType == accRhythm)
-        return -1;
-
-    if (program < 0)
-        return defaultGmForAccType (accType);
-
-    const int msb = bankMSB >= 0 ? bankMSB : 0;
-    const int lsb = bankLSB >= 0 ? bankLSB : 0;
-    const uint16_t key = (uint16_t) (msb * 128 + lsb);
-
-    for (int i = 0; i < numRhythmInstrumentPatches; ++i)
-    {
-        const auto& p = rhythmInstrumentPatches[i];
-
-        if (p.bankKey == key && (int) p.program == program)
-            return (int) p.gmProgram;
-    }
-
-    // Mirrors YamahaInstrumentFinder: GM-compatible banks use the raw
-    // program change, otherwise use the AccType default GM1 instrument.
-    if (msb == 0 || msb == 104 || msb == 109)
-        return juce::jlimit (0, 127, program);
-
-    return defaultGmForAccType (accType);
-}
-
 float channelVolumeGain (int value) noexcept
 {
     const float v = (float) juce::jlimit (0, 127, value) / 127.0f;
@@ -157,18 +95,13 @@ void panGains (float pan, float& left, float& right) noexcept
 float baseGainForPart (int part) noexcept
 {
     // CC7 volume and note velocity are applied with the same squared curves
-    // FluidSynth uses. These makeup gains put a typical style at a healthy
+    // FluidSynth uses. These makeup gains put a typical kit at a healthy
     // level before the rhythm bus soft limiter (max +1.0).
     switch (part)
     {
-        case partDrums:      return 4.20f;
-        case partPercussion: return 3.60f;
-        case partBass:       return 4.20f;
-        case partChords:     return 3.40f;
-        case partPad:        return 3.00f;
-        case partPhrase1:    return 3.60f;
-        case partPhrase2:    return 3.60f;
-        default:             return 3.50f;
+        case partDrums:      return 5.00f;
+        case partPercussion: return 4.20f;
+        default:             return 4.50f;
     }
 }
 
@@ -362,16 +295,10 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
 
     size_t chunkPos = 8 + (size_t) headerLength;
 
-    // SInt section: per-source-channel instrument/volume/pan settings.
-    std::array<int, 17> sintBankMSB, sintBankLSB, sintProgram, sintVolume, sintPan;
-    std::array<bool, 17> sintMega {};
-    sintBankMSB.fill (-1);
-    sintBankLSB.fill (-1);
-    sintProgram.fill (-1);
+    // SInt section: per-source-channel volume and pan settings.
+    std::array<int, 17> sintVolume, sintPan;
     sintVolume.fill (100);
     sintPan.fill (64);
-    int curBankMSB = -1;
-    int curBankLSB = -1;
     bool insideSInt = false;
 
     for (int track = 0; track < trackCount && chunkPos + 8 <= size; ++track)
@@ -471,19 +398,7 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
             if (type == 0xc0 || type == 0xd0)
             {
                 if (pos + 1 > trackEnd) break;
-                const int pc = data[pos++];
-
-                if (insideSInt && type == 0xc0 && channel >= 1 && channel <= 16
-                    && sintProgram[(size_t) channel] < 0)
-                {
-                    sintBankMSB[(size_t) channel] = curBankMSB;
-                    sintBankLSB[(size_t) channel] = curBankLSB;
-                    sintProgram[(size_t) channel] = juce::jlimit (0, 127, pc);
-
-                    if (curBankMSB == 8) // Tyros MegaVoice bank
-                        sintMega[(size_t) channel] = true;
-                }
-
+                pos += 1; // program changes are not used: Surface plays kits only
                 continue;
             }
 
@@ -496,20 +411,12 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
 
             if (type == 0xb0)
             {
-                if (insideSInt)
+                if (insideSInt && channel >= 1 && channel <= 16)
                 {
-                    if (d1 == 0)
-                        curBankMSB = d2;
-                    else if (d1 == 32)
-                        curBankLSB = d2;
-
-                    if (channel >= 1 && channel <= 16)
-                    {
-                        if (d1 == 7)
-                            sintVolume[(size_t) channel] = juce::jlimit (0, 127, d2);
-                        else if (d1 == 10)
-                            sintPan[(size_t) channel] = juce::jlimit (0, 127, d2);
-                    }
+                    if (d1 == 7)
+                        sintVolume[(size_t) channel] = juce::jlimit (0, 127, d2);
+                    else if (d1 == 10)
+                        sintPan[(size_t) channel] = juce::jlimit (0, 127, d2);
                 }
 
                 continue;
@@ -519,10 +426,7 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
 
             if (type == 0x90 && d2 > 0)
             {
-                // JJazzLab ignores high notes of MegaVoice channels (above C6):
-                // they are articulation/noise data in Tyros MegaVoice styles.
-                if (! (channel >= 1 && channel <= 16 && sintMega[(size_t) channel] && d1 >= 84))
-                    activeNotes[key] = { tick, juce::jlimit (1, 127, d2) };
+                activeNotes[key] = { tick, juce::jlimit (1, 127, d2) };
             }
             else if (type == 0x80 || (type == 0x90 && d2 == 0))
             {
@@ -566,7 +470,6 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
     struct ChannelAssignment
     {
         std::array<int, 17> part;
-        std::array<int, 17> acc;
     };
     std::map<juce::String, ChannelAssignment> channelMaps;
     {
@@ -610,14 +513,8 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
                     q += sdecLen;
                     traceLog ("sdec text " + sdec);
 
-                    static const int destParts[8] {
-                        partPercussion, partDrums, partBass, partChords,
-                        partChords, partPad, partPhrase1, partPhrase2
-                    };
-
                     ChannelAssignment partMap;
                     partMap.part.fill (-1);
-                    partMap.acc.fill (-1);
                     bool anyPart = false;
 
                     while (q + 8 <= segEnd)
@@ -640,8 +537,9 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
                                 && destChannel >= 8 && destChannel <= 15)
                             {
                                 const int slot = destChannel - 8;
-                                partMap.acc[(size_t) srcChannel] = slot;
-                                partMap.part[(size_t) srcChannel] = destParts[slot];
+                                // -2 marks a channel explicitly mapped to a melodic part: ignore it.
+                                partMap.part[(size_t) srcChannel] = slot == 0 ? partPercussion
+                                                                      : slot == 1 ? partDrums : -2;
                                 anyPart = true;
                             }
                         }
@@ -735,43 +633,21 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
         {
             const int srcChannel = juce::jlimit (1, 16, it->channel);
             int part = -1;
-            int accType = -1;
 
             if (partMap != nullptr)
             {
-                part = partMap->part[(size_t) srcChannel];
-                accType = partMap->acc[(size_t) srcChannel];
+                const int mapped = partMap->part[(size_t) srcChannel];
+
+                if (mapped == -2)
+                    continue; // explicitly mapped to a melodic part: kits only
+
+                part = mapped;
             }
 
             if (part < 0)
-            {
                 part = rhythmPartForChannel (srcChannel);
 
-                if (part >= 0)
-                {
-                    switch (part)
-                    {
-                        case partDrums:      accType = accRhythm; break;
-                        case partPercussion: accType = accSubRhythm; break;
-                        case partBass:       accType = accBass; break;
-                        case partChords:     accType = accChord2; break;
-                        case partPad:        accType = accPad; break;
-                        case partPhrase1:    accType = accPhrase1; break;
-                        case partPhrase2:    accType = accPhrase2; break;
-                        default:             break;
-                    }
-                }
-            }
-
-
-            if (part < 0 || accType < 0)
-                continue;
-
-            // Ignore data bytes beyond the playable sample range on melodic
-            // parts; SFF chord/phrase tracks occasionally carry them as
-            // articulation or sound-effect markers.
-            if (part != partDrums && part != partPercussion
-                && (it->note < 12 || it->note > 108))
+            if (part < 0 || part >= numRhythmParts)
                 continue;
 
             RhythmNote rn;
@@ -781,23 +657,7 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
             rn.note = it->note;
             rn.velocity = it->velocity;
             rn.part = part;
-            rn.accType = accType;
-
-            const int pc = sintProgram[(size_t) srcChannel];
-
-            if (pc >= 0)
-            {
-                rn.program = resolveGmProgram (sintBankMSB[(size_t) srcChannel],
-                                               sintBankLSB[(size_t) srcChannel],
-                                               pc, accType);
-                rn.volume = channelVolumeGain (sintVolume[(size_t) srcChannel]);
-            }
-            else
-            {
-                rn.program = resolveGmProgram (-1, -1, -1, accType);
-                rn.volume = 1.0f;
-            }
-
+            rn.volume = channelVolumeGain (sintVolume[(size_t) srcChannel]);
             rn.pan = juce::jlimit (-1.0f, 1.0f,
                                    ((float) juce::jlimit (0, 127, sintPan[(size_t) srcChannel]) - 64.0f) / 63.0f);
             sec.notes.push_back (rn);
@@ -866,15 +726,14 @@ bool RhythmStyleLoader::load (const juce::File& file, std::shared_ptr<RhythmStyl
 //==============================================================================
 struct RhythmPlayer::Kit
 {
-    struct Pitched
+    struct Stereo
     {
-        int root = 60;
-        std::vector<int16_t> pcm;
+        std::vector<int16_t> pcm;   // interleaved left/right frames
+        int frames = 0;
     };
 
     double sourceRate = 44100.0;
-    std::map<int, std::vector<Pitched>> pitched;
-    std::map<int, std::vector<int16_t>> drums;
+    std::map<int, Stereo> drums;
     std::map<int, float> drumLevel;   // per-drum gain so the kit sits evenly
     bool loaded = false;
 
@@ -895,7 +754,7 @@ struct RhythmPlayer::Kit
         auto u32 = [&] () { const auto v = readLe<uint32_t> (raw + pos); pos += 4; return v; };
 
         const uint32_t version = u32();
-        if (version != 1)
+        if (version != 2)
             return false;
 
         sourceRate = (double) u32();
@@ -909,54 +768,21 @@ struct RhythmPlayer::Kit
             const int note = (int) u16();
             (void) u16();
             const uint32_t frames = u32();
-            if (! need ((size_t) frames * 2u))
+            if (frames == 0 || ! need ((size_t) frames * 4u))
                 return false;
 
-            std::vector<int16_t> pcm;
-            pcm.resize (frames);
-            for (uint32_t j = 0; j < frames; ++j)
+            Stereo s;
+            s.frames = (int) frames;
+            s.pcm.resize ((size_t) frames * 2u);
+
+            for (uint32_t j = 0; j < frames * 2u; ++j)
             {
-                pcm[(size_t) j] = readLe<int16_t> (raw + pos);
+                s.pcm[(size_t) j] = readLe<int16_t> (raw + pos);
                 pos += 2;
             }
-            if (! pcm.empty())
-                drums[note] = std::move (pcm);
-        }
 
-        if (! need (4)) return false;
-        const uint32_t bankCount = u32();
-        if (bankCount > 128)
-            return false;
-
-        for (uint32_t b = 0; b < bankCount; ++b)
-        {
-            if (! need (8)) return false;
-            const int program = (int) u16();
-            (void) u16();
-            const uint32_t roots = u32();
-            if (roots > 16) return false;
-            auto& bank = pitched[program];
-
-            for (uint32_t r = 0; r < roots; ++r)
-            {
-                if (! need (8)) return false;
-                const int root = (int) u16();
-                (void) u16();
-                const uint32_t frames = u32();
-                if (! need ((size_t) frames * 2u))
-                    return false;
-
-                Pitched p;
-                p.root = root;
-                p.pcm.resize (frames);
-                for (uint32_t j = 0; j < frames; ++j)
-                {
-                    p.pcm[(size_t) j] = readLe<int16_t> (raw + pos);
-                    pos += 2;
-                }
-                if (! p.pcm.empty())
-                    bank.push_back (std::move (p));
-            }
+            if (s.frames > 0)
+                drums[note] = std::move (s);
         }
 
         // Even out the kit: scale each drum toward the median peak of the kit.
@@ -966,7 +792,7 @@ struct RhythmPlayer::Kit
         for (const auto& d : drums)
         {
             int peak = 0;
-            for (auto s : d.second)
+            for (auto s : d.second.pcm)
                 peak = std::max (peak, std::abs ((int) s));
 
             peakOf[d.first] = peak;
@@ -986,7 +812,7 @@ struct RhythmPlayer::Kit
             }
         }
 
-        loaded = ! drums.empty() && ! pitched.empty();
+        loaded = ! drums.empty();
         return loaded;
     }
 
@@ -996,64 +822,13 @@ struct RhythmPlayer::Kit
         return it != drumLevel.end() ? it->second : 1.0f;
     }
 
-    const std::vector<int16_t>* drumFor (int note) const
+    const Stereo* drumFor (int note) const
     {
         // The kit contains every note the JJazzLab drum bank actually renders.
         // A note missing from it is silent in the SoundFont itself (for example
         // the unused 86..96 slots), so do not substitute a different drum.
         const auto it = drums.find (note);
         return it != drums.end() ? &it->second : nullptr;
-    }
-
-    const Pitched* pitchedFor (int program, int fallbackProgram, int note) const
-    {
-        auto findInBank = [this, note] (int bankProgram) -> const Pitched*
-        {
-            const auto bankIt = pitched.find (bankProgram);
-            if (bankIt == pitched.end() || bankIt->second.empty())
-                return nullptr;
-
-            const Pitched* best = nullptr;
-            int bestDist = 1000;
-
-            for (const auto& p : bankIt->second)
-            {
-                const int d = std::abs (p.root - note);
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    best = &p;
-                }
-            }
-
-            return best;
-        };
-
-        if (const auto* p = findInBank (program))
-            return p;
-
-        if (fallbackProgram != program)
-            if (const auto* p = findInBank (fallbackProgram))
-                return p;
-
-        // Nearest available program number (same instrument family first).
-        int bestProgram = -1;
-        int bestDist = 1000;
-
-        for (const auto& entry : pitched)
-        {
-            if (entry.second.empty())
-                continue;
-
-            const int d = std::abs (entry.first - program);
-            if (d < bestDist)
-            {
-                bestDist = d;
-                bestProgram = entry.first;
-            }
-        }
-
-        return bestProgram >= 0 ? findInBank (bestProgram) : nullptr;
     }
 };
 
@@ -1062,15 +837,9 @@ RhythmPlayer::RhythmPlayer()
     kit = std::make_unique<Kit>();
     const bool loaded = kit->load();
 
-    int pitchedRootCount = 0;
-    for (const auto& bank : kit->pitched)
-        pitchedRootCount += (int) bank.second.size();
-
     juce::Logger::writeToLog (juce::String ("[surface] rhythm kit ")
                               + (loaded ? "loaded" : "FAILED")
-                              + ": drums=" + juce::String ((int) kit->drums.size())
-                              + " instruments=" + juce::String ((int) kit->pitched.size())
-                              + " pitchedRoots=" + juce::String (pitchedRootCount));
+                              + ": stereo drum notes=" + juce::String ((int) kit->drums.size()));
 
     for (auto& g : partGains)
         g.store (1.0f, std::memory_order_relaxed);
@@ -1134,7 +903,7 @@ int RhythmPlayer::getRequestedSection() const noexcept
 void RhythmPlayer::setPartGain (int part, float gain) noexcept
 {
     if (juce::isPositiveAndBelow (part, numRhythmParts))
-        partGains[(size_t) part].store (juce::jlimit (0.0f, 1.5f, gain), std::memory_order_relaxed);
+        partGains[(size_t) part].store (juce::jlimit (0.0f, 2.0f, gain), std::memory_order_relaxed);
 }
 
 float RhythmPlayer::getPartGain (int part) const noexcept
@@ -1314,8 +1083,8 @@ void RhythmPlayer::triggerDrum (int part, int noteNumber, int velocity, int dela
     if (kit == nullptr || ! kit->loaded)
         return;
 
-    const auto* pcm = kit->drumFor (noteNumber);
-    if (pcm == nullptr || pcm->size() < 4)
+    const auto* sample = kit->drumFor (noteNumber);
+    if (sample == nullptr || sample->frames < 2 || sample->pcm.size() < 4)
         return;
 
     Voice* target = nullptr;
@@ -1355,13 +1124,12 @@ void RhythmPlayer::triggerDrum (int part, int noteNumber, int velocity, int dela
 
     Voice v;
     v.active = true;
-    v.drum = true;
     v.delay = juce::jmax (0, delaySamples);
     v.part = part;
-    v.pcm = pcm;
+    v.pcm = &sample->pcm;
     v.pos = 0.0;
     v.step = kit->sourceRate / juce::jmax (100.0, sampleRate);
-    v.endPos = (double) pcm->size() - 1.0;
+    v.endPos = (double) sample->frames - 1.0;
     v.fadePos = std::max (0.0, v.endPos - 400.0 * v.step);
     v.gain = gain;
     panGains (pan, v.panLeft, v.panRight);
@@ -1369,81 +1137,8 @@ void RhythmPlayer::triggerDrum (int part, int noteNumber, int velocity, int dela
     triggeredNoteCount.fetch_add (1, std::memory_order_relaxed);
 }
 
-void RhythmPlayer::triggerPitched (int part, int accType, int program, int noteNumber,
-                                   int velocity, int durationTicks, double ticksPerSample,
-                                   int delaySamples, float noteVolume, float pan) noexcept
-{
-    if (kit == nullptr || ! kit->loaded)
-        return;
-
-    const int fallbackProgram = defaultGmForAccType (accType);
-    const int wantedProgram = program >= 0 ? program : fallbackProgram;
-    const auto* p = kit->pitchedFor (wantedProgram, fallbackProgram, noteNumber);
-    if (p == nullptr || p->pcm.size() < 8)
-        return;
-
-    Voice* target = nullptr;
-
-    for (auto& v : voices)
-    {
-        if (! v.active)
-        {
-            target = &v;
-            break;
-        }
-    }
-
-    if (target == nullptr)
-    {
-        double best = -1.0;
-        for (auto& v : voices)
-        {
-            const double remain = (v.endPos - v.pos) / juce::jmax (0.05, v.step);
-            if (best < 0.0 || remain < best)
-            {
-                best = remain;
-                target = &v;
-            }
-        }
-    }
-
-    if (target == nullptr)
-        return;
-
-    const double pitchRatio = std::pow (2.0, (double) (noteNumber - p->root) / 12.0);
-    const double step = (kit->sourceRate / juce::jmax (100.0, sampleRate)) * pitchRatio;
-
-    double endPos = (double) p->pcm.size() - 1.0;
-    if (durationTicks > 0 && ticksPerSample > 1.0e-9)
-    {
-        const double durSamples = (double) durationTicks / ticksPerSample;
-        const double durPos = durSamples * step;
-        endPos = std::min (endPos, std::max (1.0, durPos + kit->sourceRate * 0.08));
-    }
-
-    const float gain = partGains[(size_t) part].load (std::memory_order_relaxed)
-                       * baseGainForPart (part)
-                       * juce::jlimit (0.0f, 1.0f, noteVolume)
-                       * velocityGain (velocity);
-
-    Voice v;
-    v.active = true;
-    v.drum = false;
-    v.delay = juce::jmax (0, delaySamples);
-    v.part = part;
-    v.pcm = &p->pcm;
-    v.pos = 0.0;
-    v.step = step;
-    v.endPos = endPos;
-    v.fadePos = std::max (0.0, endPos - 420.0 * step);
-    v.gain = gain;
-    panGains (pan, v.panLeft, v.panRight);
-    *target = v;
-    triggeredNoteCount.fetch_add (1, std::memory_order_relaxed);
-}
-
 void RhythmPlayer::triggerNote (const RhythmStyleData* style, const RhythmNote& note,
-                                double ticksPerSample, int delaySamples) noexcept
+                                double, int delaySamples) noexcept
 {
     if (style == nullptr || ! juce::isPositiveAndBelow (note.part, numRhythmParts))
         return;
@@ -1451,11 +1146,7 @@ void RhythmPlayer::triggerNote (const RhythmStyleData* style, const RhythmNote& 
     if (! partEnabled[(size_t) note.part].load (std::memory_order_relaxed))
         return;
 
-    if (note.part == partDrums || note.part == partPercussion)
-        triggerDrum (note.part, note.note, note.velocity, delaySamples, note.volume, note.pan);
-    else
-        triggerPitched (note.part, note.accType, note.program, note.note, note.velocity,
-                        note.duration, ticksPerSample, delaySamples, note.volume, note.pan);
+    triggerDrum (note.part, note.note, note.velocity, delaySamples, note.volume, note.pan);
 }
 
 void RhythmPlayer::renderVoices (float* left, float* right, int startSample, int count) noexcept
@@ -1480,31 +1171,38 @@ void RhythmPlayer::renderVoices (float* left, float* right, int startSample, int
             i += skip;
         }
 
-        const int pcmSize = (int) v.pcm->size();
+        const int frames = (int) (v.pcm->size() / 2);
 
         for (; i < endSample; ++i)
         {
             const int idx = (int) v.pos;
-            if (idx < 0 || idx + 1 >= pcmSize || v.pos >= v.endPos)
+            if (idx < 0 || idx + 1 >= frames || v.pos >= v.endPos)
             {
                 v.active = false;
                 break;
             }
 
             const float fr = (float) (v.pos - (double) idx);
-            const float a = (float) (*v.pcm)[(size_t) idx];
-            const float b = (float) (*v.pcm)[(size_t) (idx + 1)];
-            float sample = (a + (b - a) * fr) * toFloat;
+            const size_t base = (size_t) idx * 2u;
+            const float aL = (float) (*v.pcm)[base];
+            const float aR = (float) (*v.pcm)[base + 1u];
+            const float bL = (float) (*v.pcm)[base + 2u];
+            const float bR = (float) (*v.pcm)[base + 3u];
+            float sL = (aL + (bL - aL) * fr) * toFloat;
+            float sR = (aR + (bR - aR) * fr) * toFloat;
 
             if (v.pos > v.fadePos && v.endPos > v.fadePos)
             {
                 const float x = (float) juce::jlimit (0.0, 1.0, (v.endPos - v.pos) / (v.endPos - v.fadePos));
-                sample *= x * x;
+                const float f = x * x;
+                sL *= f;
+                sR *= f;
             }
 
-            const float value = sample * v.gain;
-            const float l = value * v.panLeft;
-            const float r = value * v.panRight;
+            const float gL = v.gain * v.panLeft;
+            const float gR = v.gain * v.panRight;
+            const float l = sL * gL;
+            const float r = sR * gR;
             left[i] += l;
             right[i] += r;
             blockRenderPeak = std::max (blockRenderPeak, std::max (std::abs (l), std::abs (r)));

@@ -350,17 +350,6 @@ RhythmView::RhythmView (Engine& e)
     };
     addAndMakeVisible (metroStyleBox);
 
-    auto setupPreset = [this] (juce::TextButton& b, int preset, const juce::String& tip)
-    {
-        styleRhythmButton (b, false);
-        b.setTooltip (tip);
-        b.onClick = [this, preset] { setPreset (preset); };
-        addAndMakeVisible (b);
-    };
-    setupPreset (presetDrums, 0, "Only drums and percussion");
-    setupPreset (presetDrumsBass, 1, "Drums, percussion and bass");
-    setupPreset (presetFull, 2, "All style parts");
-
     styleRhythmButton (levelsToggle, levelsOpen);
     levelsToggle.setTooltip ("Show or hide the part volume faders");
     levelsToggle.onClick = [this]
@@ -531,12 +520,6 @@ RhythmView::Layout RhythmView::computeLayout() const
     L.presetY = L.transportY + 46;
     {
         const int levelsW = 106;
-        const int avail = juce::jmax (240, L.innerW - levelsW - gap);
-        const int pw = juce::jmax (70, (avail - 2 * gap) / 3);
-        L.presetDrums = { L.left, L.presetY, pw, 32 };
-        L.presetDrumsBass = { L.presetDrums.getRight() + gap, L.presetY, pw, 32 };
-        L.presetFull = { L.presetDrumsBass.getRight() + gap, L.presetY,
-                         juce::jmax (80, avail - 2 * (pw + gap)), 32 };
         L.levelsToggle = { L.right - levelsW, L.presetY, levelsW, 32 };
     }
 
@@ -1010,29 +993,6 @@ void RhythmView::setPartLevel (int part, float newLevel, bool fromMouse)
     }
 }
 
-void RhythmView::setPreset (int preset)
-{
-    currentPreset = juce::jlimit (0, 2, preset);
-
-    for (int part = 0; part < numRhythmParts; ++part)
-    {
-        bool on = false;
-
-        if (currentPreset == 0)
-            on = part == partDrums || part == partPercussion;
-        else if (currentPreset == 1)
-            on = part == partDrums || part == partPercussion || part == partBass;
-        else
-            on = true;
-
-        engine.setRhythmPartEnabled (part, on);
-    }
-
-    updatePartButtons();
-    updateTransportControls();
-    repaint();
-}
-
 void RhythmView::updatePartButtons()
 {
     auto* style = engine.getRhythmStyle();
@@ -1084,9 +1044,6 @@ void RhythmView::resized()
     bpmUp.setBounds (L.bpmPlus);
     metronomeToggle.setBounds (L.metroToggle);
     metroStyleBox.setBounds (L.metroStyle);
-    presetDrums.setBounds (L.presetDrums);
-    presetDrumsBass.setBounds (L.presetDrumsBass);
-    presetFull.setBounds (L.presetFull);
     levelsToggle.setBounds (L.levelsToggle);
 
     auto placeFour = [&] (juce::OwnedArray<juce::TextButton>& buttons, int rowY)
@@ -1119,15 +1076,15 @@ void RhythmView::resized()
         const int tankH = juce::jlimit (70, 188, L.faderArea.getHeight() - 64);
         const int blockH = 18 + tankH + 6 + btnH;
         const int blockTop = L.faderArea.getY() + juce::jmax (0, (L.faderArea.getHeight() - blockH) / 2);
-        const int colW = juce::jmax (70, L.innerW / numRhythmParts);
+        const int colW = juce::jlimit (180, 280, L.innerW / numRhythmParts);
         const int totalW = colW * numRhythmParts;
         const int startX = L.left + juce::jmax (0, (L.innerW - totalW) / 2);
 
         for (int i = 0; i < numRhythmParts; ++i)
         {
             const int centerX = startX + i * colW + colW / 2;
-            const int tankW = juce::jlimit (36, 60, colW - 26);
-            const int btnW = juce::jmin (104, colW - 10);
+            const int tankW = juce::jlimit (44, 64, colW - 60);
+            const int btnW = juce::jmin (124, colW - 10);
             const auto tank = juce::Rectangle<int> (centerX - tankW / 2, blockTop + 18, tankW, tankH);
             partTanks[(size_t) i] = tank;
 
@@ -1173,6 +1130,12 @@ void RhythmView::paint (juce::Graphics& g)
     g.setFont (uiFont (14.0f, true));
     g.drawText (juce::String (juce::roundToInt (engine.getBpm())) + " BPM",
                 L.bpmText, juce::Justification::centred);
+
+    g.setColour (SCol::muted);
+    g.setFont (uiFont (11.5f));
+    g.drawText ("Drum kit only  ·  stereo drums and percussion from the style",
+                L.left, L.presetY, juce::jmax (120, L.innerW - 118), 32,
+                juce::Justification::centredLeft);
 
     if (! levelsOpen)
     {
@@ -1289,12 +1252,12 @@ void RhythmView::drawStylePanel (juce::Graphics& g) const
         if (style->hasPart (p))
             partsList << (partsList.isEmpty() ? "" : "  ·  ") << rhythmPartName (p);
 
-    drawInfoRow ("Parts", partsList.isEmpty() ? juce::String ("No playable parts in this style") : partsList);
-    drawInfoRow ("Enabled", "The seven part buttons below the faders mute or unmute individual parts live.");
+    drawInfoRow ("Parts", partsList.isEmpty() ? juce::String ("No drum or percussion notes in this style") : partsList);
+    drawInfoRow ("Enabled", "The two part buttons below the faders mute or unmute Drums or Percussion live.");
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (11.0f));
-    g.drawFittedText ("Levels opens the part faders. Search filters styles across all categories. "
+    g.drawFittedText ("Levels opens the Drums and Percussion faders. Search filters styles across all categories. "
                       "Space toggles the metronome, or pauses both rhythm and metronome while playing.",
                       x, y + 2, w, 34, juce::Justification::topLeft, 2);
 }
@@ -1307,9 +1270,7 @@ void RhythmView::drawPartFader (juce::Graphics& g, int part)
         return;
 
     static const juce::Colour partCols[numRhythmParts] {
-        juce::Colour (0xff2fd8c5), juce::Colour (0xff8b7cf6), juce::Colour (0xff3bb8e8),
-        juce::Colour (0xfff07178), juce::Colour (0xfff5a623), juce::Colour (0xff4ade9e),
-        juce::Colour (0xffc084fc)
+        juce::Colour (0xff2fd8c5), juce::Colour (0xff8b7cf6)
     };
 
     const auto colour = partCols[juce::jlimit (0, numRhythmParts - 1, part)];
@@ -1538,43 +1499,6 @@ void RhythmView::updateTransportControls()
         updatingControls = false;
     }
 
-    bool onlyDrums = true;
-    bool withBass = true;
-    bool allOn = true;
-
-    for (int p = 0; p < numRhythmParts; ++p)
-    {
-        const bool on = engine.isRhythmPartEnabled (p);
-
-        if (p > partPercussion && on)
-            onlyDrums = false;
-
-        if (p > partBass && on)
-            withBass = false;
-
-        if (! on && p <= partPercussion)
-            onlyDrums = false;
-
-        if (! on && p <= partBass)
-            withBass = false;
-
-        if (! on)
-            allOn = false;
-    }
-
-    int matched = -1;
-
-    if (onlyDrums)
-        matched = 0;
-    else if (withBass)
-        matched = 1;
-    else if (allOn)
-        matched = 2;
-
-    currentPreset = matched;
-    styleRhythmButton (presetDrums, currentPreset == 0);
-    styleRhythmButton (presetDrumsBass, currentPreset == 1);
-    styleRhythmButton (presetFull, currentPreset == 2);
     styleRhythmButton (levelsToggle, levelsOpen);
 
     auto styleGroup = [this, current] (juce::OwnedArray<juce::TextButton>& buttons,
@@ -1609,13 +1533,12 @@ void RhythmView::updateTransportControls()
         styleRhythmButtonDisabled (fillButton);
 
     if (lastBpm != bpm || lastCurrentSection != current || lastPlaying != playing
-        || lastMetronome != metroOn || lastPreset != currentPreset)
+        || lastMetronome != metroOn)
     {
         lastBpm = bpm;
         lastCurrentSection = current;
         lastPlaying = playing;
         lastMetronome = metroOn;
-        lastPreset = currentPreset;
         repaint();
     }
 }

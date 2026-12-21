@@ -17,11 +17,6 @@ enum RhythmPart
 {
     partDrums = 0,
     partPercussion,
-    partBass,
-    partChords,
-    partPad,
-    partPhrase1,
-    partPhrase2,
     numRhythmParts
 };
 
@@ -43,9 +38,7 @@ struct RhythmNote
     int channel = 1;
     int note = 60;
     int velocity = 100;
-    int part = -1;          // fader/mute part (0..6)
-    int accType = -1;       // SFF AccType (0..7, e.g. CHORD1/CHORD2 distinct)
-    int program = -1;       // resolved GM instrument program (-1 for drums)
+    int part = -1;          // Drum or percussion part (0..1)
     float volume = 1.0f;    // SInt CC7 channel volume as linear gain
     float pan = 0.0f;       // -1 (left) .. +1 (right)
 };
@@ -124,11 +117,9 @@ private:
     struct Voice
     {
         bool active = false;
-        bool drum = false;
-        bool released = false;
         int delay = 0;
         int part = -1;
-        const std::vector<int16_t>* pcm = nullptr;
+        const std::vector<int16_t>* pcm = nullptr;   // interleaved stereo L/R frames
         double pos = 0.0;
         double step = 1.0;
         double endPos = 0.0;
@@ -156,9 +147,6 @@ private:
                       double ticksPerSample, int delaySamples) noexcept;
     void triggerDrum (int part, int noteNumber, int velocity, int delaySamples,
                       float noteVolume, float pan) noexcept;
-    void triggerPitched (int part, int accType, int program, int noteNumber, int velocity,
-                         int durationTicks, double ticksPerSample, int delaySamples,
-                         float noteVolume, float pan) noexcept;
     void renderVoices (float* left, float* right, int startSample, int count) noexcept;
 
     double sampleRate = 44100.0;
