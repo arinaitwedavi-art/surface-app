@@ -17,6 +17,18 @@ void styleRhythmButton (juce::TextButton& button, bool active, bool danger = fal
 {
     const auto bg = active ? (danger ? SCol::danger : SCol::primary) : rhythmOffBg;
     const auto fg = active ? juce::Colours::white : rhythmOffText;
+    button.setAlpha (1.0f);
+    button.setColour (juce::TextButton::buttonColourId, bg);
+    button.setColour (juce::TextButton::buttonOnColourId, bg);
+    button.setColour (juce::TextButton::textColourOffId, fg);
+    button.setColour (juce::TextButton::textColourOnId, fg);
+}
+
+void styleRhythmButtonDisabled (juce::TextButton& button)
+{
+    const auto bg = juce::Colour (0xff39424e);
+    const auto fg = juce::Colour (0xff8a95a3);
+    button.setAlpha (1.0f);
     button.setColour (juce::TextButton::buttonColourId, bg);
     button.setColour (juce::TextButton::buttonOnColourId, bg);
     button.setColour (juce::TextButton::textColourOffId, fg);
@@ -918,8 +930,10 @@ void RhythmView::rebuildSectionButtons()
             ok = ! style->sections[(size_t) sectionIdx].notes.empty();
 
         b->setEnabled (ok);
-        b->setAlpha (ok ? 1.0f : 0.32f);
-        styleRhythmButton (*b, false);
+        if (ok)
+            styleRhythmButton (*b, false);
+        else
+            styleRhythmButtonDisabled (*b);
     };
 
     if (style != nullptr)
@@ -943,7 +957,11 @@ void RhythmView::rebuildSectionButtons()
             }
 
         fillButton.setEnabled (fillSectionIndex >= 0);
-        fillButton.setAlpha (fillSectionIndex >= 0 ? 1.0f : 0.32f);
+
+        if (fillSectionIndex >= 0)
+            styleRhythmButton (fillButton, false);
+        else
+            styleRhythmButtonDisabled (fillButton);
     }
     else
     {
@@ -955,10 +973,8 @@ void RhythmView::rebuildSectionButtons()
         }
 
         fillButton.setEnabled (false);
-        fillButton.setAlpha (0.32f);
+        styleRhythmButtonDisabled (fillButton);
     }
-
-    styleRhythmButton (fillButton, false);
 }
 
 float RhythmView::gainForLevel (float level) const noexcept
@@ -1033,8 +1049,11 @@ void RhythmView::updatePartButtons()
         const bool usable = levelsOpen && hasNotes;
         b->setVisible (levelsOpen);
         b->setEnabled (usable);
-        b->setAlpha (hasNotes ? 1.0f : 0.34f);
-        styleRhythmButton (*b, on);
+
+        if (usable)
+            styleRhythmButton (*b, on);
+        else
+            styleRhythmButtonDisabled (*b);
     }
 }
 
@@ -1462,7 +1481,11 @@ void RhythmView::refresh()
     auto tr = [trace] (const juce::String& s) { if (trace) juce::Logger::writeToLog ("[surface] rhythm ui trace: " + s); };
     tr ("refresh start");
     if (! stylesScanned)
+    {
         scanStyles();
+        loadSelectedStyle();
+    }
+
     tr ("refresh after scan");
     rebuildSectionButtons();
     updatePartButtons();
@@ -1482,6 +1505,8 @@ void RhythmView::updateTransportControls()
     const int bpm = juce::roundToInt (engine.getBpm());
     const int current = engine.getRhythmCurrentSection();
 
+    styleRhythmButton (refreshStyles, false);
+    styleRhythmButton (addFolderButton, false);
     playButton.setButtonText (playing ? "Stop" : "Play");
     styleRhythmButton (playButton, true, playing);
     styleRhythmButton (bpmDown, false);
@@ -1557,6 +1582,12 @@ void RhythmView::updateTransportControls()
     {
         for (int i = 0; i < buttons.size() && i < 4; ++i)
         {
+            if (! buttons[i]->isEnabled())
+            {
+                styleRhythmButtonDisabled (*buttons[i]);
+                continue;
+            }
+
             const bool on = indices[(size_t) i] >= 0 && indices[(size_t) i] == current;
             styleRhythmButton (*buttons[i], on);
         }
@@ -1572,7 +1603,10 @@ void RhythmView::updateTransportControls()
         if (juce::isPositiveAndBelow (current, (int) style->sections.size()))
             currentIsFill = style->sections[(size_t) current].role == RhythmSectionRole::fill;
 
-    styleRhythmButton (fillButton, currentIsFill);
+    if (fillButton.isEnabled())
+        styleRhythmButton (fillButton, currentIsFill);
+    else
+        styleRhythmButtonDisabled (fillButton);
 
     if (lastBpm != bpm || lastCurrentSection != current || lastPlaying != playing
         || lastMetronome != metroOn || lastPreset != currentPreset)
