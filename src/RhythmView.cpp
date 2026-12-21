@@ -13,7 +13,7 @@ namespace
 void styleRhythmButton (juce::TextButton& button, bool active, bool danger = false)
 {
     const auto bg = active ? (danger ? SCol::danger.withAlpha (0.18f) : SCol::primary.withAlpha (0.16f))
-                           : SCol::surface;
+                           : SCol::bg;
     const auto fg = active ? (danger ? SCol::danger : SCol::primary) : SCol::text;
     button.setColour (juce::TextButton::buttonColourId, bg);
     button.setColour (juce::TextButton::textColourOffId, fg);
@@ -99,7 +99,7 @@ RhythmView::RhythmView (Engine& e)
             return;
         loadSelectedStyle();
     };
-    styleBox.setColour (juce::ComboBox::backgroundColourId, SCol::surface);
+    styleBox.setColour (juce::ComboBox::backgroundColourId, SCol::bg);
     styleBox.setColour (juce::ComboBox::textColourId, SCol::text);
     styleBox.setColour (juce::ComboBox::outlineColourId, SCol::line);
     styleBox.setColour (juce::ComboBox::arrowColourId, SCol::muted);
@@ -161,6 +161,9 @@ RhythmView::RhythmView (Engine& e)
     playButton.onClick = [this]
     {
         const bool start = ! engine.isRhythmPlaying();
+
+        juce::Logger::writeToLog (juce::String ("[surface] rhythm transport: ") + (start ? "play" : "stop")
+                                  + " bpm=" + juce::String (juce::roundToInt (engine.getBpm())));
 
         if (start)
         {
@@ -228,7 +231,7 @@ RhythmView::RhythmView (Engine& e)
         if (juce::isPositiveAndBelow (idx, names.size()))
             engine.setMetronomeStyle (names[idx]);
     };
-    metroStyleBox.setColour (juce::ComboBox::backgroundColourId, SCol::surface);
+    metroStyleBox.setColour (juce::ComboBox::backgroundColourId, SCol::bg);
     metroStyleBox.setColour (juce::ComboBox::textColourId, SCol::text);
     metroStyleBox.setColour (juce::ComboBox::outlineColourId, SCol::line);
     metroStyleBox.setColour (juce::ComboBox::arrowColourId, SCol::muted);
@@ -662,8 +665,8 @@ void RhythmView::resized()
 
     const int styleY = 22;
     const int topRightW = 96 + 8 + 128;
-    const int styleX = left + 60;
-    styleBox.setBounds (styleX, styleY, juce::jmax (110, right - styleX - topRightW - 8), 28);
+    const int styleX = left + 132;
+    styleBox.setBounds (styleX, styleY, juce::jmax (100, right - styleX - topRightW - 8), 28);
     refreshStyles.setBounds (right - topRightW, styleY, 96, 28);
     addFolderButton.setBounds (right - 128, styleY, 128, 28);
 
@@ -787,11 +790,11 @@ void RhythmView::paint (juce::Graphics& g)
 
     g.setColour (SCol::text);
     g.setFont (uiFont (16.0f, true));
-    g.drawText ("Rhythm", left, 20, 72, 22, juce::Justification::centredLeft);
+    g.drawText ("Rhythm", left, 20, 76, 22, juce::Justification::centredLeft);
 
     g.setColour (SCol::muted);
     g.setFont (uiFont (12.0f));
-    g.drawText ("Style", left, 22, 60, 28, juce::Justification::centredLeft);
+    g.drawText ("Style", left + 82, 22, 48, 28, juce::Justification::centredLeft);
 
     const int tempoY = 22 + 44;
     int x = left;
@@ -986,7 +989,7 @@ void RhythmView::updateTransportControls()
     }
 
     playButton.setButtonText (playing ? "Stop" : "Play");
-    styleRhythmButton (playButton, playing, playing);
+    styleRhythmButton (playButton, true, playing);
 
     metronomeToggle.setButtonText (metronomeArmed ? "Metronome: On" : "Metronome: Off");
     styleRhythmButton (metronomeToggle, metronomeArmed);

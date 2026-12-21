@@ -9407,6 +9407,7 @@ void MainComponent::showTabMenu (int menuIndex, juce::Component* anchor)
             menu.addItem (20, "Visual", true, currentTab == visual);
             menu.addItem (21, "Mix", true, currentTab == mix);
             menu.addItem (22, "Wiring", true, currentTab == wiring);
+            menu.addItem (27, "Rhythm", true, currentTab == rhythm);
             menu.addItem (23, "Settings", true, currentTab == settings);
             menu.addSeparator();
             menu.addItem (24, "On-screen keyboard", true, AppConfig::get().keyboardVisible);
@@ -9463,6 +9464,7 @@ void MainComponent::showTabMenu (int menuIndex, juce::Component* anchor)
             case 20: safe->setTab (visual); break;
             case 21: safe->setTab (mix); break;
             case 22: safe->setTab (wiring); break;
+            case 27: safe->setTab (rhythm); break;
             case 23: safe->setTab (settings); break;
             case 24: safe->visualView->setKeyboardVisible (! AppConfig::get().keyboardVisible); break;
             case 25:

@@ -635,7 +635,16 @@ struct RhythmPlayer::Kit
 RhythmPlayer::RhythmPlayer()
 {
     kit = std::make_unique<Kit>();
-    kit->load();
+    const bool loaded = kit->load();
+
+    int pitchedRootCount = 0;
+    for (const auto& bank : kit->pitched)
+        pitchedRootCount += (int) bank.size();
+
+    juce::Logger::writeToLog (juce::String ("[surface] rhythm kit ")
+                              + (loaded ? "loaded" : "FAILED")
+                              + ": drums=" + juce::String ((int) kit->drums.size())
+                              + " pitchedRoots=" + juce::String (pitchedRootCount));
 
     for (auto& g : partGains)
         g.store (1.0f, std::memory_order_relaxed);

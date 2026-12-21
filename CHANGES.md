@@ -1,5 +1,13 @@
 # Surface: changes in this build
 
+## Rhythm section (fifth tab)
+- Added a fifth **Rhythm** tab using the same flat Surface controls.
+- **Metronome moved out of Mix into Rhythm.** One shared tempo bar: Play/Stop, BPM -/+, metronome On/Off (no confusing "click" wording) and metronome style.
+- Imports and plays Yamaha `.prs` / `.sty` styles with Intro A-D, Main A-D, Fill and Ending A-D sections; fills return to the current Main, intros lead into Main A, endings stop cleanly.
+- Built-in sample player baked from the **JJazzLab SoundFont** (actual drum kit and instrument samples) so rhythm plays with the external keyboard off and keeps working after JJazzLab is uninstalled. Surface keeps its own copy of styles in `%APPDATA%\Surface\rhythms`.
+- Three quick presets: **Drums only** (default), **Drums + Bass**, **Full accompaniment**. Individual part buttons and liquid-style faders (collapsible under **Levels**) for Drums, Percussion, Bass, Chords, Pad, Phrase 1 and Phrase 2. Part faders follow Fine faders smoothing and animation modes.
+- Samples are resampled from the actual device sample rate, so changing audio sample rate does not alter rhythm pitch or the existing plugin tuning behavior.
+
 ## Fine faders
 - New **Fine** setting near PANIC on Windows (and near Focus on phone): Off, Quick, Medium, Smooth, Smooth +, or Smooth ++. When on, faders and knobs in Visual and Mix (and phone synced/local controls) slew/fade to the new value instead of jumping immediately; Off restores instant response. The mode is saved and synced with the phone.
 - Smooth / Smooth + / Smooth ++ add a liquid touch-follow animation while the fade runs: glowing moving crest and sheen on faders, pulsing aura on knobs, plus a touch ripple at the pointer/finger. Speed matches the chosen fade; Off/Quick/Medium stay still.
