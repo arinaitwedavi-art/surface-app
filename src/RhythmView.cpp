@@ -389,6 +389,30 @@ void RhythmView::scanStyles()
         return a.getRelativePathFrom (dir).compareIgnoreCase (b.getRelativePathFrom (dir)) < 0;
     });
 
+    juce::Logger::writeToLog ("[surface] rhythm library: " + juce::String ((int) styleFiles.size())
+                              + " styles in " + dir.getFullPathName());
+
+    if (juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_SCAN_ALL", {}) == "1")
+    {
+        int okCount = 0, failCount = 0;
+        for (const auto& f : styleFiles)
+        {
+            std::shared_ptr<RhythmStyleData> testStyle;
+            juce::String testError;
+            if (RhythmStyleLoader::load (f, testStyle, testError))
+                ++okCount;
+            else
+            {
+                ++failCount;
+                if (failCount <= 10)
+                    juce::Logger::writeToLog ("[surface] rhythm parse failed: " + f.getFullPathName()
+                                              + " - " + testError);
+            }
+        }
+        juce::Logger::writeToLog ("[surface] rhythm parse all: ok=" + juce::String (okCount)
+                                  + " failed=" + juce::String (failCount));
+    }
+
     const auto previousPath = AppConfig::get().rhythmStylePath;
     updatingControls = true;
     styleBox.clear (juce::dontSendNotification);
@@ -451,6 +475,11 @@ void RhythmView::loadSelectedStyle()
 
     if (mainIndex >= 0)
         engine.requestRhythmSection (mainIndex, false);
+
+    juce::Logger::writeToLog ("[surface] rhythm style loaded: " + style->name
+                              + " ppq=" + juce::String (style->ppq)
+                              + " " + juce::String (style->timeSigNum) + "/" + juce::String (style->timeSigDen)
+                              + " sections=" + juce::String ((int) style->sections.size()));
 
     AppConfig::get().rhythmStylePath = styleFiles[(size_t) idx].getFullPathName();
     AppConfig::get().save();
