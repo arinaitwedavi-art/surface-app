@@ -519,7 +519,7 @@ struct RhythmPlayer::Kit
         size_t pos = 4;
         const auto* end = raw + dataSize;
 
-        auto need = [&end, &pos] (size_t n) { return pos + n <= (size_t) (end - raw); };
+        auto need = [&] (size_t n) { return pos + n <= (size_t) (end - raw); };
         auto u16 = [&] () { const auto v = readLe<uint16_t> (raw + pos); pos += 2; return v; };
         auto u32 = [&] () { const auto v = readLe<uint32_t> (raw + pos); pos += 4; return v; };
 
