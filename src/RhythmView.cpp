@@ -10,13 +10,10 @@ namespace surface
 {
 namespace
 {
-const juce::Colour rhythmOffBg (0xff1c222b);
-const juce::Colour rhythmOffText (0xffedf2f8);
-
 void styleRhythmButton (juce::TextButton& button, bool active, bool danger = false)
 {
-    const auto bg = active ? (danger ? SCol::danger : SCol::primary) : rhythmOffBg;
-    const auto fg = active ? juce::Colours::white : rhythmOffText;
+    const auto bg = active ? (danger ? SCol::danger : SCol::primary) : SCol::secondary;
+    const auto fg = active ? juce::Colours::white : SCol::text;
     button.setAlpha (1.0f);
     button.setColour (juce::TextButton::buttonColourId, bg);
     button.setColour (juce::TextButton::buttonOnColourId, bg);
@@ -26,8 +23,8 @@ void styleRhythmButton (juce::TextButton& button, bool active, bool danger = fal
 
 void styleRhythmButtonDisabled (juce::TextButton& button)
 {
-    const auto bg = juce::Colour (0xff39424e);
-    const auto fg = juce::Colour (0xff8a95a3);
+    const auto bg = SCol::secondary.withMultipliedAlpha (0.55f);
+    const auto fg = SCol::muted;
     button.setAlpha (1.0f);
     button.setColour (juce::TextButton::buttonColourId, bg);
     button.setColour (juce::TextButton::buttonOnColourId, bg);
@@ -212,62 +209,35 @@ RhythmView::RhythmView (Engine& e)
     addAndMakeVisible (refreshStyles);
 
     styleRhythmButton (addFolderButton, false);
-    addFolderButton.setTooltip ("Import a folder of Yamaha .prs styles into the Surface library");
+    addFolderButton.setTooltip ("Import .prs/.sty files or a folder into the Surface rhythm library");
     addFolderButton.onClick = [this]
     {
-        folderChooser = std::make_unique<juce::FileChooser> (
-            "Choose a folder of Yamaha style files (.prs)", juce::File(), "*");
+        const int catIdx = categoryBox.getSelectedItemIndex();
+        const auto currentCategory = juce::isPositiveAndBelow (catIdx, categories.size())
+                                         ? categories[catIdx] : juce::String ("Imported");
+
+        juce::PopupMenu menu;
+        menu.setLookAndFeel (&getLookAndFeel());
+        menu.addItem (1, "Import file(s) to " + currentCategory + "...");
+        menu.addItem (2, "Import file(s) to new category...");
+        menu.addSeparator();
+        menu.addItem (3, "Import folder as category...");
+
         juce::Component::SafePointer<RhythmView> safe (this);
-        folderChooser->launchAsync (juce::FileBrowserComponent::openMode
-                                        | juce::FileBrowserComponent::canSelectDirectories,
-                                    [safe] (const juce::FileChooser& chooser)
+        menu.showMenuAsync (juce::PopupMenu::Options()
+                                .withTargetComponent (&addFolderButton)
+                                .withMinimumWidth (240),
+                            [safe, currentCategory] (int result)
         {
-            if (safe == nullptr)
+            if (safe == nullptr || result == 0)
                 return;
 
-            const auto folder = chooser.getResult();
-
-            if (! folder.isDirectory())
-                return;
-
-            const auto dest = safe->engine.getAppDir().getChildFile ("rhythms")
-                                                             .getChildFile ("Imported")
-                                                             .getChildFile (folder.getFileName());
-            copyStylesRecursively (folder, dest);
-            safe->scanStyles();
-
-            int found = -1;
-
-            for (int i = 0; i < (int) safe->styleFiles.size(); ++i)
-                if (safe->styleFiles[(size_t) i].isAChildOf (dest))
-                {
-                    found = i;
-                    break;
-                }
-
-            if (found >= 0)
-            {
-                safe->currentStyleFileIndex = found;
-                const auto cat = safe->categoryForFile (safe->styleFiles[(size_t) found]);
-
-                for (int c = 0; c < safe->categories.size(); ++c)
-                    if (safe->categories[c] == cat)
-                    {
-                        safe->updatingControls = true;
-                        safe->categoryBox.setSelectedItemIndex (c, juce::dontSendNotification);
-                        safe->updatingControls = false;
-                        break;
-                    }
-
-                safe->rebuildStyleList (true);
-                safe->loadSelectedStyle();
-            }
-            else if (safe->currentStyleFileIndex < 0)
-            {
-                safe->loadSelectedStyle();
-            }
-
-            safe->repaint();
+            if (result == 1)
+                safe->importFileChooser (currentCategory);
+            else if (result == 2)
+                safe->promptNewCategoryAndImport();
+            else if (result == 3)
+                safe->importFolderChooser();
         });
     };
     addAndMakeVisible (addFolderButton);
@@ -595,6 +565,200 @@ juce::String RhythmView::categoryForFile (const juce::File& file) const
     return parts.joinIntoString (" / ");
 }
 
+juce::String RhythmView::sanitiseCategoryName (const juce::String& name) const
+{
+    const auto trimmed = name.trim();
+    juce::String out;
+    bool lastSpace = true;
+
+    for (int i = 0; i < trimmed.length() && out.length() < 64; ++i)
+    {
+        const auto ch = trimmed[i];
+        const bool invalid = ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?'
+                             || ch == '"' || ch == '<' || ch == '>' || ch == '|'
+                             || ch == '.' && out.isEmpty();
+
+        if (invalid)
+            continue;
+
+        if (ch == ' ' || ch == '\t')
+        {
+            if (! lastSpace)
+                out << ' ';
+
+            lastSpace = true;
+        }
+        else
+        {
+            out << ch;
+            lastSpace = false;
+        }
+    }
+
+    out = out.trimEnd();
+
+    if (out == "." || out == "..")
+        return {};
+
+    return out;
+}
+
+void RhythmView::selectStyleFile (const juce::File& file)
+{
+    updatingControls = true;
+    searchBox.clear();
+    updatingControls = false;
+
+    scanStyles();
+
+    int found = -1;
+
+    for (int i = 0; i < (int) styleFiles.size(); ++i)
+        if (styleFiles[(size_t) i] == file)
+        {
+            found = i;
+            break;
+        }
+
+    if (found < 0)
+    {
+        repaint();
+        return;
+    }
+
+    currentStyleFileIndex = found;
+    const auto cat = categoryForFile (file);
+
+    for (int c = 0; c < categories.size(); ++c)
+        if (categories[c] == cat)
+        {
+            updatingControls = true;
+            categoryBox.setSelectedItemIndex (c, juce::dontSendNotification);
+            updatingControls = false;
+            break;
+        }
+
+    rebuildStyleList (true);
+    loadSelectedStyle();
+    repaint();
+}
+
+void RhythmView::importFileChooser (const juce::String& categoryName)
+{
+    const auto cleanCategory = sanitiseCategoryName (categoryName);
+
+    if (cleanCategory.isEmpty())
+        return;
+
+    folderChooser = std::make_unique<juce::FileChooser> (
+        "Choose Yamaha style files (.prs or .sty)", juce::File(), "*.prs;*.sty");
+
+    juce::Component::SafePointer<RhythmView> safe (this);
+    folderChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                    | juce::FileBrowserComponent::canSelectFiles
+                                    | juce::FileBrowserComponent::canSelectMultiple,
+                                [safe, cleanCategory] (const juce::FileChooser& chooser)
+    {
+        if (safe == nullptr)
+            return;
+
+        const auto files = chooser.getResults();
+
+        if (files.isEmpty())
+            return;
+
+        const auto dest = safe->engine.getAppDir().getChildFile ("rhythms").getChildFile (cleanCategory);
+        dest.createDirectory();
+        juce::File firstCopied;
+
+        for (const auto& file : files)
+        {
+            if (! file.existsAsFile() || ! isStyleExtension (file.getFileExtension()))
+                continue;
+
+            const auto target = dest.getChildFile (file.getFileName());
+
+            if (target != file)
+                file.copyFileTo (target);
+
+            if (firstCopied == juce::File() && target.existsAsFile())
+                firstCopied = target;
+        }
+
+        if (firstCopied != juce::File())
+            safe->selectStyleFile (firstCopied);
+        else
+            safe->scanStyles();
+    });
+}
+
+void RhythmView::promptNewCategoryAndImport()
+{
+    auto* window = new juce::AlertWindow ("New category",
+                                          "Name the category for the imported style file(s):",
+                                          juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("name", "", "Category name");
+    window->addButton ("Import files...", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<RhythmView> safe (this);
+    window->enterModalState (true, juce::ModalCallbackFunction::create (
+        [safe, window] (int result)
+        {
+            if (safe == nullptr || result != 1)
+                return;
+
+            const auto clean = safe->sanitiseCategoryName (window->getTextEditorContents ("name"));
+
+            if (clean.isNotEmpty())
+                safe->importFileChooser (clean);
+        }), true);
+}
+
+void RhythmView::importFolderChooser()
+{
+    folderChooser = std::make_unique<juce::FileChooser> (
+        "Choose a folder of Yamaha style files (.prs / .sty)", juce::File(), "*");
+
+    juce::Component::SafePointer<RhythmView> safe (this);
+    folderChooser->launchAsync (juce::FileBrowserComponent::openMode
+                                    | juce::FileBrowserComponent::canSelectDirectories,
+                                [safe] (const juce::FileChooser& chooser)
+    {
+        if (safe == nullptr)
+            return;
+
+        const auto folder = chooser.getResult();
+
+        if (! folder.isDirectory())
+            return;
+
+        auto category = safe->sanitiseCategoryName (folder.getFileName());
+
+        if (category.isEmpty())
+            category = "Imported";
+
+        const auto dest = safe->engine.getAppDir().getChildFile ("rhythms").getChildFile (category);
+        copyStylesRecursively (folder, dest);
+
+        juce::Array<juce::File> copied;
+        dest.findChildFiles (copied, juce::File::findFiles, true, "*");
+        std::sort (copied.begin(), copied.end(), [] (const juce::File& a, const juce::File& b)
+        {
+            return a.getFullPathName().compareIgnoreCase (b.getFullPathName()) < 0;
+        });
+
+        for (const auto& f : copied)
+            if (isStyleExtension (f.getFileExtension()))
+            {
+                safe->selectStyleFile (f);
+                return;
+            }
+
+        safe->scanStyles();
+    });
+}
+
 void RhythmView::scanStyles()
 {
     const bool trace = juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_TRACE", {}) == "1";
@@ -846,6 +1010,7 @@ void RhythmView::loadSelectedStyle()
     {
         engine.clearRhythmStyle();
         lastStyleName.clear();
+        lastMainIndex = -1;
         rebuildSectionButtons();
         updatePartButtons();
         updateTransportControls();
@@ -863,6 +1028,7 @@ void RhythmView::loadSelectedStyle()
                                   + file.getFullPathName() + " - " + error);
         engine.clearRhythmStyle();
         lastStyleName.clear();
+        lastMainIndex = -1;
         rebuildSectionButtons();
         updatePartButtons();
         updateTransportControls();
@@ -887,6 +1053,7 @@ void RhythmView::loadSelectedStyle()
                                   + " category=" + categoryForFile (file));
 
     lastStyleName = file.getFileNameWithoutExtension();
+    lastMainIndex = -1;
     rebuildSectionButtons();
     updatePartButtons();
     updateTransportControls();
@@ -1501,8 +1668,46 @@ void RhythmView::updateTransportControls()
 
     styleRhythmButton (levelsToggle, levelsOpen);
 
-    auto styleGroup = [this, current] (juce::OwnedArray<juce::TextButton>& buttons,
-                                       const std::array<int, 4>& indices)
+    auto* style = engine.getRhythmStyle();
+    const int sectionCount = style != nullptr ? (int) style->sections.size() : 0;
+
+    auto roleOf = [style, sectionCount] (int index) -> int
+    {
+        if (style != nullptr && juce::isPositiveAndBelow (index, sectionCount))
+            return (int) style->sections[(size_t) index].role;
+
+        return -1;
+    };
+
+    const int currentRole = roleOf (current);
+    const bool currentIsFill = currentRole == (int) RhythmSectionRole::fill;
+
+    if (currentRole == (int) RhythmSectionRole::main)
+        lastMainIndex = current;
+    else if (currentRole == (int) RhythmSectionRole::intro || currentRole == (int) RhythmSectionRole::ending)
+        lastMainIndex = -1;
+
+    int litMainIndex = -1;
+
+    if (currentIsFill)
+    {
+        litMainIndex = lastMainIndex;
+
+        if (litMainIndex < 0 && style != nullptr)
+            litMainIndex = style->findSection (RhythmSectionRole::main, 0);
+    }
+    else if (currentRole == (int) RhythmSectionRole::main)
+        litMainIndex = current;
+
+    const int requested = playing ? engine.getRhythmRequestedSection() : -1;
+    const int requestedRole = roleOf (requested);
+    const bool pending = playing && requested >= 0 && requested != current;
+    const int blinkPhase = (int) (juce::Time::getMillisecondCounterHiRes() / 350.0);
+    const bool blinkOn = (blinkPhase % 2) == 0;
+
+    auto styleGroup = [this, current, currentIsFill, litMainIndex, requested, pending, blinkOn]
+                      (juce::OwnedArray<juce::TextButton>& buttons,
+                       const std::array<int, 4>& indices, bool mainRow)
     {
         for (int i = 0; i < buttons.size() && i < 4; ++i)
         {
@@ -1512,25 +1717,44 @@ void RhythmView::updateTransportControls()
                 continue;
             }
 
-            const bool on = indices[(size_t) i] >= 0 && indices[(size_t) i] == current;
+            const int idx = indices[(size_t) i];
+            bool on = false;
+
+            if (mainRow)
+                on = idx >= 0 && idx == litMainIndex;
+            else
+                on = idx >= 0 && idx == current && ! currentIsFill;
+
+            if (pending && idx >= 0 && idx == requested)
+                on = blinkOn;
+
             styleRhythmButton (*buttons[i], on);
         }
     };
 
-    styleGroup (introButtons, introSectionIndex);
-    styleGroup (mainButtons, mainSectionIndex);
-    styleGroup (endingButtons, endingSectionIndex);
+    styleGroup (introButtons, introSectionIndex, false);
+    styleGroup (mainButtons, mainSectionIndex, true);
+    styleGroup (endingButtons, endingSectionIndex, false);
 
-    bool currentIsFill = false;
-
-    if (auto* style = engine.getRhythmStyle())
-        if (juce::isPositiveAndBelow (current, (int) style->sections.size()))
-            currentIsFill = style->sections[(size_t) current].role == RhythmSectionRole::fill;
+    const bool pendingFill = pending && requestedRole == (int) RhythmSectionRole::fill;
+    const bool fillBlink = currentIsFill || pendingFill;
 
     if (fillButton.isEnabled())
-        styleRhythmButton (fillButton, currentIsFill);
+        styleRhythmButton (fillButton, fillBlink ? blinkOn : false);
     else
         styleRhythmButtonDisabled (fillButton);
+
+    const bool blinkActive = pending || currentIsFill || pendingFill;
+
+    if (blinkActive && blinkPhase != lastBlinkPhase)
+    {
+        lastBlinkPhase = blinkPhase;
+        repaint();
+    }
+    else if (! blinkActive)
+    {
+        lastBlinkPhase = -1;
+    }
 
     if (lastBpm != bpm || lastCurrentSection != current || lastPlaying != playing
         || lastMetronome != metroOn)

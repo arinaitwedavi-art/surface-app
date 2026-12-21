@@ -419,6 +419,7 @@ private:
     void rebuildStyleList (bool keepSelection);
     juce::String categoryForFile (const juce::File&) const;
     void loadSelectedStyle();
+    void selectStyleFile (const juce::File& file);
     void rebuildSectionButtons();
     void updatePartButtons();
     void updateTransportControls();
@@ -428,13 +429,17 @@ private:
     float gainForLevel (float level) const noexcept;
     void setPartLevel (int part, float newLevel, bool fromMouse);
     int partAtPoint (juce::Point<int> point) const;
+    juce::String sanitiseCategoryName (const juce::String& name) const;
+    void importFileChooser (const juce::String& categoryName);
+    void promptNewCategoryAndImport();
+    void importFolderChooser();
 
     Engine& engine;
     juce::ComboBox categoryBox;
     juce::ComboBox styleBox;
     juce::TextEditor searchBox;
     juce::TextButton refreshStyles { "Refresh" };
-    juce::TextButton addFolderButton { "Import folder..." };
+    juce::TextButton addFolderButton { "Import..." };
     juce::TextButton playButton { "Play" };
     juce::TextButton bpmDown { "-" };
     juce::TextButton bpmUp { "+" };
@@ -475,6 +480,8 @@ private:
     bool lastPlaying = false;
     bool lastMetronome = false;
     int lastCurrentSection = -2;
+    int lastMainIndex = -1;
+    int lastBlinkPhase = -1;
     int lastBpm = -1;
     juce::String lastStyleName;
     bool debugRhythm = false;
