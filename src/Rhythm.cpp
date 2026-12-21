@@ -573,6 +573,7 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
         {
             const uint32_t extLen = readBe32 (extPos + 4);
             const size_t bodyStart = extPos + 8;
+            traceLog ("ext chunk at " + juce::String ((int) extPos) + " len " + juce::String ((int) extLen));
 
             if (bodyStart + extLen > size)
                 break;
@@ -588,12 +589,14 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
                     size_t q = p + 8;
                     const size_t segEnd = std::min (bodyEnd, q + (size_t) segLen);
                     p = segEnd;
+                    traceLog ("cseg at " + juce::String ((int) q) + " len " + juce::String ((int) segLen));
 
                     if (q + 8 > segEnd || std::memcmp (data + q, "Sdec", 4) != 0)
                         continue;
 
                     const uint32_t sdecLen = readBe32 (q + 4);
                     q += 8;
+                    traceLog ("sdec len " + juce::String ((int) sdecLen));
 
                     if (q + sdecLen > segEnd)
                         continue;
@@ -601,6 +604,7 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
                     const auto sdec = juce::String::fromUTF8 (
                         reinterpret_cast<const char*> (data + q), (int) sdecLen);
                     q += sdecLen;
+                    traceLog ("sdec text " + sdec);
 
                     static const int destParts[8] {
                         partPercussion, partDrums, partBass, partChords,
@@ -617,6 +621,7 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
                         const bool isCtab = std::memcmp (data + q, "Ctab", 4) == 0;
                         const bool isCtb2 = std::memcmp (data + q, "Ctb2", 4) == 0;
                         const uint32_t partLen = readBe32 (q + 4);
+                        traceLog ("part " + juce::String ((int) q) + " len " + juce::String ((int) partLen));
                         q += 8;
 
                         if (q + partLen > segEnd)
@@ -642,17 +647,20 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
 
                     if (anyPart)
                     {
-                        juce::StringArray names;
-                        names.addTokens (sdec, ",", false);
-                        names.removeEmptyStrings();
+                        traceLog ("anyPart true, splitting sdec");
+                        const auto names = juce::StringArray::fromTokens (sdec, ",", "");
+                        traceLog ("tokens " + juce::String (names.size()));
 
-                        for (const auto& name : names)
+                        for (int ni = 0; ni < names.size(); ++ni)
                         {
-                            const auto key = normalisedSectionKey (name);
+                            const auto key = normalisedSectionKey (names[ni]);
+                            traceLog ("token key " + key);
 
                             if (key.isNotEmpty())
                                 channelMaps[key] = partMap;
                         }
+
+                        traceLog ("cseg done");
                     }
                 }
             }
