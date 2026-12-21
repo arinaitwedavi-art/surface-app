@@ -1698,16 +1698,26 @@ void RhythmView::timerCallback()
     if (wasPlaying != playingNow && isVisible())
         repaint();
 
-    if (debugRhythm && playingNow && nowMs - lastRhythmDebugMs >= 1000.0)
+    if (debugRhythm && playingNow)
     {
-        lastRhythmDebugMs = nowMs;
-        const int triggered = engine.getRhythmTriggeredNotes();
-        juce::Logger::writeToLog ("[surface] rhythm debug: section="
-                                  + juce::String (engine.getRhythmCurrentSection())
-                                  + " voices=" + juce::String (engine.getRhythmActiveVoices())
-                                  + " notes=" + juce::String (triggered - lastRhythmTriggered)
-                                  + " peak=" + juce::String (engine.getRhythmOutputPeak(), 3));
-        lastRhythmTriggered = triggered;
+        debugPeakMax = std::max (debugPeakMax, engine.getRhythmOutputPeak());
+
+        if (nowMs - lastRhythmDebugMs >= 1000.0)
+        {
+            lastRhythmDebugMs = nowMs;
+            const int triggered = engine.getRhythmTriggeredNotes();
+            juce::Logger::writeToLog ("[surface] rhythm debug: section="
+                                      + juce::String (engine.getRhythmCurrentSection())
+                                      + " voices=" + juce::String (engine.getRhythmActiveVoices())
+                                      + " notes=" + juce::String (triggered - lastRhythmTriggered)
+                                      + " peak=" + juce::String (debugPeakMax, 3));
+            lastRhythmTriggered = triggered;
+            debugPeakMax = 0.0f;
+        }
+    }
+    else
+    {
+        debugPeakMax = 0.0f;
     }
 }
 

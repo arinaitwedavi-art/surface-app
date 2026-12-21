@@ -147,7 +147,7 @@ private:
         int duration = 0;
     };
 
-    static constexpr int maxVoices = 64;
+    static constexpr int maxVoices = 160;
 
     void resetForStyle (const RhythmStyleData* style) noexcept;
     void clearVoices() noexcept;

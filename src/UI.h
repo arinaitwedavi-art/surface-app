@@ -486,6 +486,7 @@ private:
     bool debugRhythm = false;
     double lastRhythmDebugMs = 0.0;
     int lastRhythmTriggered = 0;
+    float debugPeakMax = 0.0f;
 };
 
 class PadButton : public juce::Component

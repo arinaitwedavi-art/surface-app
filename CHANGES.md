@@ -1,6 +1,8 @@
 # Surface: changes in this build
 
 ## Rhythm playback correctness and UI
+- **Mix bus/master fixes (audio review):** master fader now applies to plugins, metronome and the rhythm bus together; one soft output limiter after the master fader protects the summed mix from clipping. Rhythm has its own soft limiter too. Voice pool raised from 64 to 160 so busy drum parts do not cut off ringing hits. Pitched release tail uses 80 ms at the source sample rate.
+- **Kit balance:** pan uses an equal-power law without a +3 dB hard-pan boost, and drum levels are gently evened toward the kit median peak (clamped 0.5x-2x). Missing pitched programs use the nearest available instrument instead of the first bank.
 - **CASM channel mapping:** every style section now uses the Yamaha CASM map to route source MIDI channels to Drums, Percussion, Bass, Chords, Pad, Phrase 1 and Phrase 2, instead of assuming channels 9-16. Notes on channels 1-8 are no longer dropped or mis-assigned.
 - **SInt instruments, volumes and pan:** parses the Yamaha SInt section for each source channel's bank/program, CC7 volume, CC10 pan and MegaVoice flag. Tyros/XG addresses are resolved to GM sounds using JJazzLab's own `YamahaRefSynth.ins` table (embedded in the app).
 - **Full drum range:** the baked kit now contains every note the JJazzLab SoundFont renders (116 drum notes, including XG percussion notes below 27 and above 87 that were previously silent, such as the half-beat snare hits in LoveSong).

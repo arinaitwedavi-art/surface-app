@@ -149,22 +149,26 @@ void panGains (float pan, float& left, float& right) noexcept
 {
     const float p = juce::jlimit (-1.0f, 1.0f, pan);
     const float angle = (p + 1.0f) * 0.25f * juce::MathConstants<float>::pi;
-    left = std::cos (angle) * 1.41421356f;
-    right = std::sin (angle) * 1.41421356f;
+    // Equal-power law: centre is -3 dB per channel, hard-pan is unity on one side.
+    left = std::cos (angle);
+    right = std::sin (angle);
 }
 
 float baseGainForPart (int part) noexcept
 {
+    // CC7 volume and note velocity are applied with the same squared curves
+    // FluidSynth uses. These makeup gains put a typical style at a healthy
+    // level before the rhythm bus soft limiter (max +1.0).
     switch (part)
     {
-        case partDrums:      return 1.05f;
-        case partPercussion: return 0.95f;
-        case partBass:       return 1.30f;
-        case partChords:     return 0.95f;
-        case partPad:        return 0.85f;
-        case partPhrase1:    return 1.00f;
-        case partPhrase2:    return 1.00f;
-        default:             return 1.00f;
+        case partDrums:      return 4.20f;
+        case partPercussion: return 3.60f;
+        case partBass:       return 4.20f;
+        case partChords:     return 3.40f;
+        case partPad:        return 3.00f;
+        case partPhrase1:    return 3.60f;
+        case partPhrase2:    return 3.60f;
+        default:             return 3.50f;
     }
 }
 
@@ -759,6 +763,7 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
                 }
             }
 
+
             if (part < 0 || accType < 0)
                 continue;
 
@@ -870,6 +875,7 @@ struct RhythmPlayer::Kit
     double sourceRate = 44100.0;
     std::map<int, std::vector<Pitched>> pitched;
     std::map<int, std::vector<int16_t>> drums;
+    std::map<int, float> drumLevel;   // per-drum gain so the kit sits evenly
     bool loaded = false;
 
     bool load()
@@ -953,8 +959,41 @@ struct RhythmPlayer::Kit
             }
         }
 
+        // Even out the kit: scale each drum toward the median peak of the kit.
+        std::vector<int> peaks;
+        std::map<int, int> peakOf;
+
+        for (const auto& d : drums)
+        {
+            int peak = 0;
+            for (auto s : d.second)
+                peak = std::max (peak, std::abs ((int) s));
+
+            peakOf[d.first] = peak;
+            if (peak > 0)
+                peaks.push_back (peak);
+        }
+
+        if (! peaks.empty())
+        {
+            std::sort (peaks.begin(), peaks.end());
+            const float median = (float) peaks[peaks.size() / 2];
+
+            for (const auto& pk : peakOf)
+            {
+                const float ratio = pk.second > 0 ? median / (float) pk.second : 1.0f;
+                drumLevel[pk.first] = juce::jlimit (0.5f, 2.0f, ratio);
+            }
+        }
+
         loaded = ! drums.empty() && ! pitched.empty();
         return loaded;
+    }
+
+    float drumGainFor (int note) const
+    {
+        const auto it = drumLevel.find (note);
+        return it != drumLevel.end() ? it->second : 1.0f;
     }
 
     const std::vector<int16_t>* drumFor (int note) const
@@ -997,10 +1036,24 @@ struct RhythmPlayer::Kit
             if (const auto* p = findInBank (fallbackProgram))
                 return p;
 
-        if (! pitched.empty())
-            return findInBank (pitched.begin()->first);
+        // Nearest available program number (same instrument family first).
+        int bestProgram = -1;
+        int bestDist = 1000;
 
-        return nullptr;
+        for (const auto& entry : pitched)
+        {
+            if (entry.second.empty())
+                continue;
+
+            const int d = std::abs (entry.first - program);
+            if (d < bestDist)
+            {
+                bestDist = d;
+                bestProgram = entry.first;
+            }
+        }
+
+        return bestProgram >= 0 ? findInBank (bestProgram) : nullptr;
     }
 };
 
@@ -1296,6 +1349,7 @@ void RhythmPlayer::triggerDrum (int part, int noteNumber, int velocity, int dela
 
     const float gain = partGains[(size_t) part].load (std::memory_order_relaxed)
                        * baseGainForPart (part)
+                       * kit->drumGainFor (noteNumber)
                        * juce::jlimit (0.0f, 1.0f, noteVolume)
                        * velocityGain (velocity);
 
@@ -1364,7 +1418,7 @@ void RhythmPlayer::triggerPitched (int part, int accType, int program, int noteN
     {
         const double durSamples = (double) durationTicks / ticksPerSample;
         const double durPos = durSamples * step;
-        endPos = std::min (endPos, std::max (1.0, durPos + step * (sampleRate * 0.08)));
+        endPos = std::min (endPos, std::max (1.0, durPos + kit->sourceRate * 0.08));
     }
 
     const float gain = partGains[(size_t) part].load (std::memory_order_relaxed)

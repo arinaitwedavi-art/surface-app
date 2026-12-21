@@ -1505,8 +1505,6 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
     outputBuffer.clear();
     processGraph (numSamples);
 
-    outputBuffer.applyGain (masterGain.load (std::memory_order_relaxed));
-
     const bool metroOn = metronomeOn.load (std::memory_order_relaxed);
     const double sr = juce::jmax (1.0, sampleRate.load());
     const double userBpm = bpm.load (std::memory_order_relaxed);
@@ -1593,6 +1591,27 @@ void Engine::audioDeviceIOCallbackWithContext (const float* const* inputChannelD
     }
 
     lastMetronomeOn = metroOn;
+
+    // Master fader after every source (plugins, metronome, rhythm bus), then a
+    // single output limiter so the summed mix cannot clip.
+    outputBuffer.applyGain (masterGain.load (std::memory_order_relaxed));
+
+    for (int ch = 0; ch < juce::jmin (2, outputBuffer.getNumChannels()); ++ch)
+    {
+        float* d = outputBuffer.getWritePointer (ch);
+
+        for (int i = 0; i < numSamples; ++i)
+        {
+            const float x = d[i];
+            const float ax = std::abs (x);
+
+            if (ax > 0.8f)
+            {
+                const float y = 0.8f + 0.2f * std::tanh ((ax - 0.8f) / 0.2f);
+                d[i] = x < 0.0f ? -y : y;
+            }
+        }
+    }
 
     masterPeakL.store (outputBuffer.getMagnitude (0, 0, numSamples), std::memory_order_relaxed);
 
