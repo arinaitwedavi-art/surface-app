@@ -307,6 +307,13 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
 {
     const auto* data = static_cast<const uint8_t*> (fileBytes.getData());
     const size_t size = fileBytes.getSize();
+    const bool trace = juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_TRACE", {}) == "1";
+    auto traceLog = [trace] (const juce::String& message)
+    {
+        if (trace)
+            juce::Logger::writeToLog ("[surface] rhythm trace: " + message);
+    };
+    traceLog ("parse start");
 
     if (data == nullptr || size < 14 || std::memcmp (data, "MThd", 4) != 0)
     {
@@ -544,6 +551,9 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
         maxTick = std::max (maxTick, tick);
     }
 
+    traceLog ("midi tracks parsed: notes=" + juce::String ((int) rawNotes.size())
+              + " markers=" + juce::String ((int) markers.size()));
+
     // Yamaha SFF extension chunks follow the MIDI tracks. CASM tells which
     // source MIDI channel is used for each accompaniment part (Drums,
     // Percussion, Bass, Chords, Pad, Phrase 1/2) in each style section. Source
@@ -651,6 +661,8 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
         }
     }
 
+    traceLog ("casm parsed: sections=" + juce::String ((int) channelMaps.size()));
+
     if (markers.empty())
     {
         error = "No style sections found";
@@ -680,11 +692,15 @@ bool parsePrs (const juce::MemoryBlock& fileBytes, RhythmStyleData& style, juce:
         return false;
     }
 
+    traceLog ("sections found: " + juce::String ((int) sections.size()));
     std::sort (rawNotes.begin(), rawNotes.end(),
                [] (const RawNote& a, const RawNote& b) { return a.start < b.start; });
 
+    traceLog ("notes sorted: " + juce::String ((int) rawNotes.size()));
+
     for (size_t i = 0; i < sections.size(); ++i)
     {
+        traceLog ("section " + juce::String ((int) i) + " " + sections[i].name);
         const int64_t start = sections[i].tick;
         const int64_t end = (i + 1 < sections.size()) ? sections[i + 1].tick : maxTick;
 
@@ -823,6 +839,9 @@ bool RhythmStyleLoader::load (const juce::File& file, std::shared_ptr<RhythmStyl
     auto style = std::make_shared<RhythmStyleData>();
     style->name = file.getFileNameWithoutExtension();
     style->path = file.getFullPathName();
+
+    if (juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_TRACE", {}) == "1")
+        juce::Logger::writeToLog ("[surface] rhythm trace load: " + file.getFullPathName());
 
     if (! parsePrs (bytes, *style, error))
         return false;
