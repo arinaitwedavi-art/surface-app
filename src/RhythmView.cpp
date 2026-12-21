@@ -1700,7 +1700,7 @@ void RhythmView::timerCallback()
 
     if (debugRhythm && playingNow)
     {
-        debugPeakMax = std::max (debugPeakMax, engine.getRhythmOutputPeak());
+        debugPeakMax = juce::jmax (debugPeakMax, engine.getRhythmOutputPeak());
 
         if (nowMs - lastRhythmDebugMs >= 1000.0)
         {
