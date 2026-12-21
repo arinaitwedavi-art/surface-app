@@ -656,7 +656,7 @@ void RhythmView::importFileChooser (const juce::String& categoryName)
     juce::Component::SafePointer<RhythmView> safe (this);
     folderChooser->launchAsync (juce::FileBrowserComponent::openMode
                                     | juce::FileBrowserComponent::canSelectFiles
-                                    | juce::FileBrowserComponent::canSelectMultiple,
+                                    | juce::FileBrowserComponent::canSelectMultipleItems,
                                 [safe, cleanCategory] (const juce::FileChooser& chooser)
     {
         if (safe == nullptr)
