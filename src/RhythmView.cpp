@@ -603,8 +603,12 @@ juce::String RhythmView::categoryForFile (const juce::File& file) const
 
 void RhythmView::scanStyles()
 {
+    const bool trace = juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_TRACE", {}) == "1";
+    auto tr = [trace] (const juce::String& s) { if (trace) juce::Logger::writeToLog ("[surface] rhythm ui trace: " + s); };
+    tr ("scan start");
     stylesScanned = true;
     ensureRhythmLibrary();
+    tr ("library ready");
 
     const auto dir = engine.getAppDir().getChildFile ("rhythms");
     juce::Array<juce::File> all;
@@ -670,6 +674,8 @@ void RhythmView::scanStyles()
     for (const auto& c : cats)
         categories.add (c);
 
+    tr ("categories " + juce::String (categories.size()));
+
     // Keep the currently loaded style if it is still in the library, else use
     // the last style remembered in the settings, else the first available file.
     int desiredIndex = -1;
@@ -724,8 +730,10 @@ void RhythmView::scanStyles()
     }
 
     updatingControls = false;
+    tr ("category box populated");
 
     rebuildStyleList (false);
+    tr ("style list rebuilt current=" + juce::String (currentStyleFileIndex));
 
     if (desiredIndex >= 0 && currentStyleFileIndex != desiredIndex)
     {
@@ -745,9 +753,13 @@ void RhythmView::scanStyles()
         }
     }
 
+    tr ("scan style selection done");
     rebuildSectionButtons();
+    tr ("section buttons rebuilt");
     updateTransportControls();
+    tr ("transport updated");
     repaint();
+    tr ("scan done");
 }
 
 void RhythmView::rebuildStyleList (bool keepSelection)
@@ -1119,6 +1131,8 @@ void RhythmView::resized()
 
 void RhythmView::paint (juce::Graphics& g)
 {
+    const bool trace = juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_TRACE", {}) == "1";
+    if (trace) juce::Logger::writeToLog ("[surface] rhythm ui trace: paint start");
     g.fillAll (SCol::bg);
 
     const Layout L = computeLayout();
@@ -1152,6 +1166,8 @@ void RhythmView::paint (juce::Graphics& g)
         for (int i = 0; i < numRhythmParts; ++i)
             drawPartFader (g, i);
     }
+
+    if (trace) juce::Logger::writeToLog ("[surface] rhythm ui trace: paint end");
 }
 
 void RhythmView::drawStylePanel (juce::Graphics& g) const
@@ -1444,14 +1460,21 @@ void RhythmView::mouseUp (const juce::MouseEvent&)
 
 void RhythmView::refresh()
 {
+    const bool trace = juce::SystemStats::getEnvironmentVariable ("SURFACE_RHYTHM_TRACE", {}) == "1";
+    auto tr = [trace] (const juce::String& s) { if (trace) juce::Logger::writeToLog ("[surface] rhythm ui trace: " + s); };
+    tr ("refresh start");
     if (! stylesScanned)
         scanStyles();
-
+    tr ("refresh after scan");
     rebuildSectionButtons();
     updatePartButtons();
+    tr ("refresh parts");
     updateTransportControls();
+    tr ("refresh transport");
     resized();
+    tr ("refresh resized");
     repaint();
+    tr ("refresh done");
 }
 
 void RhythmView::updateTransportControls()
