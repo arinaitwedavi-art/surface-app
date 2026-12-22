@@ -87,6 +87,7 @@ struct AppConfig
     int lastTab = 0;
     juce::String lastSessionFile;
     bool animationsOn = true;
+    bool performanceMode = false;   // extra CPU/GPU savings for live playing
     int fineFaders = 0;   // 0 off, 1 quick, 2 medium, 3 smooth, 4 smooth +, 5 smooth ++
     juce::String rhythmStylePath;
     bool rhythmFadersOpen = false;
@@ -174,9 +175,11 @@ public:
 
     std::function<void (int)> onMenu;   // 0 File, 1 Edit, 2 View, 3 Devices, 4 Plugins, 5 Tools, 6 Help
     std::function<void()> onPanic;
+    std::function<void (bool)> onPerformanceMode;
 
     void setRigTitle (const juce::String& title);
     void setNativeWindowControls (bool nativeControls);
+    void setPerformanceMode (bool enabled);
     void setActiveTab (int) {}
     void setStatus (const juce::String&) {}
 
@@ -193,6 +196,8 @@ private:
     juce::String rigTitle;
     int hoverMenu = -1;
     bool nativeWindowControls = false;
+    bool performanceMode = false;
+    juce::TextButton performanceButton { "Performance" };
     WindowButton minimiseButton { WindowButton::Kind::minimise };
     WindowButton maximiseButton { WindowButton::Kind::maximise };
     WindowButton closeButton { WindowButton::Kind::close };
@@ -1056,6 +1061,7 @@ private:
     void refreshAll();
     void refreshAndroidLayout();
     void flushAndroidLayout();
+    void applyPerformanceMode (bool enabled, bool saveToConfig);
     void openPluginEditor (int nodeId);
     void openMidiInputSettings (int nodeId);
     void openMidiInputSettingsForDevice (const juce::String& deviceId, const juce::String& deviceName);
@@ -1123,6 +1129,7 @@ private:
     juce::StringArray cachedMidiDeviceIds;
     juce::StringArray cachedMidiDeviceNames;
     juce::Array<bool> cachedMidiDeviceInputs;
+    int performanceTimerTick = 0;
 };
 
 } // namespace surface

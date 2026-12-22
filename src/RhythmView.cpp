@@ -1560,9 +1560,11 @@ void RhythmView::drawPartFader (juce::Graphics& g, int part)
     g.fillRoundedRectangle (r, radius);
 
     const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
+    const bool perfMode = AppConfig::get().performanceMode;
     const bool touching = draggingPart == part || (touchFxPart == part && touchFxDown);
-    const bool fineGlow = fineMode >= 3 && (touching || partSlewing[(size_t) part]
-                                            || std::abs (partTargets[(size_t) part] - level) > 0.0015f);
+    const bool fineGlow = ! perfMode && fineMode >= 3
+                          && (touching || partSlewing[(size_t) part]
+                              || std::abs (partTargets[(size_t) part] - level) > 0.0015f);
 
     if (level > 0.001f)
     {
@@ -1603,7 +1605,7 @@ void RhythmView::drawPartFader (juce::Graphics& g, int part)
         }
     }
 
-    if (fineMode >= 3 && touchFxPart == part)
+    if (! perfMode && fineMode >= 3 && touchFxPart == part)
     {
         const double nowMs = juce::Time::getMillisecondCounterHiRes();
         const float cx = r.getX() + juce::jlimit (0.0f, r.getWidth(), touchFxX);
@@ -1659,7 +1661,7 @@ void RhythmView::mouseDown (const juce::MouseEvent& e)
 
     const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
 
-    if (fineMode >= 3)
+    if (fineMode >= 3 && ! AppConfig::get().performanceMode)
     {
         touchFxPart = part;
         touchFxDown = true;
@@ -1993,6 +1995,7 @@ void RhythmView::updateTransportControls()
 void RhythmView::timerCallback()
 {
     const int fineMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
+    const bool perfHidden = AppConfig::get().performanceMode && ! isVisible();
     const double nowMs = juce::Time::getMillisecondCounterHiRes();
     bool anySlewing = false;
 
@@ -2038,7 +2041,7 @@ void RhythmView::timerCallback()
 
     if (touchFxPart >= 0)
     {
-        if (fineMode < 3)
+        if (fineMode < 3 || AppConfig::get().performanceMode)
         {
             touchFxPart = -1;
             touchFxDown = false;
@@ -2051,8 +2054,13 @@ void RhythmView::timerCallback()
             rippleActive = true;
     }
 
-    if (isVisible() && (moved || rippleActive))
+    if (! perfHidden && isVisible() && (moved || rippleActive))
         repaint();
+
+    // Performance Mode: while another tab is open, only keep audio-facing
+    // slew/target work running; skip control-colour updates, repaints and logging.
+    if (perfHidden)
+        return;
 
     const bool wasPlaying = lastPlaying;
     const bool playingNow = engine.isRhythmPlaying();

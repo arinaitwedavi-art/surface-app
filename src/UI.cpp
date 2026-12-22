@@ -8,6 +8,16 @@
 #include <algorithm>
 #include <cmath>
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #ifndef WIN32_LEAN_AND_MEAN
+  #define WIN32_LEAN_AND_MEAN
+ #endif
+ #include <windows.h>
+#endif
+
 namespace surface
 {
 
@@ -414,6 +424,7 @@ void AppConfig::load()
     lastTab = file.getIntValue ("lastTab", 0);
     lastSessionFile = file.getValue ("lastSessionFile", {});
     animationsOn = file.getBoolValue ("animationsOn", true);
+    performanceMode = file.getBoolValue ("performanceMode", false);
     fineFaders = juce::jlimit (0, 5, file.getIntValue ("fineFaders", 0));
     rhythmStylePath = file.getValue ("rhythmStylePath", {});
     rhythmFadersOpen = file.getBoolValue ("rhythmFadersOpen", false);
@@ -449,6 +460,7 @@ void AppConfig::save()
     file.setValue ("lastTab", lastTab);
     file.setValue ("lastSessionFile", lastSessionFile);
     file.setValue ("animationsOn", animationsOn);
+    file.setValue ("performanceMode", performanceMode);
     file.setValue ("fineFaders", fineFaders);
     file.setValue ("rhythmStylePath", rhythmStylePath);
     file.setValue ("rhythmFadersOpen", rhythmFadersOpen);
@@ -921,9 +933,32 @@ HeaderBar::HeaderBar()
             app->systemRequestedQuit();
     };
 
+    performanceButton.setClickingTogglesState (true);
+    performanceButton.getProperties().set ("keepColour", true);
+    performanceButton.getProperties().set ("customOn", true);
+    performanceButton.setTooltip ("Surface Performance Mode: prioritises Surface and reduces background UI, repaint, link and plugin-polling work. Audio keeps using ASIO.");
+    performanceButton.onClick = [this]
+    {
+        if (onPerformanceMode)
+            onPerformanceMode (performanceButton.getToggleState());
+    };
+    addAndMakeVisible (performanceButton);
+
     addAndMakeVisible (minimiseButton);
     addAndMakeVisible (maximiseButton);
     addAndMakeVisible (closeButton);
+}
+
+void HeaderBar::setPerformanceMode (bool enabled)
+{
+    performanceMode = enabled;
+    performanceButton.setToggleState (enabled, juce::dontSendNotification);
+    performanceButton.setButtonText (enabled ? "Performance: On" : "Performance");
+    performanceButton.setColour (juce::TextButton::buttonColourId, SCol::panelAlt);
+    performanceButton.setColour (juce::TextButton::buttonOnColourId, SCol::primary);
+    performanceButton.setColour (juce::TextButton::textColourOffId, SCol::text);
+    performanceButton.setColour (juce::TextButton::textColourOnId,
+                                 Theme::isLight() ? juce::Colours::white : juce::Colour (0xff0d1013));
 }
 
 void HeaderBar::setNativeWindowControls (bool nativeControls)
@@ -979,6 +1014,8 @@ void HeaderBar::paint (juce::Graphics& g)
 
 void HeaderBar::resized()
 {
+    performanceButton.setBounds (426, 5, 146, juce::jmax (22, getHeight() - 10));
+
     if (nativeWindowControls)
     {
         minimiseButton.setBounds (0, 0, 0, 0);
@@ -4395,7 +4432,11 @@ void VisualView::timerCallback()
 
     // Polling a VST3 parameter set is surprisingly costly for some plugins;
     // ~10 Hz is plenty for visual/phone feedback and keeps the audio thread free.
-    if (++syncTick >= 3)
+    // Performance Mode halves that (and lowers it further while Visual is hidden).
+    const bool perfMode = AppConfig::get().performanceMode;
+    const int syncEvery = perfMode ? (isVisible() ? 6 : 9) : 3;
+
+    if (++syncTick >= syncEvery)
     {
         syncTick = 0;
         syncFromPlugin();
@@ -4475,7 +4516,7 @@ void VisualView::timerCallback()
         const int touchMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
         const double nowMs = juce::Time::getMillisecondCounterHiRes();
 
-        if (touchMode < 3)
+        if (touchMode < 3 || perfMode)
         {
             touchFxWidget = -1;
             touchFxDown = false;
@@ -4807,7 +4848,7 @@ void VisualView::paint (juce::Graphics& g)
             displayWidget.bounds.setWidth (juce::jmax (24, juce::roundToInt ((float) widget.bounds.getWidth() * widgetScaleX())));
             paintWidget (g, displayWidget, editMode && widget.id == selectedWidget);
 
-            if (paintFineMode >= 3 && touchFxWidget == widget.id
+            if (! AppConfig::get().performanceMode && paintFineMode >= 3 && touchFxWidget == widget.id
                 && (widget.type == Widget::Type::fader || widget.type == Widget::Type::knob))
             {
                 const double nowMs = juce::Time::getMillisecondCounterHiRes();
@@ -4865,7 +4906,8 @@ void VisualView::paintWidget (juce::Graphics& g, const Widget& widget, bool sele
 
     float value = juce::jlimit (0.0f, 1.07f, widget.value);
     const int fineGlowMode = juce::jlimit (0, 5, AppConfig::get().fineFaders);
-    const bool fineGlow = fineGlowMode >= 3 && targetValues.find (widget.id) != targetValues.end();
+    const bool fineGlow = ! AppConfig::get().performanceMode && fineGlowMode >= 3
+                          && targetValues.find (widget.id) != targetValues.end();
     const double glowSpeed = fineGlowMode == 3 ? 1.0 : (fineGlowMode == 4 ? 0.55 : 0.32);
     const double glowPhase = juce::Time::getMillisecondCounterHiRes() * 0.001 * 4.6 * glowSpeed;
 
@@ -8476,6 +8518,7 @@ MainComponent::MainComponent (Engine& e)
     stage.setBounds (0, 0, 1280, 800);
 
     header.onMenu = [this] (int index) { showTabMenu (index, &header); };
+    header.onPerformanceMode = [this] (bool enabled) { applyPerformanceMode (enabled, true); };
     header.onPanic = [this] { engine.panic(); };
    #if JUCE_WINDOWS
     header.setNativeWindowControls (true);
@@ -8615,6 +8658,7 @@ MainComponent::MainComponent (Engine& e)
     {
         if (auto* host = dynamic_cast<WindowHost*> (getTopLevelComponent()))
             host->setWindowLightTheme (AppConfig::get().lightMode);
+        header.setPerformanceMode (AppConfig::get().performanceMode);
     };
     stage.addChildComponent (*settingsView);
 
@@ -8926,6 +8970,7 @@ MainComponent::MainComponent (Engine& e)
         openSessionFile (wanted, true);
     }
 
+    applyPerformanceMode (AppConfig::get().performanceMode, false);
     setTab (juce::jlimit (0, 4, AppConfig::get().lastTab));
     setWantsKeyboardFocus (true);
     startTimerHz (12);
@@ -9106,6 +9151,30 @@ void MainComponent::refreshAll()
 
     if (currentTab == settings)
         settingsView->refresh();
+}
+
+void MainComponent::applyPerformanceMode (bool enabled, bool saveToConfig)
+{
+    auto& config = AppConfig::get();
+    config.performanceMode = enabled;
+
+    if (saveToConfig)
+        config.save();
+
+    header.setPerformanceMode (enabled);
+
+#if JUCE_WINDOWS
+    // Give Surface's audio/UI threads first claim on CPU time while playing.
+    SetPriorityClass (GetCurrentProcess(), enabled ? HIGH_PRIORITY_CLASS : NORMAL_PRIORITY_CLASS);
+#endif
+
+    if (rhythmView != nullptr)
+        rhythmView->repaint();
+
+    if (visualView != nullptr)
+        visualView->repaint();
+
+    juce::Logger::writeToLog (juce::String ("[surface] performance mode: ") + (enabled ? "ON" : "OFF"));
 }
 
 void MainComponent::refreshAndroidLayout()
@@ -9806,8 +9875,11 @@ void MainComponent::timerCallback()
     engine.pumpMidiEvents();
     engine.writeAutosaveIfDirty();
 
+    const bool perfMode = AppConfig::get().performanceMode;
     const auto now = juce::Time::getMillisecondCounterHiRes();
-    if (now - lastMidiDeviceRefreshMs >= 1000.0)
+    const double midiDeviceRefreshInterval = perfMode ? 4000.0 : 1000.0;
+
+    if (now - lastMidiDeviceRefreshMs >= midiDeviceRefreshInterval)
     {
         lastMidiDeviceRefreshMs = now;
         juce::StringArray devices;
@@ -9965,7 +10037,12 @@ void MainComponent::timerCallback()
 
     // Rhythm state and style library for the phone's Rhythm panel. The cached
     // strings are also used for the welcome burst right after pairing.
-    if (rhythmView != nullptr)
+    // Performance Mode only refreshes those caches when a phone is connected
+    // or once every four ticks when idle.
+    const bool refreshRhythmCache = ! perfMode || linkHasClient
+                                    || ((++performanceTimerTick % 4) == 0);
+
+    if (rhythmView != nullptr && refreshRhythmCache)
     {
         const auto rhythmLine = rhythmView->buildLinkStateJson();
         const int libraryRev = rhythmView->getLibraryRevision();
@@ -9997,7 +10074,9 @@ void MainComponent::timerCallback()
     // keep the cached layout's v fields current for the next pairing
     if (link != nullptr && link->hasClient())
     {
-        refreshAndroidLayout();
+        if (! perfMode || link->getRevision() != lastSentRevision)
+            refreshAndroidLayout();
+
         flushAndroidLayout();
     }
 

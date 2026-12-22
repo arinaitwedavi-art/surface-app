@@ -1,5 +1,10 @@
 # Surface: changes in this build
 
+## Performance Mode
+- New **Performance** button in the title bar (saved as `performanceMode` in Surface settings) with an on/off state.
+- When on: Surface raises its process priority while playing, skips Rhythm-page UI timers/repaints while another tab is open, slows plugin-parameter polling (10 Hz → ~5 Hz visible, ~3 Hz hidden), scales back Fine-fader glow/ripple animation (fader audio slew still works), throttles MIDI device rescans and Android phone-link/layout cache rebuilds when no phone is connected, and keeps the cached layout updates lean.
+- ASIO stays the default audio driver; Windows Audio remains only a fallback.
+
 ## Rhythm polish pass
 - **Metronome and Styles are separate:** the compact metronome row is always present, while Styles now starts unloaded on launch with a **Load/Unload** button beside its title. Unloading stops style playback and frees the stereo drum kits from RAM; loading builds the kit outside the audio lock and swaps it in safely.
 - **One shared tempo:** Tap, the tempo slider, -/+, and the editable BPM field all drive the single Rhythm tempo that the metronome also follows. After the last tap for the time signature (4 in 4/4, 3 in 3/4), Tap sets that tempo and starts the selected style immediately (or starts the metronome when Styles are unloaded).
