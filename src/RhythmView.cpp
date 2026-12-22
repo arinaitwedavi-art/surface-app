@@ -2161,8 +2161,8 @@ void RhythmView::showManageMetronomeStyles()
         const auto message = "Delete the custom metronome style \"" + target
                              + "\" from Surface?\n\nYour original WAV files are not touched; only Surface's copy is removed.";
 
-        if (! juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon,
-                                                  "Delete metronome style", message))
+        if (! juce::NativeMessageBox::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon,
+                                                        "Delete metronome style", message, safe.getComponent(), nullptr))
             return;
 
         if (safe->engine.deleteMetronomeStyle (target))
@@ -2222,8 +2222,8 @@ void RhythmView::showManageMenu()
         const auto message = "Delete \"" + displayStyleName (target)
                              + "\" from Surface's rhythm library?\n\nThe original file in JJazzLab or elsewhere is not touched.";
 
-        if (! juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon,
-                                                  "Delete style", message))
+        if (! juce::NativeMessageBox::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon,
+                                                        "Delete style", message, safe.getComponent(), nullptr))
             return;
 
         target.deleteFile();
