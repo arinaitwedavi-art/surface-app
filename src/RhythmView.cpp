@@ -2162,7 +2162,7 @@ void RhythmView::showManageMetronomeStyles()
                              + "\" from Surface?\n\nYour original WAV files are not touched; only Surface's copy is removed.";
 
         if (! juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon,
-                                                  "Delete metronome style", message, safe))
+                                                  "Delete metronome style", message))
             return;
 
         if (safe->engine.deleteMetronomeStyle (target))
@@ -2223,7 +2223,7 @@ void RhythmView::showManageMenu()
                              + "\" from Surface's rhythm library?\n\nThe original file in JJazzLab or elsewhere is not touched.";
 
         if (! juce::AlertWindow::showOkCancelBox (juce::MessageBoxIconType::QuestionIcon,
-                                                  "Delete style", message, safe))
+                                                  "Delete style", message))
             return;
 
         target.deleteFile();
