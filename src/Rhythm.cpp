@@ -26,6 +26,26 @@ const char* rhythmPartName (int part) noexcept
     return juce::isPositiveAndBelow (part, numRhythmParts) ? names[part] : "";
 }
 
+float rhythmGainForLevel (float level) noexcept
+{
+    level = juce::jlimit (0.0f, 1.0f, level);
+
+    if (level <= 0.75f)
+        return level / 0.75f;
+
+    return 1.0f + ((level - 0.75f) / 0.25f) * 0.8f;
+}
+
+float rhythmLevelForGain (float gain) noexcept
+{
+    gain = juce::jmax (0.0f, gain);
+
+    if (gain <= 1.0f)
+        return juce::jlimit (0.0f, 1.0f, gain * 0.75f);
+
+    return juce::jlimit (0.0f, 1.0f, 0.75f + ((gain - 1.0f) / 0.8f) * 0.25f);
+}
+
 int RhythmStyleData::findSection (RhythmSectionRole role, int letter) const noexcept
 {
     for (int i = 0; i < (int) sections.size(); ++i)

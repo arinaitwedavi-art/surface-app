@@ -394,6 +394,14 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
 
+    // Surface link (Android phone) integration. All of these run on the
+    // message thread: the link marshals actions with callAsync.
+    void ensureLibraryScanned();
+    juce::String buildLinkStateJson() const;
+    juce::String buildLinkLibraryJson() const;
+    int getLibraryRevision() const noexcept { return libraryRevision; }
+    void handleLinkAction (const juce::String& jsonLine);
+
 private:
     struct Layout
     {
@@ -449,6 +457,7 @@ private:
     void importFileChooser (const juce::String& categoryName);
     void promptNewCategoryAndImport();
     void importFolderChooser();
+    void selectStyleIndex (int index);
 
     Engine& engine;
     juce::ComboBox categoryBox;
@@ -516,6 +525,7 @@ private:
     int lastBlinkPhase = -1;
     int lastBpm = -1;
     juce::String lastStyleName;
+    int libraryRevision = 0;
     bool debugRhythm = false;
     double lastRhythmDebugMs = 0.0;
     int lastRhythmTriggered = 0;
@@ -1078,6 +1088,11 @@ private:
     std::unique_ptr<VisualView> visualView;
     std::unique_ptr<AndroidLink> link;
     juce::String androidLayoutCache;
+    juce::String androidRhythmStateCache;
+    juce::String androidRhythmLibraryCache;
+    int cachedRhythmLibraryRev = -1;
+    juce::String lastLinkRhythmState;
+    int lastLinkRhythmLibraryRev = -1;
     juce::CriticalSection androidCacheLock;
     int lastSentRevision = -1;
     bool androidLayoutPending = false;

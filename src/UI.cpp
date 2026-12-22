@@ -8784,6 +8784,46 @@ MainComponent::MainComponent (Engine& e)
         sink.getClickVolume = [this] { return (double) engine.getClickVolume(); };
         sink.getPatternVolume = [this] { return (double) engine.getPatternVolume(); };
         sink.isPatternEnabled = [this] { return engine.isPatternEnabled(); };
+        sink.buildRhythmState = [this]
+        {
+            const juce::ScopedLock cacheLock (androidCacheLock);
+            return androidRhythmStateCache;
+        };
+        sink.buildRhythmLibrary = [this]
+        {
+            const juce::ScopedLock cacheLock (androidCacheLock);
+            return androidRhythmLibraryCache;
+        };
+        sink.onRhythm = [safe] (const juce::String& line)
+        {
+            juce::MessageManager::callAsync ([safe, line]
+            {
+                if (safe == nullptr || safe->rhythmView == nullptr || safe->link == nullptr)
+                    return;
+
+                const auto parsed = juce::JSON::parse (line);
+
+                if (! parsed.isObject())
+                    return;
+
+                if (parsed.getProperty ("action", {}).toString() == "library")
+                {
+                    safe->link->send (safe->rhythmView->buildLinkLibraryJson());
+                    return;
+                }
+
+                safe->rhythmView->handleLinkAction (line);
+            });
+        };
+
+        if (rhythmView != nullptr)
+        {
+            rhythmView->ensureLibraryScanned();
+            const juce::ScopedLock cacheLock (androidCacheLock);
+            androidRhythmStateCache = rhythmView->buildLinkStateJson();
+            androidRhythmLibraryCache = rhythmView->buildLinkLibraryJson();
+            cachedRhythmLibraryRev = rhythmView->getLibraryRevision();
+        }
 
         link->start (std::move (sink));
     }
@@ -9857,6 +9897,8 @@ void MainComponent::timerCallback()
         lastLinkClickVolume = -1.0;
         lastLinkPatternVolume = -1.0;
         lastLinkPatternEnabled = ! engine.isPatternEnabled();
+        lastLinkRhythmState.clear();
+        lastLinkRhythmLibraryRev = -1;
         lastLinkNotes.reset();
     }
 
@@ -9918,6 +9960,37 @@ void MainComponent::timerCallback()
                 if (changed.test ((size_t) note))
                     link->sendNoteMonitor (notes.test ((size_t) note), note, notes.test ((size_t) note) ? 110 : 0);
             lastLinkNotes = notes;
+        }
+    }
+
+    // Rhythm state and style library for the phone's Rhythm panel. The cached
+    // strings are also used for the welcome burst right after pairing.
+    if (rhythmView != nullptr)
+    {
+        const auto rhythmLine = rhythmView->buildLinkStateJson();
+        const int libraryRev = rhythmView->getLibraryRevision();
+        juce::String libraryLine;
+
+        {
+            const juce::ScopedLock cacheLock (androidCacheLock);
+            androidRhythmStateCache = rhythmLine;
+
+            if (libraryRev != cachedRhythmLibraryRev || androidRhythmLibraryCache.isEmpty())
+            {
+                androidRhythmLibraryCache = rhythmView->buildLinkLibraryJson();
+                cachedRhythmLibraryRev = libraryRev;
+            }
+
+            libraryLine = androidRhythmLibraryCache;
+        }
+
+        if (linkHasClient)
+        {
+            if (rhythmLine != lastLinkRhythmState && link->send (rhythmLine))
+                lastLinkRhythmState = rhythmLine;
+
+            if (libraryRev != lastLinkRhythmLibraryRev && link->send (libraryLine))
+                lastLinkRhythmLibraryRev = libraryRev;
         }
     }
 

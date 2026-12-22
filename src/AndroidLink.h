@@ -61,6 +61,10 @@ public:
         std::function<double()> getClickVolume;
         std::function<double()> getPatternVolume;
         std::function<bool()> isPatternEnabled;
+        // Rhythm state (additive, v1 protocol): cached JSON lines ready to send.
+        std::function<juce::String()> buildRhythmState;    // {"type":"rhythm",...}
+        std::function<juce::String()> buildRhythmLibrary;  // {"type":"rhythmLibrary",...}
+        std::function<void (const juce::String&)> onRhythm; // phone sent a rhythm action line
     };
 
     AndroidLink() : juce::Thread ("Surface android link")
@@ -785,6 +789,22 @@ private:
             if (sink.buildLayout)
                 writeLine (socket, sink.buildLayout());
 
+            if (sink.buildRhythmState)
+            {
+                const auto stateLine = sink.buildRhythmState();
+
+                if (stateLine.isNotEmpty())
+                    writeLine (socket, stateLine);
+            }
+
+            if (sink.buildRhythmLibrary)
+            {
+                const auto libraryLine = sink.buildRhythmLibrary();
+
+                if (libraryLine.isNotEmpty())
+                    writeLine (socket, libraryLine);
+            }
+
             juce::Logger::writeToLog (juce::String ("[surface] android link: phone paired")
                                       + (usedToken ? " (token)" : " (code)"));
             return;
@@ -948,6 +968,16 @@ private:
 
                 saveStoreLocked();
             }
+            return;
+        }
+
+        if (type == "rhythm")
+        {
+            if (! authenticated)
+                return;
+
+            if (sink.onRhythm)
+                sink.onRhythm (line);
             return;
         }
 

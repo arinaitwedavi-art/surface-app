@@ -23,6 +23,11 @@ enum RhythmPart
 int rhythmPartForChannel (int midiChannel) noexcept;
 const char* rhythmPartName (int part) noexcept;
 
+// Shared fader law for the Drums/Percussion rhythm buses: UI level 0..1 maps to
+// gain 0..1.8 with unity at 0.75 (matching the Windows fader and phone panel).
+float rhythmGainForLevel (float level) noexcept;
+float rhythmLevelForGain (float gain) noexcept;
+
 enum class RhythmSectionRole
 {
     intro = 0,

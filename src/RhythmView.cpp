@@ -765,6 +765,7 @@ juce::String RhythmView::sanitiseCategoryName (const juce::String& name) const
 void RhythmView::scanStyles()
 {
     stylesScanned = true;
+    ++libraryRevision;
     ensureRhythmLibrary();
 
     const auto dir = engine.getAppDir().getChildFile ("rhythms");
@@ -1246,12 +1247,7 @@ void RhythmView::rebuildSectionButtons()
 
 float RhythmView::gainForLevel (float level) const noexcept
 {
-    level = juce::jlimit (0.0f, 1.0f, level);
-
-    if (level <= 0.75f)
-        return level / 0.75f;
-
-    return 1.0f + ((level - 0.75f) / 0.25f) * 0.8f;
+    return rhythmGainForLevel (level);
 }
 
 void RhythmView::setPartLevel (int part, float newLevel, bool fromMouse)
@@ -2365,6 +2361,335 @@ void RhythmView::importFolderChooser()
 
         safe->scanStyles();
     });
+}
+
+
+//==============================================================================
+// Surface link (Android Rhythm panel)
+
+void RhythmView::ensureLibraryScanned()
+{
+    if (! stylesScanned)
+        scanStyles();
+}
+
+juce::String RhythmView::buildLinkStateJson() const
+{
+    const bool loaded = stylesLoaded && engine.areRhythmKitsLoaded();
+    const auto* style = loaded ? engine.getRhythmStyle() : nullptr;
+    const bool playing = loaded && engine.isRhythmPlaying();
+    const int current = loaded ? engine.getRhythmCurrentSection() : -1;
+    const int requested = playing ? engine.getRhythmRequestedSection() : -1;
+
+    juce::DynamicObject::Ptr o (new juce::DynamicObject());
+    o->setProperty ("type", "rhythm");
+    o->setProperty ("loaded", loaded);
+    o->setProperty ("playing", playing);
+    o->setProperty ("stopPending", loaded && engine.isRhythmStopPending());
+    o->setProperty ("syncArmed", engine.isRhythmSyncStartArmed());
+    o->setProperty ("bpm", engine.getBpm());
+    o->setProperty ("timeSigNum", style != nullptr ? style->timeSigNum : 4);
+    o->setProperty ("timeSigDen", style != nullptr ? style->timeSigDen : 4);
+    o->setProperty ("current", current);
+
+    int litMain = -1;
+    const int mainA = style != nullptr ? style->findSection (RhythmSectionRole::main, 0) : -1;
+
+    if (style != nullptr && juce::isPositiveAndBelow (current, (int) style->sections.size()))
+    {
+        const auto role = style->sections[(size_t) current].role;
+
+        if (role == RhythmSectionRole::main)
+            litMain = current;
+        else if (role == RhythmSectionRole::fill)
+        {
+            litMain = lastMainIndex >= 0 ? lastMainIndex : mainA;
+            if (litMain >= 0 && juce::isPositiveAndBelow (litMain, (int) style->sections.size())
+                && style->sections[(size_t) litMain].role != RhythmSectionRole::main)
+                litMain = mainA;
+        }
+    }
+
+    o->setProperty ("litMain", litMain);
+
+    int fillIndex = -1;
+    if (style != nullptr)
+        for (int i = 0; i < (int) style->sections.size(); ++i)
+            if (style->sections[(size_t) i].role == RhythmSectionRole::fill
+                && ! style->sections[(size_t) i].notes.empty())
+            {
+                fillIndex = i;
+                break;
+            }
+
+    o->setProperty ("fill", fillIndex);
+
+    juce::Array<juce::var> sections;
+    const RhythmSectionRole roles[] { RhythmSectionRole::intro, RhythmSectionRole::main, RhythmSectionRole::ending };
+
+    for (const auto role : roles)
+    {
+        for (int letter = 0; letter < 4; ++letter)
+        {
+            juce::DynamicObject::Ptr section (new juce::DynamicObject());
+            const int idx = style != nullptr ? style->findSection (role, letter) : -1;
+            const bool ok = style != nullptr && juce::isPositiveAndBelow (idx, (int) style->sections.size())
+                            && ! style->sections[(size_t) idx].notes.empty();
+            section->setProperty ("i", ok ? idx : -1);
+            section->setProperty ("ok", ok);
+            sections.add (juce::var (section.get()));
+        }
+    }
+
+    o->setProperty ("sections", sections);
+
+    juce::Array<juce::var> parts;
+
+    for (int i = 0; i < numRhythmParts; ++i)
+    {
+        juce::DynamicObject::Ptr part (new juce::DynamicObject());
+        part->setProperty ("i", i);
+        part->setProperty ("name", juce::String (rhythmPartName (i)));
+        part->setProperty ("enabled", engine.isRhythmPartEnabled (i));
+        part->setProperty ("available", style != nullptr && style->hasPart (i));
+        part->setProperty ("level", rhythmLevelForGain (engine.getRhythmPartGain (i)));
+        parts.add (juce::var (part.get()));
+    }
+
+    o->setProperty ("parts", parts);
+
+    const int reverb = juce::jlimit (0, juce::jmax (0, RhythmPlayer::numReverbPresets() - 1),
+                                     AppConfig::get().rhythmReverbPreset);
+    o->setProperty ("reverb", reverb);
+
+    juce::Array<juce::var> reverbPresets;
+    for (const auto& name : RhythmPlayer::getReverbPresetNames())
+        reverbPresets.add (name);
+    o->setProperty ("reverbPresets", reverbPresets);
+
+    const bool validStyleIndex = juce::isPositiveAndBelow (currentStyleFileIndex, (int) styleFiles.size());
+    const auto styleFile = validStyleIndex ? styleFiles[(size_t) currentStyleFileIndex] : juce::File();
+    o->setProperty ("styleIndex", validStyleIndex ? currentStyleFileIndex : -1);
+    o->setProperty ("styleName", validStyleIndex ? displayStyleName (styleFile)
+                                                 : (style != nullptr ? style->name : juce::String()));
+    o->setProperty ("category", validStyleIndex ? categoryForFile (styleFile) : juce::String());
+    o->setProperty ("libraryRev", libraryRevision);
+
+    return juce::JSON::toString (juce::var (o.get()), true);
+}
+
+juce::String RhythmView::buildLinkLibraryJson() const
+{
+    juce::DynamicObject::Ptr o (new juce::DynamicObject());
+    o->setProperty ("type", "rhythmLibrary");
+    o->setProperty ("rev", libraryRevision);
+
+    juce::Array<juce::var> cats;
+    for (const auto& c : categories)
+        cats.add (c);
+    o->setProperty ("categories", cats);
+
+    juce::Array<juce::var> styles;
+
+    for (int i = 0; i < (int) styleFiles.size(); ++i)
+    {
+        juce::DynamicObject::Ptr style (new juce::DynamicObject());
+        style->setProperty ("i", i);
+        style->setProperty ("n", displayStyleName (styleFiles[(size_t) i]));
+        style->setProperty ("c", categoryForFile (styleFiles[(size_t) i]));
+        styles.add (juce::var (style.get()));
+    }
+
+    o->setProperty ("styles", styles);
+    return juce::JSON::toString (juce::var (o.get()), true);
+}
+
+void RhythmView::selectStyleIndex (int index)
+{
+    if (! juce::isPositiveAndBelow (index, (int) styleFiles.size()))
+        return;
+
+    currentStyleFileIndex = index;
+    const auto cat = categoryForFile (styleFiles[(size_t) index]);
+    int catIndex = 0;
+
+    for (int c = 0; c < categories.size(); ++c)
+        if (categories[c] == cat)
+        {
+            catIndex = c;
+            break;
+        }
+
+    updatingControls = true;
+    if (searchBox.getText().isNotEmpty())
+        searchBox.clear();
+
+    if (categories.size() > 0)
+        categoryBox.setSelectedItemIndex (catIndex, juce::dontSendNotification);
+
+    updatingControls = false;
+    rebuildStyleList (true);
+
+    if (stylesLoaded)
+        loadSelectedStyle();
+    else
+    {
+        updateStyleControls();
+        rebuildSectionButtons();
+        updatePartButtons();
+        updateTransportControls();
+        repaint();
+    }
+}
+
+void RhythmView::handleLinkAction (const juce::String& jsonLine)
+{
+    auto parsed = juce::JSON::parse (jsonLine);
+
+    if (! parsed.isObject())
+        return;
+
+    const auto action = parsed.getProperty ("action", {}).toString();
+
+    if (action == "play")
+    {
+        if (stylesLoaded && engine.getRhythmStyle() != nullptr)
+        {
+            engine.disarmRhythmSyncStart();
+            engine.setRhythmPlaying (true);
+        }
+    }
+    else if (action == "stop")
+    {
+        if (stylesLoaded && engine.isRhythmPlaying())
+            engine.requestRhythmStop();
+    }
+    else if (action == "section")
+    {
+        const int idx = (int) parsed.getProperty ("index", -1);
+        auto* style = stylesLoaded ? engine.getRhythmStyle() : nullptr;
+
+        if (style != nullptr && juce::isPositiveAndBelow (idx, (int) style->sections.size())
+            && ! style->sections[(size_t) idx].notes.empty())
+            engine.requestRhythmSection (idx, false);
+    }
+    else if (action == "fill")
+    {
+        auto* style = stylesLoaded ? engine.getRhythmStyle() : nullptr;
+
+        if (style != nullptr)
+        {
+            int mainLetter = 0;
+            const int cur = engine.getRhythmCurrentSection();
+
+            if (juce::isPositiveAndBelow (cur, (int) style->sections.size())
+                && style->sections[(size_t) cur].role == RhythmSectionRole::main)
+                mainLetter = style->sections[(size_t) cur].letter;
+
+            const int fill = style->findFirstFill (mainLetter);
+
+            if (fill >= 0)
+                engine.requestRhythmSection (fill, true);
+        }
+    }
+    else if (action == "sync")
+    {
+        const bool arm = (bool) parsed.getProperty ("armed", false);
+
+        if (arm && stylesLoaded && ! engine.isRhythmPlaying() && engine.getRhythmStyle() != nullptr)
+            engine.armRhythmSyncStart();
+        else
+            engine.disarmRhythmSyncStart();
+    }
+    else if (action == "bpm")
+    {
+        const double bpm = (double) parsed.getProperty ("bpm", 120.0);
+        engine.setBpm (juce::jlimit (30.0, 300.0, bpm));
+        tapTimes.clear();
+        lastTapMs = 0.0;
+    }
+    else if (action == "tap")
+    {
+        handleTapTempo();
+        return;
+    }
+    else if (action == "reverb")
+    {
+        const int preset = juce::jlimit (0, juce::jmax (0, RhythmPlayer::numReverbPresets() - 1),
+                                         (int) parsed.getProperty ("preset", 0));
+        AppConfig::get().rhythmReverbPreset = preset;
+        AppConfig::get().save();
+        engine.setRhythmReverbPreset (preset);
+        reverbBox.setSelectedItemIndex (preset, juce::dontSendNotification);
+    }
+    else if (action == "partLevel")
+    {
+        const int part = (int) parsed.getProperty ("part", -1);
+
+        if (juce::isPositiveAndBelow (part, numRhythmParts))
+        {
+            const float level = juce::jlimit (0.0f, 1.0f, (float) (double) parsed.getProperty ("level", 0.75));
+            partLevels[(size_t) part] = level;
+            partTargets[(size_t) part] = level;
+            partSlewing[(size_t) part] = false;
+            engine.setRhythmPartGain (part, rhythmGainForLevel (level));
+            updatePartButtons();
+        }
+    }
+    else if (action == "partEnabled")
+    {
+        const int part = (int) parsed.getProperty ("part", -1);
+
+        if (juce::isPositiveAndBelow (part, numRhythmParts))
+        {
+            engine.setRhythmPartEnabled (part, (bool) parsed.getProperty ("enabled", true));
+            updatePartButtons();
+        }
+    }
+    else if (action == "loadStyles")
+    {
+        if (! stylesLoaded)
+            loadStyles();
+
+        return;
+    }
+    else if (action == "unloadStyles")
+    {
+        if (stylesLoaded)
+            unloadStyles();
+
+        return;
+    }
+    else if (action == "style")
+    {
+        ensureLibraryScanned();
+        selectStyleIndex ((int) parsed.getProperty ("index", -1));
+        return;
+    }
+    else if (action == "refresh")
+    {
+        scanStyles();
+
+        if (stylesLoaded)
+            loadSelectedStyle();
+        else
+        {
+            updateStyleControls();
+            rebuildSectionButtons();
+            updatePartButtons();
+            updateTransportControls();
+            repaint();
+        }
+
+        return;
+    }
+    else if (action == "library")
+    {
+        return;
+    }
+
+    updateTransportControls();
+    repaint();
 }
 
 } // namespace surface

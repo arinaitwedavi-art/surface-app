@@ -12,6 +12,7 @@
 - **Library management:** Import... can still import `.prs`/`.sty` files or folders into a category, and now opens Manage / delete for Surface's own rhythm style copies and custom metronome styles. Deleting never removes original files or folders outside Surface's library, and deleted built-in seed styles are not re-copied.
 - **ASIO preference kept:** the last working ASIO setup is tried first on every launch and saved separately. Falling back to another driver never overwrites the remembered ASIO setup.
 - **Pedal-safe MIDI filtering:** blocking CCs still stops unwanted controllers (such as CC7 from a PSR E373), but sustain/performance pedals (CC64 and CC66-69) always pass through and are never learned.
+- **Android Rhythm panel link:** Surface now pushes the Rhythm state and style library over the existing phone link and accepts Rhythm actions (play/stop, sections, Fill, Sync Start, tempo/Tap, reverb preset, style load/unload/selection, Drums/Percussion faders). Additive to protocol v1; older phones and desktops keep working.
 
 ## Rhythm playback correctness and UI
 - **Rhythm is now drum/percussion kits only.** All pitched instruments (Bass, Chords, Pad, Phrase 1/2) and their samples, banks and presets were removed. Only Drums and Percussion from the style are parsed and played; all melodic channels are ignored.
