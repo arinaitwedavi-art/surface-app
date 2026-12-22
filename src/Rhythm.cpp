@@ -786,26 +786,8 @@ bool RhythmStyleLoader::load (const juce::File& file, std::shared_ptr<RhythmStyl
 }
 
 //==============================================================================
-struct RhythmPlayer::Kit
+bool RhythmPlayer::Kit::load()
 {
-    struct Stereo
-    {
-        std::vector<int16_t> pcm;   // interleaved left/right frames
-        int frames = 0;
-    };
-
-    struct DrumSet
-    {
-        std::map<int, Stereo> drums;
-        std::map<int, float> drumLevel;   // per-drum gain so the kit sits evenly
-    };
-
-    double sourceRate = 44100.0;
-    std::map<int, DrumSet> sets;   // keyed by SoundFont drum kit program
-    bool loaded = false;
-
-    bool load()
-    {
         int dataSize = 0;
         const auto* raw = reinterpret_cast<const uint8_t*> (
             BinaryData::getNamedResource ("rhythm_kit_bin", dataSize));
@@ -898,8 +880,8 @@ struct RhythmPlayer::Kit
         return loaded;
     }
 
-    const DrumSet* setFor (int kitProgram) const
-    {
+const RhythmPlayer::Kit::DrumSet* RhythmPlayer::Kit::setFor (int kitProgram) const
+{
         if (const auto it = sets.find (kitProgram); it != sets.end())
             return &it->second;
 
@@ -909,8 +891,8 @@ struct RhythmPlayer::Kit
         return sets.empty() ? nullptr : &sets.begin()->second;
     }
 
-    float drumGainFor (int kitProgram, int note) const
-    {
+float RhythmPlayer::Kit::drumGainFor (int kitProgram, int note) const
+{
         const auto* set = setFor (kitProgram);
         if (set == nullptr)
             return 1.0f;
@@ -919,8 +901,8 @@ struct RhythmPlayer::Kit
         return it != set->drumLevel.end() ? it->second : 1.0f;
     }
 
-    const Stereo* drumFor (int kitProgram, int note) const
-    {
+const RhythmPlayer::Kit::Stereo* RhythmPlayer::Kit::drumFor (int kitProgram, int note) const
+{
         // The kit contains every note the JJazzLab drum bank actually renders.
         // A note missing from it is silent in the SoundFont itself (for example
         // the unused 86..96 slots), so do not substitute a different drum.
@@ -932,21 +914,10 @@ struct RhythmPlayer::Kit
         const auto it = set->drums.find (note);
         return it != set->drums.end() ? &it->second : nullptr;
     }
-};
 
 RhythmPlayer::RhythmPlayer()
 {
-    kit = std::make_unique<Kit>();
-    const bool loaded = kit->load();
-
-    int totalDrums = 0;
-    for (const auto& kitEntry : kit->sets)
-        totalDrums += (int) kitEntry.second.drums.size();
-
-    juce::Logger::writeToLog (juce::String ("[surface] rhythm kit ")
-                              + (loaded ? "loaded" : "FAILED")
-                              + ": kits=" + juce::String ((int) kit->sets.size())
-                              + " stereo drum notes=" + juce::String (totalDrums));
+    juce::Logger::writeToLog ("[surface] rhythm kit unloaded (loaded on demand)");
 
     for (auto& g : partGains)
         g.store (1.0f, std::memory_order_relaxed);
@@ -961,7 +932,112 @@ RhythmPlayer::RhythmPlayer()
         v = Voice();
 }
 
+std::unique_ptr<RhythmPlayer::Kit> RhythmPlayer::createLoadedKit()
+{
+    auto k = std::make_unique<Kit>();
+    const bool loaded = k->load();
+
+    int totalDrums = 0;
+    for (const auto& kitEntry : k->sets)
+        totalDrums += (int) kitEntry.second.drums.size();
+
+    juce::Logger::writeToLog (juce::String ("[surface] rhythm kit ")
+                              + (loaded ? "loaded" : "FAILED")
+                              + ": kits=" + juce::String ((int) k->sets.size())
+                              + " stereo drum notes=" + juce::String (totalDrums));
+
+    return loaded ? std::move (k) : nullptr;
+}
+
+std::unique_ptr<RhythmPlayer::Kit> RhythmPlayer::replaceKit (std::unique_ptr<Kit> newKit) noexcept
+{
+    auto old = std::move (kit);
+    kit = std::move (newKit);
+    stopRequested.store (false, std::memory_order_relaxed);
+    clearVoices();
+    return old;
+}
+
+bool RhythmPlayer::isKitLoaded() const noexcept
+{
+    return kit != nullptr && kit->loaded;
+}
+
 RhythmPlayer::~RhythmPlayer() = default;
+
+namespace
+{
+struct ReverbPresetDef
+{
+    const char* name;
+    float roomSize;
+    float damping;
+    float width;
+    float returnGain;
+};
+
+// Rhythm-only reverb sends. Return gains are deliberately modest: the old
+// fixed send was 0.45, so the default sits near half of that and the list
+// runs from dry rooms up to a wash without ever touching plugin effects.
+const ReverbPresetDef rhythmReverbPresets[]
+{
+    { "Off",            0.00f, 0.50f, 1.00f, 0.00f },
+    { "Tight Room",     0.18f, 0.55f, 0.90f, 0.12f },
+    { "Small Room",     0.28f, 0.50f, 0.95f, 0.18f },
+    { "Studio",         0.40f, 0.45f, 1.00f, 0.22f },
+    { "Chamber",        0.50f, 0.40f, 1.00f, 0.26f },
+    { "Club",           0.58f, 0.35f, 1.00f, 0.32f },
+    { "Plate",          0.32f, 0.25f, 1.00f, 0.24f },
+    { "Bright Plate",   0.26f, 0.18f, 1.00f, 0.20f },
+    { "Concert Hall",   0.74f, 0.28f, 1.00f, 0.36f },
+    { "Large Hall",     0.86f, 0.25f, 1.00f, 0.42f },
+    { "Cathedral",      0.95f, 0.20f, 1.00f, 0.50f },
+    { "Dark Hall",      0.78f, 0.55f, 1.00f, 0.34f },
+    { "Ice Cave",       0.90f, 0.10f, 1.00f, 0.34f }
+};
+}
+
+int RhythmPlayer::numReverbPresets() noexcept
+{
+    return (int) (sizeof (rhythmReverbPresets) / sizeof (rhythmReverbPresets[0]));
+}
+
+juce::StringArray RhythmPlayer::getReverbPresetNames()
+{
+    juce::StringArray names;
+
+    for (const auto& p : rhythmReverbPresets)
+        names.add (p.name);
+
+    return names;
+}
+
+void RhythmPlayer::applyReverbPreset (int index) noexcept
+{
+    const int presetIndex = juce::jlimit (0, numReverbPresets() - 1, index);
+    activeReverbPreset.store (presetIndex, std::memory_order_relaxed);
+    const auto& p = rhythmReverbPresets[presetIndex];
+
+    juce::Reverb::Parameters params;
+    params.roomSize = p.roomSize;
+    params.damping = p.damping;
+    params.wetLevel = 1.0f;
+    params.dryLevel = 0.0f;
+    params.width = p.width;
+    params.freezeMode = 0.0f;
+    reverb.setParameters (params);
+    reverbReturnGain = p.returnGain;
+}
+
+void RhythmPlayer::setReverbPreset (int index) noexcept
+{
+    reverbPresetRequest.store (juce::jlimit (0, numReverbPresets() - 1, index), std::memory_order_release);
+}
+
+int RhythmPlayer::getReverbPreset() const noexcept
+{
+    return activeReverbPreset.load (std::memory_order_relaxed);
+}
 
 void RhythmPlayer::prepare (double newSampleRate, int newBlockSize)
 {
@@ -972,15 +1048,13 @@ void RhythmPlayer::prepare (double newSampleRate, int newBlockSize)
     reverbSendBuffer.setSize (2, capacity, false, true, true);
     chorusSendBuffer.setSize (2, capacity, false, true, true);
 
-    juce::Reverb::Parameters params;
-    params.roomSize = 0.72f;
-    params.damping = 0.35f;
-    params.wetLevel = 1.0f;
-    params.dryLevel = 0.0f;
-    params.width = 1.0f;
-    params.freezeMode = 0.0f;
-    reverb.setParameters (params);
     reverb.setSampleRate (sampleRate);
+    const int pendingPreset = reverbPresetRequest.exchange (-1, std::memory_order_acq_rel);
+
+    if (pendingPreset >= 0)
+        activeReverbPreset.store (pendingPreset, std::memory_order_relaxed);
+
+    applyReverbPreset (activeReverbPreset.load (std::memory_order_relaxed));
 
     const int chorusSize = juce::jmax (2048, (int) (sampleRate * 0.06));
     chorusDelayL.assign ((size_t) chorusSize, 0.0f);
@@ -1002,12 +1076,32 @@ const RhythmStyleData* RhythmPlayer::getStyle() const noexcept
 
 void RhythmPlayer::setPlaying (bool shouldPlay) noexcept
 {
-    playing.store (shouldPlay, std::memory_order_release);
+    if (shouldPlay)
+    {
+        stopRequested.store (false, std::memory_order_relaxed);
+        playing.store (true, std::memory_order_release);
+    }
+    else
+    {
+        stopRequested.store (false, std::memory_order_relaxed);
+        playing.store (false, std::memory_order_release);
+    }
 }
 
 bool RhythmPlayer::isPlaying() const noexcept
 {
     return playing.load (std::memory_order_acquire);
+}
+
+void RhythmPlayer::requestStop() noexcept
+{
+    if (playing.load (std::memory_order_acquire))
+        stopRequested.store (true, std::memory_order_release);
+}
+
+bool RhythmPlayer::isStopPending() const noexcept
+{
+    return stopRequested.load (std::memory_order_acquire);
 }
 
 void RhythmPlayer::requestSection (int sectionIndex, bool fillRequest) noexcept
@@ -1512,6 +1606,14 @@ void RhythmPlayer::process (juce::AudioBuffer<float>& output, int numSamples, do
     float* revRight = reverbSendBuffer.getWritePointer (1);
     float* choLeft = chorusSendBuffer.getWritePointer (0);
     float* choRight = chorusSendBuffer.getWritePointer (1);
+
+    const int pendingReverb = reverbPresetRequest.exchange (-1, std::memory_order_acq_rel);
+    if (pendingReverb >= 0)
+        applyReverbPreset (pendingReverb);
+
+    if (currentIndex >= 0 && currentIndex < (int) style->sections.size()
+        && style->sections[(size_t) currentIndex].role == RhythmSectionRole::main)
+        lastMainIndex = currentIndex;
     juce::FloatVectorOperations::clear (left, numSamples);
     juce::FloatVectorOperations::clear (right, numSamples);
     juce::FloatVectorOperations::clear (revLeft, numSamples);
@@ -1584,6 +1686,31 @@ void RhythmPlayer::process (juce::AudioBuffer<float>& output, int numSamples, do
         {
             tickPos = nextBoundary;
 
+            if (stopRequested.exchange (false, std::memory_order_acq_rel))
+            {
+                // Bar-quantised stop: the next Play starts again on a fresh bar.
+                playing.store (false, std::memory_order_release);
+                wasPlaying = false;
+                requestedSection.store (-1, std::memory_order_release);
+                requestedFill.store (false, std::memory_order_release);
+                clearVoices();
+
+                const int mainA = style->findSection (RhythmSectionRole::main, 0);
+                int nextStart = mainA >= 0 ? mainA : 0;
+
+                if (currentIndex >= 0 && currentIndex < (int) style->sections.size()
+                    && style->sections[(size_t) currentIndex].role == RhythmSectionRole::main)
+                    nextStart = currentIndex;
+                else if (fillReturnIndex >= 0 && fillReturnIndex < (int) style->sections.size()
+                         && style->sections[(size_t) fillReturnIndex].role == RhythmSectionRole::main)
+                    nextStart = fillReturnIndex;
+
+                currentIndex = nextStart;
+                tickPos = 0.0;
+                currentSection.store (currentIndex, std::memory_order_release);
+                break;
+            }
+
             if (atSectionEnd)
             {
                 applyPendingRequest (style, true);
@@ -1597,6 +1724,16 @@ void RhythmPlayer::process (juce::AudioBuffer<float>& output, int numSamples, do
                     if (applyPendingRequest (style, false))
                         tickPos = 0.0;
                 }
+            }
+
+            if (currentIndex >= 0 && currentIndex < (int) style->sections.size())
+            {
+                const auto role = style->sections[(size_t) currentIndex].role;
+
+                if (role == RhythmSectionRole::main)
+                    lastMainIndex = currentIndex;
+                else if (role == RhythmSectionRole::intro || role == RhythmSectionRole::ending)
+                    lastMainIndex = -1;
             }
         }
     }
@@ -1623,8 +1760,8 @@ void RhythmPlayer::process (juce::AudioBuffer<float>& output, int numSamples, do
 
     for (int i = 0; i < numSamples; ++i)
     {
-        const float wetL = left[i] + revLeft[i] + choLeft[i] * 0.8f;
-        const float wetR = right[i] + revRight[i] + choRight[i] * 0.8f;
+        const float wetL = left[i] + revLeft[i] * reverbReturnGain + choLeft[i] * 0.8f;
+        const float wetR = right[i] + revRight[i] * reverbReturnGain + choRight[i] * 0.8f;
         peak = std::max (peak, std::max (std::abs (wetL), std::abs (wetR)));
         outL[i] += softClip (wetL);
         outR[i] += softClip (wetR);

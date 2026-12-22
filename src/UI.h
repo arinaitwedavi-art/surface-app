@@ -90,6 +90,7 @@ struct AppConfig
     int fineFaders = 0;   // 0 off, 1 quick, 2 medium, 3 smooth, 4 smooth +, 5 smooth ++
     juce::String rhythmStylePath;
     bool rhythmFadersOpen = false;
+    int rhythmReverbPreset = 3;   // Studio
     bool showHoverHints = true;
     bool welcomeSeen = false;
     bool keyboardVisible = true;
@@ -399,15 +400,21 @@ private:
         bool compact = false;
         int cardX = 0, cardY = 0, cardW = 0, cardH = 0;
         int left = 0, right = 0, innerW = 0;
-        juce::Rectangle<int> title, categoryLabel, styleLabel, category, style, search, refresh, importer;
+
+        juce::Rectangle<int> metTitle, metroToggle, metroLabel, metroStyle;
+
+        juce::Rectangle<int> stylesLabel, loadStyles, categoryLabel, category;
+        juce::Rectangle<int> styleLabel, style, search, refresh, importer;
+
+        juce::Rectangle<int> tap, tempoSlider, bpmMinus, bpmEditor, bpmPlus;
+        juce::Rectangle<int> reverbLabel, reverbBox;
+
+        int sectionY = 0, sectionH = 68;
+        std::array<juce::Rectangle<int>, 12> sectionButtons;
+
         int transportY = 0;
-        juce::Rectangle<int> play, bpmMinus, bpmText, bpmPlus, metroToggle;
-        juce::Rectangle<int> metroStyle, metroCaption;
-        int presetY = 0;
-        juce::Rectangle<int> levelsToggle;
-        int introY = 0, mainY = 0, endingY = 0, sectionH = 34;
-        juce::Rectangle<int> fill;
-        int sectionsBottom = 0;
+        juce::Rectangle<int> start, stop, fill, syncStart, levelsToggle;
+
         juce::Rectangle<int> faderArea;
         juce::Rectangle<int> infoArea;
     };
@@ -423,6 +430,15 @@ private:
     void rebuildSectionButtons();
     void updatePartButtons();
     void updateTransportControls();
+    void loadStyles();
+    void unloadStyles();
+    void updateStyleControls();
+    void commitBpmEditor();
+    void applyBpmFromControls (double newBpm);
+    void handleTapTempo();
+    void showImportMenu();
+    void showManageMenu();
+    void showManageMetronomeStyles();
     void drawPartFader (juce::Graphics&, int part);
     void drawStylePanel (juce::Graphics&) const;
     juce::Rectangle<int> fadersContentArea() const;
@@ -440,16 +456,26 @@ private:
     juce::TextEditor searchBox;
     juce::TextButton refreshStyles { "Refresh" };
     juce::TextButton addFolderButton { "Import..." };
-    juce::TextButton playButton { "Play" };
-    juce::TextButton bpmDown { "-" };
-    juce::TextButton bpmUp { "+" };
+    juce::TextButton loadStylesButton { "Load" };
+
     juce::TextButton metronomeToggle { "Metronome: Off" };
     juce::ComboBox metroStyleBox;
+
+    juce::TextButton tapButton { "Tap" };
+    juce::Slider tempoSlider;
+    juce::TextButton bpmDown { "-" };
+    juce::TextEditor bpmEditor;
+    juce::TextButton bpmUp { "+" };
+    juce::ComboBox reverbBox;
+
+    juce::TextButton startButton { "Play" };
+    juce::TextButton stopButton { "Stop" };
+    juce::TextButton fillButton { "Fill" };
+    juce::TextButton syncStartButton { "Sync Start" };
     juce::TextButton levelsToggle { "Levels" };
     juce::OwnedArray<juce::TextButton> introButtons;
     juce::OwnedArray<juce::TextButton> mainButtons;
     juce::OwnedArray<juce::TextButton> endingButtons;
-    juce::TextButton fillButton { "Fill" };
     juce::OwnedArray<juce::TextButton> partButtons;
 
     std::unique_ptr<juce::FileChooser> folderChooser;
@@ -475,10 +501,16 @@ private:
     double touchFxEndMs = 0.0;
     double lastFineMs = 0.0;
     bool levelsOpen = false;
+    bool stylesLoaded = false;
     bool stylesScanned = false;
     bool updatingControls = false;
+    bool updatingBpm = false;
+    std::vector<double> tapTimes;
+    double lastTapMs = 0.0;
     bool lastPlaying = false;
     bool lastMetronome = false;
+    bool lastStopPending = false;
+    bool lastSyncArmed = false;
     int lastCurrentSection = -2;
     int lastMainIndex = -1;
     int lastBlinkPhase = -1;

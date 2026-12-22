@@ -1,5 +1,18 @@
 # Surface: changes in this build
 
+## Rhythm polish pass
+- **Metronome and Styles are separate:** the compact metronome row is always present, while Styles now starts unloaded on launch with a **Load/Unload** button beside its title. Unloading stops style playback and frees the stereo drum kits from RAM; loading builds the kit outside the audio lock and swaps it in safely.
+- **One shared tempo:** Tap, the tempo slider, -/+, and the editable BPM field all drive the single Rhythm tempo that the metronome also follows. After the last tap for the time signature (4 in 4/4, 3 in 3/4), Tap sets that tempo and starts the selected style immediately (or starts the metronome when Styles are unloaded).
+- **Space and transport:** when Styles are loaded, Space and Play/Stop control the style only, with Space starting or bar-quantised stopping; the metronome is untouched. When Styles are unloaded, Space toggles the metronome only. Play starts on a fresh bar, and Stop waits for the next bar line. Start/Stop buttons show play/stop symbols instead of words.
+- **Sync Start:** arms the loaded style and disarms after one use; the first incoming MIDI note-on starts the style on a new bar, without touching the metronome.
+- **Section buttons:** all Intro A-D, Main A-D and Ending A-D buttons sit in one grouped row as equal, taller (nearly square) buttons; Fill moved beside Start/Stop/Sync Start in the transport row. Pending sections and a pending/playing Fill blink faster in solid red while the current section/Main stays lit.
+- **Accent colour:** buttons use the Appearance accent (off = light tint, on = dark accent). Defaults are now orange `#FF9F43` in dark mode and deep burnt orange `#C2410C` in light mode, and the old default blue/gold primaries migrate automatically. The active sidebar item has a filled accent-tint background with no outline.
+- **Drums/Percussion faders:** both are now long, thin horizontal liquid tanks (about half the card width, centred) with the same Fine-fader smoothing, glow and touch ripple.
+- **Reverb presets:** a Rhythm-only reverb selector offers 13 types from Off and rooms through plates, halls and cathedral; the default return is roughly half the old amount and never touches plugin effects.
+- **Library management:** Import... can still import `.prs`/`.sty` files or folders into a category, and now opens Manage / delete for Surface's own rhythm style copies and custom metronome styles. Deleting never removes original files or folders outside Surface's library, and deleted built-in seed styles are not re-copied.
+- **ASIO preference kept:** the last working ASIO setup is tried first on every launch and saved separately. Falling back to another driver never overwrites the remembered ASIO setup.
+- **Pedal-safe MIDI filtering:** blocking CCs still stops unwanted controllers (such as CC7 from a PSR E373), but sustain/performance pedals (CC64 and CC66-69) always pass through and are never learned.
+
 ## Rhythm playback correctness and UI
 - **Rhythm is now drum/percussion kits only.** All pitched instruments (Bass, Chords, Pad, Phrase 1/2) and their samples, banks and presets were removed. Only Drums and Percussion from the style are parsed and played; all melodic channels are ignored.
 - **Stereo drum kits, full natural tails:** the baked kit now contains five stereo kits from the JJazzLab SoundFont (Standard, Electronic, Analog, Brush, SFX; 116 drum notes each where available, interleaved L/R) rendered up to 4 seconds with the natural decay kept and only a tiny click guard in the player. The style's SInt drum-kit selection chooses the kit.
@@ -7,11 +20,11 @@
 - **CASM + SInt:** each section's CASM map routes source channels to Drums/Percussion; channels mapped to melodic parts are skipped. SInt CC7 volume and CC10 pan still apply, with FluidSynth-style squared volume and velocity curves and equal-power pan.
 - **Mix bus/master fixes (audio review):** master fader applies to plugins, metronome and the rhythm bus together; one soft output limiter after the master fader protects the summed mix. Rhythm has its own soft limiter too. Voice pool is 160; drum levels are evened toward the kit median peak (clamped 0.5x-2x).
 - **Category / Style / Search:** select a category folder first, then the beat inside it. The search box filters styles by name across every category. Import folder copies additional `.prs` styles into Surface's own library (`%APPDATA%\Surface\rhythms`).
-- **Button style:** unfilled buttons use a light solid Surface colour; selected/toggled buttons use a solid accent colour with white text (solid red for Stop).
+- **Button style:** Rhythm buttons follow the Appearance accent; see the Rhythm polish pass above for the current tint/blink rules.
 - **Pending section blink:** tapping another section while playing blinks the incoming button while the current section stays lit, then the new section lights normally. Fill blinks while pending/playing while the underlying Main stays selected.
 - **Import single files:** Import... menu can import one or more `.prs`/`.sty` files into the selected category or a newly named category, import files to a new category, or import a folder as its own category.
 - **Cleaner layout:** removed the INTRO/MAIN/ENDING row captions (labels stay inside the buttons), fixed Fill and disabled absent sections clearly. The Drums/Percussion faders are shorter and collapsible under **Levels**; when hidden the freed space becomes a style-information panel. Faders match the Visual faders with Fine-fader smoothing, liquid crest/glow and touch ripple.
-- **Space bar:** starts/toggles the metronome when stopped; while the rhythm is playing it pauses both rhythm and metronome. Stop and finished Endings also stop the shared metronome.
+- **Space bar:** superseded by the Rhythm polish pass above (style transport when Styles are loaded, metronome toggle when unloaded).
 - Rhythm stays an internal audio player: it sends no MIDI, shares no channel with Visual/plugins and applies no learned CCs.
 
 ## Rhythm section (fifth tab)

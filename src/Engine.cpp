@@ -354,6 +354,88 @@ float Engine::getRhythmOutputPeak() const noexcept
     return rhythmPlayer != nullptr ? rhythmPlayer->getOutputPeak() : 0.0f;
 }
 
+bool Engine::loadRhythmKits()
+{
+    if (rhythmPlayer == nullptr)
+        return false;
+
+    if (rhythmPlayer->isKitLoaded())
+        return true;
+
+    auto newKit = RhythmPlayer::createLoadedKit();
+
+    if (newKit == nullptr)
+        return false;
+
+    std::unique_ptr<RhythmPlayer::Kit> oldKit;
+
+    {
+        const juce::SpinLock::ScopedLockType lock (graphLock);
+        oldKit = rhythmPlayer->replaceKit (std::move (newKit));
+    }
+
+    // oldKit is freed here, outside the graph lock and off the audio thread.
+    return rhythmPlayer->isKitLoaded();
+}
+
+void Engine::unloadRhythmKits()
+{
+    if (rhythmPlayer == nullptr)
+        return;
+
+    std::unique_ptr<RhythmPlayer::Kit> oldKit;
+
+    {
+        const juce::SpinLock::ScopedLockType lock (graphLock);
+        rhythmPlayer->setPlaying (false);
+        oldKit = rhythmPlayer->replaceKit (nullptr);
+    }
+
+    juce::Logger::writeToLog ("[surface] rhythm kit unloaded");
+}
+
+bool Engine::areRhythmKitsLoaded() const noexcept
+{
+    return rhythmPlayer != nullptr && rhythmPlayer->isKitLoaded();
+}
+
+void Engine::requestRhythmStop() noexcept
+{
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->requestStop();
+}
+
+bool Engine::isRhythmStopPending() const noexcept
+{
+    return rhythmPlayer != nullptr && rhythmPlayer->isStopPending();
+}
+
+void Engine::setRhythmReverbPreset (int index) noexcept
+{
+    if (rhythmPlayer != nullptr)
+        rhythmPlayer->setReverbPreset (index);
+}
+
+int Engine::getRhythmReverbPreset() const noexcept
+{
+    return rhythmPlayer != nullptr ? rhythmPlayer->getReverbPreset() : 2;
+}
+
+void Engine::armRhythmSyncStart() noexcept
+{
+    rhythmSyncStartArmed.store (true, std::memory_order_release);
+}
+
+void Engine::disarmRhythmSyncStart() noexcept
+{
+    rhythmSyncStartArmed.store (false, std::memory_order_release);
+}
+
+bool Engine::isRhythmSyncStartArmed() const noexcept
+{
+    return rhythmSyncStartArmed.load (std::memory_order_acquire);
+}
+
 Engine::~Engine()
 {
     shuttingDown.store (true);
@@ -374,30 +456,48 @@ void Engine::startAudio()
     juce::String audioStateText = pendingAudioStateXml;
     pendingAudioStateXml.clear();
 
-    if (audioStateText.isEmpty())
+    auto trySavedState = [this] (const juce::String& text, const char* label) -> bool
+    {
+        if (text.isEmpty())
+            return false;
+
+        auto xml = juce::XmlDocument::parse (text);
+
+        if (xml == nullptr || ! xml->hasTagName ("DEVICESETUP"))
+            return false;
+
+        const auto err = devices.initialise (0, 2, xml.get(), true);
+
+        if (err.isEmpty())
+            return true;
+
+        juce::Logger::writeToLog (juce::String ("[surface] saved audio settings failed (") + label
+                                  + "): " + err);
+        return false;
+    };
+
+    bool restored = false;
+
+    // Always prefer the last working ASIO state first when its driver is available.
+    {
+        const auto lastAsio = getAppDir().getChildFile ("audio-last-asio.xml");
+
+        if (lastAsio.existsAsFile())
+            restored = trySavedState (lastAsio.loadFileAsString(), "last ASIO");
+    }
+
+    if (! restored)
+        restored = trySavedState (audioStateText, "live");
+
+    if (! restored)
     {
         const auto savedAudio = getAppDir().getChildFile ("audio-state.xml");
 
         if (savedAudio.existsAsFile())
-            audioStateText = savedAudio.loadFileAsString();
+            restored = trySavedState (savedAudio.loadFileAsString(), "saved");
     }
 
     juce::String error;
-    bool restored = false;
-
-    if (audioStateText.isNotEmpty())
-    {
-        auto savedXml = juce::XmlDocument::parse (audioStateText);
-
-        if (savedXml != nullptr && savedXml->hasTagName ("DEVICESETUP"))
-        {
-            error = devices.initialise (0, 2, savedXml.get(), true);
-            restored = error.isEmpty();
-
-            if (! restored)
-                juce::Logger::writeToLog ("[surface] saved audio settings failed: " + error);
-        }
-    }
 
     if (! restored)
         error = initialiseAudioFallback();
@@ -499,12 +599,39 @@ void Engine::saveAudioState()
 {
     const auto xmlText = createAudioStateXml();
 
-    if (xmlText.isNotEmpty())
-    {
-        const auto file = getAppDir().getChildFile ("audio-state.xml");
+    if (xmlText.isEmpty())
+        return;
 
-        if (! file.replaceWithText (xmlText))
+    const auto folder = getAppDir();
+    const auto asioFile = folder.getChildFile ("audio-last-asio.xml");
+    const auto stateFile = folder.getChildFile ("audio-state.xml");
+    auto* device = devices.getCurrentAudioDevice();
+    const auto typeName = device != nullptr ? device->getTypeName() : juce::String();
+
+    if (typeName.containsIgnoreCase ("ASIO"))
+    {
+        if (! stateFile.replaceWithText (xmlText))
             juce::Logger::writeToLog ("[surface] could not save audio-state.xml");
+
+        if (! asioFile.replaceWithText (xmlText))
+            juce::Logger::writeToLog ("[surface] could not save audio-last-asio.xml");
+    }
+    else
+    {
+        // A non-ASIO fallback must never replace a remembered ASIO setup.
+        bool stateIsAsio = false;
+
+        if (stateFile.existsAsFile())
+        {
+            if (auto stateXml = juce::XmlDocument::parse (stateFile.loadFileAsString()))
+                stateIsAsio = stateXml->getStringAttribute ("deviceType").containsIgnoreCase ("ASIO");
+        }
+
+        if (! asioFile.existsAsFile() && ! stateIsAsio)
+        {
+            if (! stateFile.replaceWithText (xmlText))
+                juce::Logger::writeToLog ("[surface] could not save audio-state.xml");
+        }
     }
 }
 
@@ -713,7 +840,16 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
             blocked = true;
 
         if (message.isNoteOnOrOff() && settings.blockNotes) blocked = true;
-        if (message.isController() && settings.blockCc) blocked = true;
+
+        if (message.isController() && settings.blockCc)
+        {
+            // Sustain and performance pedals are never swallowed by "block CC".
+            const int cc = message.getControllerNumber();
+
+            if (cc != 64 && cc != 66 && cc != 67 && cc != 68 && cc != 69)
+                blocked = true;
+        }
+
         if (message.isPitchWheel() && settings.blockPitch) blocked = true;
         if (message.isProgramChange() && settings.blockProgram) blocked = true;
         if (message.isMidiClock() && settings.blockClock) blocked = true;
@@ -721,6 +857,21 @@ void Engine::handleIncomingMidiMessage (juce::MidiInput* source, const juce::Mid
 
         if (blocked)
             return;
+
+        // Sync Start: the first incoming MIDI note arms the style to begin.
+        if (message.isNoteOn() && message.getVelocity() > 0
+            && rhythmSyncStartArmed.exchange (false, std::memory_order_acq_rel))
+        {
+            if (rhythmPlayer != nullptr && rhythmPlayer->isKitLoaded()
+                && rhythmStylePointer.load (std::memory_order_acquire) != nullptr)
+            {
+                if (! rhythmPlayer->isPlaying())
+                {
+                    rhythmPlayer->setPlaying (true);
+                    juce::Logger::writeToLog ("[surface] rhythm sync start: MIDI note started styles");
+                }
+            }
+        }
 
         if (settings.transposeSemitones != 0 && message.isNoteOnOrOff())
             processed.setNoteNumber (juce::jlimit (0, 127, message.getNoteNumber() + settings.transposeSemitones));
@@ -3551,6 +3702,15 @@ bool Engine::addMetronomeStyle (const juce::String& name, const juce::File& clic
     saveMetronomeStyles();
     juce::Logger::writeToLog ("[surface] metronome style added: " + trimmed);
     return true;
+}
+
+bool Engine::isBuiltInMetronomeStyle (const juce::String& name) const
+{
+    for (const auto& style : metronomeStyles)
+        if (style.name == name)
+            return style.builtIn;
+
+    return false;
 }
 
 bool Engine::deleteMetronomeStyle (const juce::String& name)

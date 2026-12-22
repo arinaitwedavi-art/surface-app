@@ -322,6 +322,7 @@ public:
     bool addMetronomeStyle (const juce::String& name, const juce::File& clickWav,
                             const juce::File& patternWav, juce::String& error);
     bool deleteMetronomeStyle (const juce::String& name);
+    bool isBuiltInMetronomeStyle (const juce::String& name) const;
     void loadMetronomeStyles();
     void saveMetronomeStyles();
 
@@ -341,6 +342,16 @@ public:
     int getRhythmActiveVoices() const noexcept;
     int getRhythmTriggeredNotes() const noexcept;
     float getRhythmOutputPeak() const noexcept;
+    bool loadRhythmKits();
+    void unloadRhythmKits();
+    bool areRhythmKitsLoaded() const noexcept;
+    void requestRhythmStop() noexcept;
+    bool isRhythmStopPending() const noexcept;
+    void setRhythmReverbPreset (int index) noexcept;
+    int getRhythmReverbPreset() const noexcept;
+    void armRhythmSyncStart() noexcept;
+    void disarmRhythmSyncStart() noexcept;
+    bool isRhythmSyncStartArmed() const noexcept;
 
     // MIDI input shaping
     void setAutoEnableMidiInputs (bool shouldEnable) noexcept { autoEnableMidi.store (shouldEnable); }
@@ -598,6 +609,7 @@ private:
     std::vector<std::shared_ptr<RhythmStyleData>> rhythmStylesOwned;
     std::atomic<const RhythmStyleData*> rhythmStylePointer { nullptr };
     std::unique_ptr<RhythmPlayer> rhythmPlayer;
+    std::atomic<bool> rhythmSyncStartArmed { false };
 
     std::array<std::atomic<int>, numParts> partNode;
     std::array<std::atomic<int>, numParts> partChannel;

@@ -97,6 +97,43 @@ public:
 
     void setPlaying (bool shouldPlay) noexcept;
     bool isPlaying() const noexcept;
+    void requestStop() noexcept;
+    bool isStopPending() const noexcept;
+
+    // Lazy drum-kit loading (load outside the audio lock, swap under it).
+    struct Kit
+    {
+        struct Stereo
+        {
+            std::vector<int16_t> pcm;   // interleaved left/right frames
+            int frames = 0;
+        };
+
+        struct DrumSet
+        {
+            std::map<int, Stereo> drums;
+            std::map<int, float> drumLevel;
+        };
+
+        double sourceRate = 44100.0;
+        std::map<int, DrumSet> sets;
+        bool loaded = false;
+
+        bool load();
+        const DrumSet* setFor (int kitProgram) const;
+        float drumGainFor (int kitProgram, int note) const;
+        const Stereo* drumFor (int kitProgram, int note) const;
+    };
+
+    static std::unique_ptr<Kit> createLoadedKit();
+    std::unique_ptr<Kit> replaceKit (std::unique_ptr<Kit> newKit) noexcept;
+    bool isKitLoaded() const noexcept;
+
+    // Reverb presets for the rhythm bus only.
+    static int numReverbPresets() noexcept;
+    static juce::StringArray getReverbPresetNames();
+    void setReverbPreset (int index) noexcept;
+    int getReverbPreset() const noexcept;
 
     // Starts the section at the next bar line while playing. While stopped it
     // selects the section for the next Play.
@@ -115,8 +152,6 @@ public:
     float getOutputPeak() const noexcept;
 
 private:
-    struct Kit;
-
     struct Voice
     {
         bool active = false;
@@ -155,6 +190,7 @@ private:
     void renderVoices (float* left, float* right, float* revLeft, float* revRight,
                        float* choLeft, float* choRight, int startSample, int count) noexcept;
     void processChorus (float* left, float* right, int numSamples) noexcept;
+    void applyReverbPreset (int index) noexcept;
 
     double sampleRate = 44100.0;
     int blockSize = 512;
@@ -170,9 +206,14 @@ private:
 
     std::atomic<const RhythmStyleData*> stylePointer { nullptr };
     std::atomic<bool> playing { false };
+    std::atomic<bool> stopRequested { false };
     std::atomic<int> requestedSection { -1 };
     std::atomic<bool> requestedFill { false };
     std::atomic<int> currentSection { -1 };
+    std::atomic<int> reverbPresetRequest { -1 };
+    std::atomic<int> activeReverbPreset { 3 };
+    float reverbReturnGain = 0.45f;
+    int lastMainIndex = -1;
 
     std::array<std::atomic<float>, (size_t) numRhythmParts> partGains;
     std::array<std::atomic<bool>, (size_t) numRhythmParts> partEnabled;

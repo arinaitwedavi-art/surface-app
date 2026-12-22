@@ -417,6 +417,7 @@ void AppConfig::load()
     fineFaders = juce::jlimit (0, 5, file.getIntValue ("fineFaders", 0));
     rhythmStylePath = file.getValue ("rhythmStylePath", {});
     rhythmFadersOpen = file.getBoolValue ("rhythmFadersOpen", false);
+    rhythmReverbPreset = juce::jlimit (0, 12, file.getIntValue ("rhythmReverbPreset", 3));
     showHoverHints = file.getBoolValue ("showHoverHints", true);
     welcomeSeen = file.getBoolValue ("welcomeSeen", false);
     keyboardVisible = file.getBoolValue ("showKeyboard", true);
@@ -451,6 +452,7 @@ void AppConfig::save()
     file.setValue ("fineFaders", fineFaders);
     file.setValue ("rhythmStylePath", rhythmStylePath);
     file.setValue ("rhythmFadersOpen", rhythmFadersOpen);
+    file.setValue ("rhythmReverbPreset", rhythmReverbPreset);
     file.setValue ("showHoverHints", showHoverHints);
     file.setValue ("welcomeSeen", welcomeSeen);
     file.setValue ("keyboardVisible", keyboardVisible);
@@ -638,10 +640,22 @@ void SurfaceLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& bu
     else if (text.contains ("panic"))                   iconName = "panic";
     else if (text.contains ("colour") || text.contains ("color")) iconName = "colour";
     else if (text.contains ("inspector"))               iconName = "inspector";
+    else if (text == "stop")                             iconName = "stop";
+    else if (text == "play" || text == "start")         iconName = "play";
     else if (text == "edit" || text == "done")         iconName = text == "done" ? "done" : "edit";
     else if (text.contains ("tap"))                     iconName = "tap";
     else if (text.startsWith ("+"))                     iconName = "add";
     else if (text.contains ("remove") || text.contains ("clear")) iconName = "remove";
+
+    const bool iconOnly = (bool) button.getProperties().getWithDefault ("iconOnly", false);
+
+    if (iconOnly && iconName.isNotEmpty())
+    {
+        const int iconSize = juce::jmax (12, juce::jmin (20, button.getHeight() - 14));
+        drawBundledIcon (g, iconName, button.getLocalBounds().toFloat().withSizeKeepingCentre (
+            (float) iconSize, (float) iconSize));
+        return;
+    }
 
     g.setFont (getTextButtonFont (button, button.getHeight()));
     g.setColour (on ? onColour : button.findColour (juce::TextButton::textColourOffId));
@@ -1083,12 +1097,14 @@ void NavSidebar::paint (juce::Graphics& g)
 
         if (sel)
         {
-            g.setColour (SCol::surface);
+            // Filled accent tint, no outline: makes the current section obvious
+            // even when surface and panel are both white.
+            g.setColour (SCol::primary.withAlpha (Theme::isLight() ? 0.18f : 0.24f));
             g.fillRoundedRectangle (r.toFloat(), 10.0f);
         }
         else if (hot)
         {
-            g.setColour (SCol::surface.withAlpha (0.55f));
+            g.setColour (SCol::text.withAlpha (0.06f));
             g.fillRoundedRectangle (r.toFloat(), 10.0f);
         }
 
@@ -9294,15 +9310,30 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key.getTextCharacter() == ' ' && ! visualView->isEditing()
         && ! dynamic_cast<juce::TextEditor*> (getCurrentlyFocusedComponent()))
     {
-        if (engine.isRhythmPlaying())
+        if (engine.areRhythmKitsLoaded())
         {
-            // Shared transport: Space pauses both the rhythm and the metronome.
-            engine.setRhythmPlaying (false);
-            engine.setMetronomeOn (false);
-            juce::Logger::writeToLog ("[surface] space: paused rhythm and metronome");
+            // Styles loaded: Space is the style transport only. The metronome
+            // is left exactly as it was.
+            if (engine.isRhythmStopPending())
+            {
+                engine.setRhythmPlaying (true);
+                juce::Logger::writeToLog ("[surface] space: cancelled pending stop");
+            }
+            else if (engine.isRhythmPlaying())
+            {
+                engine.requestRhythmStop();
+                juce::Logger::writeToLog ("[surface] space: stop styles requested (metronome untouched)");
+            }
+            else if (engine.getRhythmStyle() != nullptr)
+            {
+                engine.disarmRhythmSyncStart();
+                engine.setRhythmPlaying (true);
+                juce::Logger::writeToLog ("[surface] space: start styles (metronome untouched)");
+            }
         }
         else
         {
+            // Styles unloaded: Space toggles the metronome only.
             engine.setMetronomeOn (! engine.isMetronomeOn());
         }
 

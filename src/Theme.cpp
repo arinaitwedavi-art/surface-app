@@ -37,7 +37,7 @@ RoleTable defaults()
 {
     return RoleTable
     {{
-        juce::Colour (makeRGB (0x2563EB)),   // Primary
+        juce::Colour (makeRGB (0xC2410C)),   // Primary: deep burnt orange
         juce::Colour (makeRGB (0xDCE3EB)),   // Secondary
         juce::Colour (makeRGB (0xD97706)),   // Tertiary
         juce::Colour (makeRGB (0xE9EEF4)),   // Background
@@ -49,7 +49,7 @@ RoleTable defaults()
         juce::Colour (makeRGB (0xD97706)),   // Warning
         juce::Colour (makeRGB (0xDC2626))    // Danger
     }, {
-        juce::Colour (makeRGB (0x7AA2FF)),   // Primary
+        juce::Colour (makeRGB (0xFF9F43)),   // Primary: orange
         juce::Colour (makeRGB (0x2C343E)),   // Secondary
         juce::Colour (makeRGB (0xFFCB6B)),   // Tertiary
         juce::Colour (makeRGB (0x15181D)),   // Background
@@ -183,6 +183,26 @@ void load()
             if (roleKeyName == roleKey (r))
                 slot (light, r) = c;
     }
+
+    // Migrate the old default blue primary to the new orange defaults, but keep
+    // any user-customised colours untouched.
+    bool migrated = false;
+    RoleTable fresh = defaults();
+
+    if (slot (true, 0).getARGB() == 0xff2563EBu || slot (true, 0).getARGB() == 0xffD19B25u)
+    {
+        slot (true, 0) = fresh.light[0];
+        migrated = true;
+    }
+
+    if (slot (false, 0).getARGB() == 0xff7AA2FFu)
+    {
+        slot (false, 0) = fresh.dark[0];
+        migrated = true;
+    }
+
+    if (migrated)
+        save();
 }
 
 void save()
